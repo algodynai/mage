@@ -28,6 +28,8 @@ export function SearchPicker(props: {
   selected?: string;
   summary?: JSX.Element;
   selectionLabel?: string;
+  /** The label alone names the trigger. The selection is then its description. */
+  nameIsLabel?: boolean;
   disabled?: boolean;
   invalid?: boolean;
   describedBy?: string;
@@ -201,8 +203,8 @@ export function SearchPicker(props: {
   return <div class="search-picker">
     <label id={`${id}-label`} for={`${id}-trigger`}>{props.label}</label>
     <button id={`${id}-trigger`} ref={trigger} type="button" class="search-picker-trigger"
-      aria-label={`${props.label}: ${props.selectionLabel ?? props.placeholder}`} aria-haspopup={props.panel ? "dialog" : "listbox"} aria-expanded={open()}
-      aria-invalid={props.invalid || undefined} aria-describedby={props.describedBy}
+      aria-label={props.nameIsLabel ? props.label : `${props.label}: ${props.selectionLabel ?? props.placeholder}`} aria-haspopup={props.panel ? "dialog" : "listbox"} aria-expanded={open()}
+      aria-invalid={props.invalid || undefined} aria-describedby={props.nameIsLabel ? [`${id}-summary`, props.describedBy].filter(Boolean).join(" ") : props.describedBy}
       aria-controls={props.panel ? `${id}-panel` : `${id}-list`}
       disabled={props.disabled} onClick={() => open() ? close(true) : start()}
       onKeyDown={(event) => {
@@ -210,7 +212,7 @@ export function SearchPicker(props: {
         event.preventDefault();
         if (!open()) start(event.key === "ArrowUp");
       }}>
-      <span class="search-picker-summary"><Show when={props.summary} fallback={<span class="search-picker-muted">{props.placeholder}</span>}>{props.summary}</Show></span>
+      <span class="search-picker-summary" id={`${id}-summary`}><Show when={props.summary} fallback={<span class="search-picker-muted">{props.placeholder}</span>}>{props.summary}</Show></span>
       <Icon name="chevron-down" class="search-picker-chevron" aria-hidden="true" />
     </button>
     <div ref={panel} id={`${id}-panel`} class={`search-picker-panel ${props.panel?.class ?? ""}`} popover="manual"

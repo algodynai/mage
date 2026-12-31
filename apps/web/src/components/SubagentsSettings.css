@@ -54,14 +54,45 @@
   white-space: nowrap;
   text-align: left;
 }
+.subagents-builtins td:has(.subagents-pick) { overflow: visible; }
+/* Pickers need more room than a provider name. */
+.subagents-builtins:has(.subagents-pick) thead th:first-child { width: 160px; }
 .subagents-builtins thead th { padding-block: 4px 6px; color: var(--ink-faint); font: 500 12px/16px var(--font); }
 .subagents-builtins tbody tr { border-top: 1px solid var(--line); }
 .subagents-builtins tbody th { color: var(--ink); font-weight: 500; }
-.subagents-builtins--off tbody :is(th, td) { color: var(--ink-faint); }
+.subagents-builtins--off tbody :is(th, td, .search-picker-trigger, .search-picker-muted) { color: var(--ink-faint); }
+
+.subagents-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 2px;
+  white-space: normal;
+}
+.subagents-pick .search-picker { grid-template-columns: minmax(0, 1fr); }
+/* The column header names the cell. The label stays for screen readers. */
+.subagents-pick .search-picker > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.subagents-pick .search-picker-trigger { min-height: 36px; border-color: transparent; border-radius: var(--r-md); background: var(--field); }
+.subagents-pick .search-picker-summary .model-picker-name strong { font: 400 13px/18px var(--font); }
+/* A set cell is one line. Only a model that is gone needs the second one. */
+.subagents-pick .search-picker-summary .model-picker-name small:not(.model-picker-warning) { display: none; }
+.subagents-pick > .subagents-switch-error { grid-column: 1 / -1; }
+/* A popover keeps the styles of its place in the page. */
+.subagents-pick .search-picker-panel { text-align: left; }
 
 @media (max-width: 768px) {
   .subagents-builtins { font-size: 12px; }
   .subagents-builtins thead th:first-child { width: 96px; }
+  /* A phone has no room for three columns of pickers: the provider takes its own line. */
+  .subagents-builtins:has(.subagents-pick) :is(thead, tbody) { display: block; }
+  .subagents-builtins:has(.subagents-pick) tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
+  .subagents-builtins:has(.subagents-pick) thead th:first-child { display: none; }
+  .subagents-builtins:has(.subagents-pick) tbody th { grid-column: 1 / -1; padding-bottom: 0; }
+  .subagents-builtins:has(.subagents-pick) :is(th, td) { padding-right: 0; }
+  /* The model name gets the room: no chevron, and a narrow clear button. */
+  .subagents-pick .search-picker-trigger { gap: 6px; padding-inline: 8px; }
+  .subagents-pick .search-picker-chevron { display: none; }
+  .subagents-pick > .ui-button { width: 24px; padding: 0; justify-content: center; }
   .subagents-settings .list-row-meta { column-gap: 4px; }
 }
 

@@ -104,8 +104,11 @@ Both actions default to `mode: "sync"`, return the attempt's final answer,
 and stop when the calling turn stops. Parallel sync calls can overlap.
 Use `mode: "async"` for report-back into Durable Main or a private thread.
 `start` accepts an optional `reportInstruction` in async mode.
-The prompt lists configured profiles first, then fast and strong gateway models
-with configured credentials. Pi callers also see their current model. Ad hoc
+The prompt lists configured profiles first, then the fast and strong gateway
+models that you picked for providers with configured credentials. Nothing is
+picked by default. Set the picks on the Subagents settings page, or in
+`extensions.subagents.modelPicks`, for example
+`{ "anthropic": { "fast": "claude-haiku-5-5" } }`. Pi callers also see their current model. Ad hoc
 starts from CLI runtimes use gateway models and gateway credentials. Sandboxed
 callers get the same gateway model suggestions and see Pi SDK profiles.
 

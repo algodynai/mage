@@ -139,12 +139,13 @@ The public key and the server are saved in `mage.json`. A new secret key is save
 
 ### Subagent settings
 
-- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, clis }`. The hop limit is on the [Agent Conversations](#agent-conversations-settings) routes.
+- `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, editablePicks, clis }`. `builtin` has a row `{ provider, fast?, strong? }` for each provider with a credential and a model, and for each provider with a saved pick. A pick is `{ model, name }`. A pick that is not in the model list also has `missing: true`, and its `name` is the model ID. `editablePicks: true` says that the gateway can save picks. The hop limit is on the [Agent Conversations](#agent-conversations-settings) routes.
 - `GET /api/admin/subagents/models` returns the agent picker catalog with Device models limited to installed, allowed Pi CLI, Codex CLI and Claude Code runtimes.
 - `PUT /api/admin/subagents/builtin-models` takes `{ enabled }`.
+- `PUT /api/admin/subagents/model-picks` takes `{ provider, tier, model }`. `tier` is `"fast"` or `"strong"`. `model: null` clears the pick. A wrong body returns 400 `invalid_body`. The gateway does not check the model against the catalog.
 - `POST /api/admin/subagents/profiles` takes `{ profile }`. Edit with `PUT` or remove with `DELETE` at `/api/admin/subagents/profiles?name=<current name>`.
 
-Single-user owners and multi-user superadmins can use these routes on the selected gateway. Writes reload `mage.json`. Profile and built-in model writes return 409 `subagents_off` when the extension is off. Profile validation returns 400 `invalid_profile` with field errors. Edits preserve other keys on the stored profile.
+Single-user owners and multi-user superadmins can use these routes on the selected gateway. Writes reload `mage.json`. Profile, built-in model and model pick writes return 409 `subagents_off` when the extension is off. Profile validation returns 400 `invalid_profile` with field errors. Edits preserve other keys on the stored profile.
 
 ### Agent listing
 

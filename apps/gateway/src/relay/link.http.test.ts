@@ -810,6 +810,12 @@ describe("browser link between two real gateways", () => {
     await owner("PUT", subagents + "/builtin-models", 200, { enabled: false });
     expect(await json(await owner("GET", subagents, 200))).toMatchObject({ builtinModels: false });
     await owner("PUT", subagents + "/builtin-models", 200, { enabled: true });
+    // ALG-1262: a model pick saves through the link.
+    const pick = { provider: "orchard", tier: "fast", model: "small" };
+    await owner("PUT", subagents + "/model-picks", 200, pick);
+    expect(await json(await owner("GET", subagents, 200))).toMatchObject({ editablePicks: true,
+      builtin: expect.arrayContaining([expect.objectContaining({ provider: "orchard", fast: expect.objectContaining({ model: "small" }) })]) });
+    await member("PUT", subagents + "/model-picks", 403, pick);
     const profiles = subagents + "/profiles";
     await owner("POST", profiles, 200, { profile: { name: "linked-scout", cli: "codex" } });
     await owner("PUT", profiles + "?name=linked-scout", 200, { profile: { name: "linked-review", cli: "codex" } });

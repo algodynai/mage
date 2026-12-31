@@ -227,3 +227,99 @@ it("saves the hop limit on its own route, keeps the switch, drops the default an
   // Only the two saves of the new route have this action.
   expect(audited().length).toBe(count + 2);
 });
+
+// ALG-1262: HTTP and raw config seam, from the Testing Decisions of the issue.
+const picksUrl = settings + "/model-picks";
+const storedSubagents = async () => JSON.parse(await fs.readFile(file, "utf8")).extensions.subagents;
+const pickRow = async (provider: string) => {
+  const { builtin } = await (await request("GET", settings)).json() as { builtin: { provider: string }[] };
+  return builtin.find((row) => row.provider === provider);
+};
+
+it("saves a model pick and shows it in the row of its provider", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "fixture-key");
+  try {
+    const saved = await request("PUT", picksUrl, { provider: "anthropic", tier: "fast", model: "claude-haiku-5-5" });
+    expect(saved.status).toBe(200);
+    expect((await storedSubagents()).modelPicks).toEqual({ anthropic: { fast: "claude-haiku-5-5" } });
+    expect(await pickRow("anthropic")).toEqual({ provider: "anthropic", fast: { model: "claude-haiku-5-5", name: "Claude Haiku 5.5" } });
+    expect((await request("PUT", picksUrl, { provider: "anthropic", tier: "fast", model: null })).status).toBe(200);
+  } finally {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+  }
+});
+
+it("changes and clears a pick, drops empty entries from the file and audits each change", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "fixture-key");
+  const save = async (tier: string, model: string | null) =>
+    expect((await request("PUT", picksUrl, { provider: "anthropic", tier, model })).status).toBe(200);
+  const { listSettingsChanges } = await import("../audit/store.js");
+  try {
+    await save("fast", "claude-haiku-4-5");
+    await save("strong", "claude-haiku-4-5");
+    expect((await storedSubagents()).modelPicks).toEqual({ anthropic: { fast: "claude-haiku-4-5", strong: "claude-haiku-4-5" } });
+    await save("fast", null);
+    expect((await storedSubagents()).modelPicks).toEqual({ anthropic: { strong: "claude-haiku-4-5" } });
+    await save("strong", null);
+    expect(await storedSubagents()).not.toHaveProperty("modelPicks");
+    expect(listSettingsChanges().entries.find(({ action }) => action === "subagents.update")?.changes)
+      .toEqual([{ field: "modelPicks.anthropic.strong", before: "claude-haiku-4-5" }]);
+  } finally {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+  }
+});
+
+it("lists each provider that has models, also with no pick, and says that the picks can be edited", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "fixture-key");
+  try {
+    expect(await (await request("GET", settings)).json()).toMatchObject({ editablePicks: true });
+    expect(await pickRow("anthropic")).toEqual({ provider: "anthropic" });
+  } finally {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+  }
+});
+
+it("shows a saved model that is gone, also for a provider with no model left, and clears it", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "fixture-key");
+  const save = async (provider: string, tier: string, model: string | null) =>
+    expect((await request("PUT", picksUrl, { provider, tier, model })).status).toBe(200);
+  try {
+    await save("anthropic", "strong", "claude-retired-1");
+    await save("orchard", "fast", "small");
+    expect(await pickRow("anthropic")).toEqual({ provider: "anthropic",
+      strong: { model: "claude-retired-1", name: "claude-retired-1", missing: true } });
+    expect(await pickRow("orchard")).toEqual({ provider: "orchard", fast: { model: "small", name: "small", missing: true } });
+    await save("anthropic", "strong", null);
+    await save("orchard", "fast", null);
+    expect(await pickRow("anthropic")).toEqual({ provider: "anthropic" });
+    expect(await pickRow("orchard")).toBeUndefined();
+  } finally {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+  }
+});
+
+it("rejects a wrong pick body, an untrusted origin and a write while subagents are off", async () => {
+  const before = await fs.readFile(file, "utf8");
+  const good = { provider: "anthropic", tier: "fast", model: "claude-haiku-5-5" };
+  for (const body of [undefined, null, {}, { ...good, provider: "" }, { ...good, provider: 1 }, { ...good, tier: "cheap" },
+    { ...good, model: "" }, { ...good, model: 7 }, { provider: "anthropic", tier: "fast" }]) {
+    const response = await request("PUT", picksUrl, body);
+    expect(response.status, JSON.stringify(body)).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_body" });
+  }
+  const foreign = await fetch(origin + picksUrl, { method: "PUT",
+    headers: { "Content-Type": "application/json", Origin: "https://untrusted.example" }, body: JSON.stringify(good) });
+  expect(foreign.status).toBe(403);
+  expect(await fs.readFile(file, "utf8")).toBe(before);
+
+  const off = JSON.parse(before);
+  off.extensions.subagents.enabled = false;
+  await fs.writeFile(file, JSON.stringify(off));
+  try {
+    const response = await request("PUT", picksUrl, good);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "subagents_off" });
+  } finally {
+    await fs.writeFile(file, before);
+  }
+});

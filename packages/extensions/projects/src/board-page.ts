@@ -6,13 +6,13 @@ import type { BoardData } from "./board.js";
 
 const DARK = "--surface:#121212;--raised:#1a1a1a;--selected:#262626;--line:rgba(255,255,255,.07);--ink:#f5f5f3;" +
   "--ink-muted:#a8a8a3;--ink-faint:#8a8a85;--accent-ink:#ff8a4c;--accent-wash:#2a1a10;--danger:#f47c7c;--success:#7fcf9f;" +
-  "--field:rgba(255,255,255,.06);--elev-1:0 .5px 1px rgba(0,0,0,.5),0 2px 8px -2px rgba(0,0,0,.4);--focus-ring:var(--accent);" +
+  "--field:rgba(255,255,255,.06);--track:var(--field);--elev-1:0 .5px 1px rgba(0,0,0,.5),0 2px 8px -2px rgba(0,0,0,.4);--focus-ring:var(--accent);" +
   "color-scheme:dark";
 
 const STYLE = `
 :root{--surface:#ffffff;--raised:#ffffff;--selected:#e8e8e4;--line:rgba(11,11,11,.07);--ink:#0b0b0b;--ink-muted:#5c5c58;
 --ink-faint:#6e6e69;--accent:#f2681c;--accent-ink:#b8470a;--accent-wash:#fdeee4;--danger:#b42318;--success:#1f6b45;
---field:rgba(11,11,11,.045);--elev-1:0 .5px 1px rgba(11,11,11,.06),0 2px 8px -2px rgba(11,11,11,.06);--focus-ring:var(--accent-ink);
+--field:rgba(11,11,11,.045);--track:var(--selected);--elev-1:0 .5px 1px rgba(11,11,11,.06),0 2px 8px -2px rgba(11,11,11,.06);--focus-ring:var(--accent-ink);
 --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Instrument Sans","Segoe UI",system-ui,sans-serif;color-scheme:light}
 [data-theme="dark"]{${DARK}}
 @media (prefers-color-scheme:dark){:root:where(:not([data-theme])){${DARK}}}
@@ -24,16 +24,16 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--focus-ring);outline
 [hidden]{display:none!important}
 svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 header{flex:none;display:flex;align-items:center;padding:12px 20px 10px;border-bottom:1px solid var(--line)}
-.tabs{display:flex;padding:2px;border-radius:7px;background:var(--field)}
-.tabs button{height:26px;padding:0 12px;border-radius:5px;color:var(--ink-muted);font:500 13px/18px var(--font)}
+.tabs{display:flex;padding:2px;border-radius:7px;background:var(--track)}
+.tabs button{height:26px;padding:0 11px;border-radius:5px;color:var(--ink-muted);font:500 13px/18px var(--font)}
 .tabs button[aria-selected="true"]{background:var(--raised);color:var(--ink);box-shadow:var(--elev-1)}
 main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 24px;overflow-wrap:anywhere}
 .status{flex:none;padding:8px 20px;background:var(--field);color:var(--ink-muted);font-size:12px;line-height:18px}
 .quiet{color:var(--ink-muted)}
 section+section{margin-top:20px}
-h2{margin-bottom:3px;font:600 13px/18px var(--font)}
+h2{margin-bottom:2px;font:600 13px/18px var(--font)}
 h2 span{margin-left:5px;color:var(--ink-faint);font-weight:400}
-.row{position:relative;display:flex;gap:12px;padding:9px 0 10px;border-bottom:1px solid var(--line)}
+.row{position:relative;display:flex;gap:12px;padding:10px 0 9px;border-bottom:1px solid var(--line)}
 .mark{display:flex;align-items:center;justify-content:center;flex:none;width:14px;height:20px}
 .mark svg{width:16px;height:16px}
 .body{flex:1;min-width:0}
@@ -57,23 +57,27 @@ background:conic-gradient(var(--accent),var(--e2),var(--surface),var(--e3),var(-
 @media (prefers-reduced-motion:reduce){.sign{animation:none}}
 .file{display:flex;align-items:center;gap:10px;width:100%;height:34px;padding:0 12px 0 12px;border-radius:7px;text-align:left}
 .file[aria-pressed="true"]{background:var(--selected)}
+.file svg{color:var(--ink-muted)}
 .file span{flex:1;font-weight:500}
 .file time{color:var(--ink-faint);font-size:12px}
-.text{margin-top:16px;padding-top:18px;border-top:1px solid var(--line)}
-.text h2{margin-bottom:14px;font-size:14px;line-height:20px}
-.text p{margin-bottom:14px}
+.text{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+.text h2{margin-bottom:16px;font-size:15px;line-height:20px}
+.text p{margin-bottom:14px;font-size:14px}
 .text .notes{white-space:pre-wrap}
-.text .new{margin:-4px -10px 10px;padding:8px 10px;border-radius:7px;background:var(--accent-wash)}
+.text .new{margin:-6px -10px 8px;padding:6px 10px;border-radius:7px;background:var(--accent-wash)}
 .new small{display:block;color:var(--accent-ink);font-size:12px;line-height:18px}
-.phone header{height:41px;padding:0 48px 0 8px}
+.phone header{height:40px;padding:0 48px 0 8px}
 .phone .tabs{padding:0;background:none;gap:4px}
-.phone .tabs button{height:30px;padding:0 10px}
+.phone .tabs button{height:30px;padding:0 10px;border-radius:7px}
 .phone .tabs button[aria-selected="true"]{background:var(--selected);box-shadow:none}
 .phone main{padding:20px 16px 32px}
 .phone .status{padding-inline:16px}
 .phone section+section{margin-top:24px}
 .phone .row{padding:11px 0}
-.phone .card{margin-top:8px;padding-block:15px}
+.phone .card{margin-top:6px;padding-block:12px 15px}
+.phone .card .title{line-height:23px}
+.phone .card .mark{height:23px}
+.phone .card .answer{margin-block:7px -7px}
 .phone .mark svg{width:17px;height:17px}
 .phone .title{font-size:15px}
 .phone .sub{font-size:13px}

@@ -91,6 +91,10 @@ it("shows what each worker does, and a failed or stopped one with reason and nex
     expect(resumed.isError, resumed.text).toBe(false);
     await vi.waitFor(async () => expect(await groupsOf(gateway, project.id)).toEqual(
       [["not_running", "invoices"], ["not_running", "plans"], ["working", "refunds"]]), { timeout: 15_000, interval: 500 });
+    const restarted = await lead(gateway, project, { action: "resume", runId: runs.plans, prompt: "worker-plans", mode: "async" }, { tool: "subagent" });
+    expect(restarted.isError, restarted.text).toBe(false);
+    await vi.waitFor(async () => expect(await groupsOf(gateway, project.id)).toEqual(
+      [["not_running", "invoices"], ["working", "refunds"], ["working", "plans"]]), { timeout: 15_000, interval: 500 });
     await touch(gateway, "release-worker-refunds");
     await vi.waitFor(async () => expect((await rows(gateway, project.id)).find(({ title }) => title === "refunds")!.text).not.toBe("Counting in /srv/orchard."),
       { timeout: 15_000, interval: 500 });

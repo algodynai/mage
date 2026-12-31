@@ -4,7 +4,7 @@
 .feed-agent-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .feed-agent-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; color: var(--ink-muted); font: 400 13px/20px var(--font); }
 .feed-agent-head strong { color: var(--ink); font-size: 14px; font-weight: 600; }
-.message.feed-agent-bubble { box-sizing: border-box; max-width: 100%; min-width: 0; padding: 10px 16px; border-radius: var(--r-lg); background: var(--sunken); color: var(--ink); font-size: 16px; line-height: 24px; letter-spacing: normal; overflow-wrap: anywhere; }
+.message.feed-agent-bubble { box-sizing: border-box; max-width: 100%; min-width: 0; padding: 10px 16px; border-radius: var(--r-lg); background: var(--sunken); color: var(--ink); font-size: 15px; line-height: 22px; letter-spacing: normal; overflow-wrap: anywhere; }
 .feed-agent-bubble .markdown-content { line-height: inherit; }
 
 /* The actions of the message start where its bubble starts. */

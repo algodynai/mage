@@ -989,3 +989,59 @@ it("keeps the feed in place when a sent message is stored and its turn goes live
   // The live line replaces the waiting one, so its label must not fade in again.
   expect(root.querySelector(".yp-activity")!.hasAttribute("data-settled")).toBe(true);
 });
+
+const head = { name: "Lead", avatar: () => <>(face)</> };
+
+it("names the sender once at the top of a reply, and again above text after worker rows", async () => {
+  const call: FeedToolCall = { id: "survey", name: "subagent", status: "done", isError: false,
+    arguments: { action: "start", label: "Survey", prompt: "Check the orchard." } };
+  const detail: FeedDetail = { id: "m_answer", timestamp: finished, text: "Starting.\nStill starting.\nStarted.", reasoning: [],
+    toolCalls: [call], parts: [{ type: "text", text: "Starting.", timestamp: finished }, { type: "text", text: "Still starting.", timestamp: finished },
+      { type: "tool", call }, { type: "text", text: "Started.", timestamp: finished }] };
+  vi.mocked(fetchChatSubagents).mockResolvedValueOnce({ items: [{
+    id: "survey-run", toolCallId: call.id, label: "Survey", cwd: "/tmp", prompt: "", status: "done", mode: "async",
+    startedAt: "2026-10-01T10:00:00.000Z", finishedAt: "2026-10-01T10:00:42.000Z", updates: [],
+  }] });
+  const { frame } = mount(async () => detail, "simple", false, { head }, true);
+  frame([{ ...detail, role: "assistant", toolCallCount: 1 }]);
+  await waitFor(() => expect(root.textContent).toMatch(
+    /\(face\)Lead\s*Starting\..*Still starting\..*Subagent\s*Survey\s*finished.*\(face\)Lead\s*Started\./s));
+  expect(getAllByText(root, "Lead")).toHaveLength(2);
+});
+
+it("names the sender over the waiting row and the running reply, and on no message of the person", () => {
+  const { frame } = mount(async () => { throw new Error("no detail"); }, "simple", false, { head, sending: true });
+  frame([{ id: "m_1", role: "user", sender: "Local user", timestamp: started, text: "Survey the orchard" }]);
+  expect(getAllByText(root, "Lead")).toHaveLength(1);
+  frame([{ id: "m_1", role: "user", sender: "Local user", timestamp: started, text: "Survey the orchard" }],
+    { runId: "turn", text: "Looking.", reasoning: [], toolCalls: [] });
+  expect(root.textContent).toMatch(/Survey the orchard.*Lead\s*Looking\./s);
+  expect(getAllByText(root, "Lead")).toHaveLength(1);
+});
+
+it("calls a running, finished and reported run a worker, without the word subagent", async () => {
+  const call = (id: string, label: string): FeedToolCall => ({ id, name: "subagent", status: "done", isError: false,
+    arguments: { action: "start", label, prompt: "Count." } });
+  const calls = [call("a", "refund-tests"), call("b", "refund-check")];
+  const detail: FeedDetail = { id: "m_answer", timestamp: finished, text: "", reasoning: [], toolCalls: calls,
+    parts: calls.map((item) => ({ type: "tool" as const, call: item })) };
+  const run = { cwd: "/tmp", prompt: "Count.", mode: "async" as const, startedAt: "2026-10-01T10:00:00.000Z" };
+  vi.mocked(fetchChatSubagents).mockResolvedValueOnce({ items: [
+    { ...run, id: "run-a", toolCallId: "a", label: "refund-tests", status: "running",
+      updates: [{ at: run.startedAt, kind: "text", text: "Listing the refund cases" }] },
+    { ...run, id: "run-b", toolCallId: "b", label: "refund-check", status: "done", finishedAt: "2026-10-01T10:06:00.000Z", updates: [] },
+  ] });
+  const { frame } = mount(async () => detail, "simple", false, { workers: true }, true);
+  frame([{ ...detail, role: "assistant", toolCallCount: 2 },
+    { id: "r", role: "event", kind: "subagent", run: "run-c", attempt: "1", label: "invoice-check", status: "done", text: "", timestamp: finished },
+    { id: "r2", role: "event", kind: "subagent", run: "run-b", attempt: "1", label: "refund-report", status: "done", text: "", timestamp: finished }]);
+  await waitFor(() => {
+    for (const name of [/refund-tests.*Listing the refund cases/, /refund-check finished in 6m 00s/,
+      /invoice-check finished(?! in)/, /refund-report finished in 6m 00s/]) expect(getByRole(root, "button", { name })).toBeTruthy();
+  });
+  expect(root.textContent).not.toMatch(/subagent/i);
+  const running = getByRole(root, "button", { name: /Listing the refund cases/ });
+  fireEvent.click(running);
+  expect(getByRole(root, "button", { name: "Stop worker" })).toBeTruthy();
+  expect(queryByRole(root, "button", { name: "Stop subagent" })).toBeNull();
+});

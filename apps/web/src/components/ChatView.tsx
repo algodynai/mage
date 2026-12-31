@@ -6,7 +6,11 @@ import { createExtensionsView, type ExtensionsTab, type SettingsKind } from "./c
 import { useRequester, agentConversationsOff } from "../lib/requester";
 import { adminHref } from "../lib/settings-nav";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
-import { Icon } from "./ui/Icon";
+import { Icon, iconName } from "./ui/Icon";
+import { ItemTitle } from "./ItemTitle";
+import { FrameView } from "./chat/FrameView";
+import { documentTitle, setChatItemTitle } from "../lib/document-title";
+import { extensionAnswers, extensionMissedRead, extensionReadFailed, findThreadItem, itemExtension, watchExtensionItems } from "../lib/extension-items";
 import { createPanelHost, PanelButtons, PanelSurface, type PanelDefinition } from "./ui/PanelHost";
 import { createFileDrop } from "./chat/file-drop";
 import { ComposerAttachmentNotices } from "./chat/PendingAttachments";
@@ -131,7 +135,6 @@ import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
 import { WarningBox } from "./ui/Notice";
 import { agentActivity, agentExitPhase, mainWorking, markAgentRead } from "../lib/agent-activity";
-import { findThreadItem, watchExtensionItems } from "../lib/extension-items";
 import { registerNova } from "../lib/nova";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { createWebhookAttention } from "../extensions/webhooks/attention";
@@ -452,6 +455,43 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const artifactList = createArtifactList(() => ({ agentId: params.agentId, gateway: agent()?.gateway }), artifactQuery);
   createEffect(on(() => params.agentId, () => setArtifactQuery(""), { defer: true }));
 
+  const threads = createDurableThreads(() => shell() ? params.agentId : undefined, threadId, switchThread, (removedId) => {
+    mutateMemory((current) => {
+      if (current?.id !== params.agentId || !current.data) return current;
+      const topics = current.data.topics.map((topic) => topic.threadId === removedId ? { ...topic, threadId: undefined } : topic);
+      return { ...current, data: { ...current.data, topics } };
+    });
+    if (panels.isOpen("memory")) void refreshMemory();
+  });
+  /** The `?thread=` of the address, also before the agent says that this chat has threads. */
+  const linkThread = () => typeof searchParams.thread === "string" && searchParams.thread || undefined;
+  watchExtensionItems(() => !!linkThread());
+  /** The agent says whether this chat has threads, and it has none. The `?thread=` then opens nothing. */
+  const ignoresThread = () => {
+    const known = !agent.error && agent.latest?.id === params.agentId ? agent.latest : undefined;
+    return !!known && (!known.durable || durableModeSettled()) && !shell();
+  };
+  /** The extension item that this thread is the chat of. Such a page is the page of the item, not of the agent. */
+  const itemPage = createMemo((previous: { extension: ReturnType<typeof itemExtension>; item: NonNullable<ReturnType<typeof findThreadItem>>; address: string } | undefined) => {
+    const thread = linkThread();
+    if (!thread || ignoresThread()) return;
+    const address = JSON.stringify([params.agentId, thread]);
+    const item = findThreadItem(params.agentId, thread);
+    if (item) return { extension: itemExtension(item), item, address };
+    if (previous?.address === address && extensionMissedRead({ gateway: previous.extension.gateway, id: previous.extension.id })) return previous;
+  });
+  /**
+   * A direct link does not say yet if its thread is the chat of an item. Until the thread list has the thread, or
+   * the items answer or fail, the page shows nothing of the agent.
+   */
+  const unresolved = createMemo(() => {
+    const thread = linkThread();
+    if (!thread || itemPage() || agent.error) return false;
+    const known = agent.latest?.id === params.agentId ? agent.latest : undefined;
+    if (!known || (known.durable && !durableModeSettled())) return true;
+    return shell() && !threads.items().some(({ id }) => id === thread) &&
+      extensionAnswers() === undefined && !extensionReadFailed();
+  });
   // Register agent panels here in toolbar and phone tab order.
   const artifactsPanel: PanelDefinition = {
     id: "artifacts",
@@ -631,14 +671,52 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     draft: () => threads.draftActive(),
     refreshKey: () => session.deviceApprovals().length,
   });
-  const panels = createPanelHost(() => [
+  /** The extension page of the item. It stays the same object, so its frame loads again only for a new page. */
+  const itemPanelAddress = createMemo(() => {
+    const page = itemPage();
+    const panel = page?.item.thread?.panel;
+    return panel && JSON.stringify([page.extension.gateway ?? null, page.extension.id, panel.path]);
+  });
+  const itemPanel = createMemo(on(itemPanelAddress, (address): PanelDefinition | undefined => {
+    if (!address) return;
+    const [gateway, extensionId, url] = JSON.parse(address) as [string | null, string, string];
+    const panel = () => itemPage()?.item.thread?.panel;
+    const label = () => panel()?.name ?? "";
+    return {
+      id: "item-panel",
+      get label() { return label(); },
+      title: label,
+      icon: () => <Icon name={iconName(panel()?.icon)} aria-hidden="true" />,
+      named: true,
+      bare: true,
+      content: () => <FrameView mode="panel" renderHeader={() => null} errorReload
+        target={{ kind: "extension", gateway: gateway ?? undefined, extensionId, key: address, url, title: untrack(label) }} />,
+    };
+  }));
+  /** An item page has no panels of the agent. The chat itself still opens these two, so no card has a dead button. */
+  const quietDevicePanel = { ...devicePanel, quiet: true };
+  const quietLocalDevicePanel = { ...localDevicePanel, quiet: true };
+  const quietConversationsPanel = { ...conversationsPanel, quiet: true };
+  const itemPanels = (): PanelDefinition[] => {
+    const own = itemPanel();
+    return [
+      ...(extensionsGateway() ? [quietDevicePanel] : askAccess.links().length ? [quietLocalDevicePanel] : []),
+      ...(showsConversations() ? [quietConversationsPanel] : []),
+      ...(own ? [own] : []),
+    ];
+  };
+  const agentPanels = (): PanelDefinition[] => [
     ...(extensionsGateway() ? [devicePanel] : askAccess.links().length ? [localDevicePanel] : []),
     ...(hasSettings() ? [settingsPanel] : []),
     extensionsPanel,
     ...(jobsAgentId() ? [jobsPanel] : []),
     ...(webhooksAgentId() ? [webhooksPanel] : []),
     ...(shell() ? [artifactsPanel, ...(showsConversations() ? [conversationsPanel] : []), memoryPanel] : []),
-  ], "agent-chat");
+  ];
+  const panels = createPanelHost(() => unresolved() ? [] : itemPage() ? itemPanels() : agentPanels(), "agent-chat");
+  // A panel belongs to its page. A change to another item page, or to or from one, closes it.
+  const itemKey = createMemo(() => itemPage()?.item.key);
+  createEffect(on(itemKey, () => panels.close(), { defer: true }));
   createEffect(() => { if (!panels.isOpen(conversationsPanel.id)) conversations()?.show(); });
   const openRun = (run: AgentRun, trigger: HTMLElement) => {
     const state = conversations();
@@ -677,6 +755,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       setSearchParams({ panel: undefined, tab: undefined }, { replace: true });
       return;
     }
+    // The list of panels is empty until the page is known, so the address keeps the panel until then.
+    if (unresolved()) { panelQueryLink = undefined; return; }
     if (!extensionsAgent() || !extensionsRequester().ready) return;
     const agentId = params.agentId;
     // A chat of a local agent gets this panel only after its links are read.
@@ -763,14 +843,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     // Let any same-tick resource refresh start before replacing it with a post-drop read.
     queueMicrotask(() => { if (params.agentId === agentId && shell()) void refreshMemory(); });
   };
-  const threads = createDurableThreads(() => shell() ? params.agentId : undefined, threadId, switchThread, (removedId) => {
-    mutateMemory((current) => {
-      if (current?.id !== params.agentId || !current.data) return current;
-      const topics = current.data.topics.map((topic) => topic.threadId === removedId ? { ...topic, threadId: undefined } : topic);
-      return { ...current, data: { ...current.data, topics } };
-    });
-    if (panels.isOpen("memory")) void refreshMemory();
-  });
   // A thread that the list does not have, as a hidden thread of an extension, leaves the earlier focus.
   const focusListed = createMemo(() => !threadId() || threads.items().some((thread) => thread.id === threadId()));
   createEffect(() => {
@@ -1290,7 +1362,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // centered position to the docked one.
   const heroEmpty = createMemo(
     () =>
-      threads.draftActive() || (!loading() &&
+      threads.draftActive() || (!unresolved() && !loading() &&
       !isStreaming() &&
       (!linked() || historyLoaded()?.scope === currentSession()) &&
       (feed() ? historyLoaded()?.empty === true : simpleMessages().length === 0 && fullMessages().length === 0) &&
@@ -1944,15 +2016,26 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     locked: () => !!impersonationStatus()?.active || uploadingFiles(),
     onPlaced: () => resizeTextarea(),
   });
+  /** The name over each reply of an item page. */
+  const replyName = () => itemPage() && (itemPage()!.item.thread?.role ?? agentName());
+  /** How the message box speaks of the agent: the role of the item as "the Lead", or else the name. */
+  const spokenName = () => {
+    const role = itemPage()?.item.thread?.role;
+    return role ? `the ${role}` : agentName();
+  };
+  const replyHead = createMemo(() => itemPage() ? {
+    get name() { return replyName()!; },
+    avatar: () => <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji" />,
+  } : undefined);
   const busyMode = () => agent()?.queueMode ?? (agent()?.durable ? "steer" : "queue");
   const hasDraft = () => !!input().trim() || annotations.notes().length > 0;
   const blockedBusyFiles = () => isStreaming() && pendingFiles().length > 0;
   const busyHint = () => {
     if (blockedBusyFiles()) return "Wait for the current response before attaching files.";
     switch (busyMode()) {
-      case "steer": return `${agentName()} reads this before its next step`;
-      case "queue": return `Sends when ${agentName()} is done`;
-      case "interrupt": return `Stops ${agentName()} and sends this`;
+      case "steer": return `${spokenName().replace(/^the /, "The ")} reads this before its next step`;
+      case "queue": return `Sends when ${spokenName()} is done`;
+      case "interrupt": return `Stops ${spokenName()} and sends this`;
     }
   };
   const agentWorking = () => modeEnabled() ? !!agentActivity(params.agentId)?.running : isStreaming();
@@ -2017,7 +2100,53 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const closable = () => !threadsApart() || threads.draftActive() ? undefined
     : threads.items().find((thread) => thread.id === threadId() && !thread.closed)?.id;
   let toolbarRef!: HTMLDivElement;
-  const toolbar = () => (
+  const itemTitle = createMemo(() => itemPage()?.item.title);
+  createEffect(() => {
+    const title = itemTitle();
+    setChatItemTitle(title);
+    if (title) document.title = documentTitle({ pathname: location.pathname, brandingName: capabilities.branding?.name, agentName: title });
+  });
+  onCleanup(() => setChatItemTitle(undefined));
+  const itemIcon = () => {
+    const found = itemPage()!;
+    return iconName(found.extension.types.find(({ id }) => id === found.item.type)?.icon);
+  };
+  const panelButtons = () => <Show when={!isPhone()}>
+    <div class="chat-toolbar-tools">
+      <PanelButtons host={panels} leading />
+      <PanelButtons host={panels} />
+    </div>
+  </Show>;
+  const itemToolbar = () => (
+    <div class="chat-toolbar">
+      <Show when={isPhone()}>
+        <A href="/" class="chat-toolbar-button" aria-label="Back"><Icon name="arrow-left" /></A>
+      </Show>
+      <div class="item-toolbar">
+        <ItemTitle icon={itemIcon()} title={itemPage()!.item.title} gateway={itemPage()!.extension.gateway} />
+        <Show when={!isPhone() && agent.latest?.name}>{(name) =>
+          <span class="item-lead">{itemPage()!.extension.gateway ? "· " : ""}Led by {name()}</span>
+        }</Show>
+      </div>
+      {panelButtons()}
+      <Show when={isPhone()}>
+        <ChatSettingsMenu chatOnly agentId={params.agentId} onPick={startFreshChat}
+          triggerRef={(element) => { moreButton = element; }}
+          phoneTools={extensionsGateway() || askAccess.links().length > 0 ? deviceMenuItem : undefined} />
+        <PanelButtons host={panels} phone />
+      </Show>
+    </div>
+  );
+  const deviceMenuItem = (close: () => void) => (
+    <button type="button" role="menuitemcheckbox" aria-checked={panels.isOpen("device")}
+      onClick={() => { close(); panels.open("device", moreButton); }}>
+      <Icon name="laptop" aria-hidden="true" />{DEVICE_ACCESS_LABEL}
+    </button>
+  );
+  const toolbar = () => <Show when={!unresolved()} fallback={<div class="chat-toolbar" />}>
+    <Show when={!itemPage()} fallback={itemToolbar()}>{agentToolbar()}</Show>
+  </Show>;
+  const agentToolbar = () => (
     <div class="chat-toolbar" ref={toolbarRef}>
       <Tooltip label={backLabel()} placement="bottom">
         <A href={projectId() ? `/p/${projectId()}` : "/agents"} class="chat-toolbar-button" aria-label={backLabel()}>
@@ -2062,12 +2191,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           id, gateway: agent()?.gateway, agentId: params.agentId!, agentName: agent()?.name ?? "the agent",
         }} />}</Show>
       </Show>
-      <Show when={!isPhone()}>
-        <div class="chat-toolbar-tools">
-          <PanelButtons host={panels} leading />
-          <PanelButtons host={panels} />
-        </div>
-      </Show>
+      {panelButtons()}
       <ChatSettingsMenu
         agentId={params.agentId}
         sessionId={session.appSessionId()}
@@ -2079,10 +2203,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         triggerRef={(element) => { moreButton = element; }}
         phoneTools={isPhone() ? (close) => <>
           <Show when={extensionsGateway() || askAccess.links().length > 0}>
-            <button type="button" role="menuitemcheckbox" aria-checked={panels.isOpen("device")}
-              onClick={() => { close(); panels.open("device", moreButton); }}>
-              <Icon name="laptop" aria-hidden="true" />{DEVICE_ACCESS_LABEL}
-            </button>
+            {deviceMenuItem(close)}
           </Show>
           <Show when={shell()}>
             <button type="button" role="menuitemcheckbox" aria-checked={panels.isOpen("memory")} onClick={() => { close(); panels.toggle("memory", moreButton); }}>
@@ -2112,7 +2233,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     >
       <div class="chat-main" inert={isPhone() && (viewsCovered() || appViews.tabs().length > 0)}>
       <Show when={shell()}>
-        <DurableThreadTabs agentId={params.agentId} threads={threads} inSidebar={threadsApart()} />
+        <DurableThreadTabs agentId={params.agentId} threads={threads} inSidebar={threadsApart() || !!itemPage() || unresolved()} />
       </Show>
       <Show when={firstChat.readError()}><p role="status">{configuredPlatformName()} could not check the first turn. {configuredPlatformName()} will try again.</p></Show>
       <ArchivedSessionBanner
@@ -2160,6 +2281,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             "feed-messages": !!feed(),
           }}
         >
+          <Show when={!unresolved()} fallback={<div class="feed-notice" role="status">Loading messages…</div>}>
           <Show when={feedChat()} keyed fallback={
             <Show when={!threads.draftActive()}>
               <ChatTranscript agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading} session={session} viewMode={viewMode} appViews={userAppViews} onUserMessage={handleViewMessage} />
@@ -2168,11 +2290,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} agentRuns={showsConversations() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
+              head={replyHead()} workers={!!itemPage()}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
               reopenable={(id) => threads.items().some((thread) => thread.id === id && thread.closed)}
               onReopenThread={shell() && !threadId() && !impersonationStatus()?.active
                 ? (id) => void threads.open(id, () => chat.feed.revokeReopen(id)) : undefined}
               threadActionBusy={threads.busy()} />}
+          </Show>
           </Show>
           <DeviceApprovalCards
             agentName={agent()?.name ?? "The agent"}
@@ -2193,8 +2317,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             </Show>
           </Button>
         </Show>
-        <Show when={feedChat()?.subagents} keyed>{(chat) =>
-          <SubagentRunningStrip chat={chat} onShow={(id) => void jumpToSubagentDispatch(id)} />
+        <Show when={!unresolved() && feedChat()?.subagents} keyed>{(chat) =>
+          <SubagentRunningStrip chat={chat} workers={!!itemPage()} onShow={(id) => void jumpToSubagentDispatch(id)} />
         }</Show>
         {/* In a chat of an agent of this computer, the oldest waiting request replaces the working line. */}
         <Show when={!agent()?.gateway && oldestAsk()} fallback={
@@ -2326,11 +2450,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             placeholder={
               impersonationStatus()?.active
                 ? "Read-only — exit impersonation to send."
+                : unresolved()
+                  ? ""
                 : shell() && activeDashboardTitle()
                   ? `Message about ${activeDashboardTitle()}…`
                   : isStreaming() && busyMode() === "steer"
-                    ? `Add to what ${agentName()} is doing…`
-                    : `Message ${agentName()}…`
+                    ? `Add to what ${spokenName()} is doing…`
+                    : `Message ${spokenName()}…`
             }
             value={input()}
             disabled={impersonationStatus()?.active}
@@ -2375,8 +2501,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       </Show>
       </div>
       <Show when={panels.active() || viewsCovered() || appViews.tabs().length > 0}>
-        <ChatSidePanel durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
-          label={log() ? "Subagent log" : undefined}>
+        <ChatSidePanel defaultWidth={panels.active()?.bare ? 384 : undefined} durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
+          label={log() ? (itemPage() ? "Worker log" : "Subagent log") : undefined}>
           <div class="chat-artifact-layer" hidden={viewsCovered()}>
             <ChatPanelTabs appViews={appViews} agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading}
               sessionId={session.appSessionId()} onUserMessage={handleViewMessage}

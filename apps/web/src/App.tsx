@@ -53,7 +53,7 @@ import {
   renderExtensionRoutes,
 } from "./lib/web-route-registry";
 import { knownAgents, loadAgents } from "./lib/agent-list";
-import { documentTitle } from "./lib/document-title";
+import { chatItemTitle, documentTitle } from "./lib/document-title";
 import {
   preloadAgents, preloadArchive, preloadDashboards, preloadProject, preloadRoom, preloadSettings, preloadSkills,
 } from "./lib/page-preloads";
@@ -228,7 +228,7 @@ function Layout(props: { children?: JSX.Element }) {
     document.title = documentTitle({
       pathname: location.pathname,
       brandingName: capabilities.branding?.name,
-      agentName: chatAgentName(),
+      agentName: chatItemTitle() ?? chatAgentName(),
     });
   });
 

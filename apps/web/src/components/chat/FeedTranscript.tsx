@@ -18,7 +18,7 @@ import { activityCallState } from "@mage/shared/activity-summary";
 import type { AppViewCall, AppViews } from "./appViews";
 import type { createFeedWindow } from "./feed-window";
 import { subagentGist } from "./subagent-gist";
-import { SubagentDispatchRow, subagentDispatchArgs, subagentStatuses } from "./SubagentDispatchRow";
+import { SubagentDispatchRow, showsDispatchRow, subagentDispatchArgs, subagentStatuses } from "./SubagentDispatchRow";
 import { subagentElapsed, type ChatSubagents } from "./chat-subagents";
 import type { SubagentRun } from "@mage/shared/types";
 import "./styles/durable-feed.css";
@@ -115,6 +115,10 @@ type TranscriptProps = {
   /** Agents that a user message can mention. */
   mentionAgents?: readonly MentionAgent[];
   subagents?: ChatSubagents;
+  /** Call subagents workers, as the page of an item does. */
+  workers?: boolean;
+  /** The direct look with a named sender above each reply. */
+  head?: ReplyHead;
   agentRuns?: AgentRunMaps;
   /** Show the message that a reply answers. */
   onShowRequest?: (messageId: string) => void;
@@ -122,6 +126,8 @@ type TranscriptProps = {
   subagentModelName?: (run: SubagentRun) => string | undefined;
   onUserMessage: (viewKey: string, text: string) => Promise<void>;
 };
+/** Who wrote a reply of an agent chat: a face and a name above its text. */
+type ReplyHead = { name: string; avatar: () => JSX.Element };
 type ToolRow = { id: string; name: string; arguments?: unknown; result?: FullToolResultMessage };
 type TraceEntry = Extract<ActivityStep, { type: "thinking" }> | { type: "tool"; call: FeedToolCall };
 type ActivityContext = { disclosures: Map<string, boolean>; stopped?: true; pendingLabel?: string; failedWithoutReply?: boolean };
@@ -152,6 +158,18 @@ export function markActive(items: ActivityStep[], running: boolean): ActivitySte
     ? [...items.slice(0, -1), { ...last, active: true }] : items;
 }
 
+function ReplyHeadRow(props: { head: ReplyHead }) {
+  return <div class="feed-reply-head">
+    <span class="feed-reply-face" aria-hidden="true">{props.head.avatar()}</span>
+    <strong>{props.head.name}</strong>
+  </div>;
+}
+
+function hasWorkerRows(chat: ChatSubagents | undefined, items: ActivityStep[]) {
+  return !!chat && items.some((item) => item.type === "tool" && !!item.id &&
+    showsDispatchRow(chat, { id: item.id, name: item.name, arguments: item.arguments, status: item.status ?? "done" }));
+}
+
 function FeedAppRow(props: TranscriptProps & { row: ToolRow }) {
   return <McpAppToolRow agentId={props.agentId} gateway={props.gateway} gatewayPending={props.gatewayPending}
     sessionId={props.sessionId} appViews={props.appViews} onUserMessage={props.onUserMessage}
@@ -180,7 +198,7 @@ function FeedDispatchRows(props: TranscriptProps & { items: ActivityStep[] }) {
     <div class="subagent-dispatch-list">
       <For each={[...calls().keys()]}>{(id) =>
         <SubagentDispatchRow chat={chat} call={calls().get(id)!} agentName={props.agentName}
-          flashing={props.flashingSubagent} modelName={props.subagentModelName} />
+          flashing={props.flashingSubagent} modelName={props.subagentModelName} workers={props.workers} />
       }</For>
     </div>
   }</Show>;
@@ -438,6 +456,12 @@ function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
   }));
   const lastText = createMemo(() => rows().findLastIndex((row) => row.type === "text"));
   const answerCalls = createMemo(() => props.parts.flatMap((part) => part.type === "tool" ? [part.call] : []));
+  /** The first text after worker rows names the sender again. */
+  const followsWorkers = (index: number) => {
+    const earlier = rows().slice(0, index);
+    return earlier.slice(earlier.findLastIndex((row) => row.type === "text") + 1)
+      .some((row) => row.type === "activity" && hasWorkerRows(props.subagents, row.items));
+  };
   return <>
     <Index each={rows()}>{(row, index) => {
       const current = <T extends AnswerRow["type"],>(type: T) => {
@@ -462,7 +486,10 @@ function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
           {(app) => <FeedAppRow {...props} row={app().row} />}
         </Show>
         <Show when={current("text")}>
-          {(part) => props.renderText(part, () => lastText() === index)}
+          {(part) => <>
+            <Show when={followsWorkers(index) && props.head}>{(head) => <ReplyHeadRow head={head()} />}</Show>
+            {props.renderText(part, () => lastText() === index)}
+          </>}
         </Show>
       </>;
     }}</Index>
@@ -596,10 +623,17 @@ type FeedEvent = Extract<FeedItem, { role: "event" }>;
 
 const surfaceNames = { slack: "Slack", mattermost: "Mattermost", discord: "Discord" } as const;
 
-function SubagentReportRow(props: { item: Extract<FeedEvent, { kind: "subagent" }> }) {
+function SubagentReportRow(props: { item: Extract<FeedEvent, { kind: "subagent" }>; workers?: boolean; chat?: ChatSubagents }) {
   const [expanded, setExpanded] = createSignal(false);
   const status = () => subagentStatuses[props.item.status];
   const gist = createMemo(() => subagentGist(props.item));
+  /** How long the worker ran, when the chat knows its run. */
+  const took = () => {
+    const run = props.workers ? props.chat?.byId().get(props.item.run) : undefined;
+    if (!run?.finishedAt) return;
+    const elapsed = subagentElapsed(Date.parse(run.startedAt), Date.parse(run.finishedAt));
+    return `${props.item.status === "done" ? " in " : " after "}${elapsed}`;
+  };
   const { feedback, copy } = createCopyFeedback(async () => {
     await navigator.clipboard.writeText(props.item.run);
     return true;
@@ -609,7 +643,7 @@ function SubagentReportRow(props: { item: Extract<FeedEvent, { kind: "subagent" 
       <Icon name="chevron-right" class="feed-subagent-chevron" aria-hidden="true" />
       <Icon name={status().icon} class="feed-subagent-status" role="img" aria-label={status().label} />
       <span class="feed-subagent-summary">
-        Subagent <b>{props.item.label}</b> {status().verb}
+        {props.workers ? "" : "Subagent "}<b>{props.item.label}</b> {status().verb}{took()}
         <Show when={!expanded() && gist()}><span class="feed-subagent-gist"> · {gist()}</span></Show>
       </span>
       <FeedTime timestamp={props.item.timestamp} />
@@ -635,9 +669,9 @@ function SubagentReportRow(props: { item: Extract<FeedEvent, { kind: "subagent" 
 }
 
 function FeedEventRow(props: {
-  agentId: string; item: FeedEvent; agentRuns?: AgentRunMaps; onReopenThread?: (id: string) => void; reopenable?: (id: string) => boolean; busy?: boolean;
+  agentId: string; item: FeedEvent; agentRuns?: AgentRunMaps; onReopenThread?: (id: string) => void; reopenable?: (id: string) => boolean; busy?: boolean; workers?: boolean; subagents?: ChatSubagents;
 }) {
-  if (props.item.kind === "subagent") return <SubagentReportRow item={props.item} />;
+  if (props.item.kind === "subagent") return <SubagentReportRow item={props.item} workers={props.workers} chat={props.subagents} />;
   if (props.item.kind === "agent-reports") {
     const reports = () => props.item.kind === "agent-reports" ? props.item.reports : [];
     return <AgentReportRows reports={reports()} avatar={(run) => props.agentRuns?.byId().get(run)?.avatar}
@@ -649,7 +683,7 @@ function FeedEventRow(props: {
     return <div class="feed-subagent" data-status={status}>
       <div class="feed-subagent-completion">
         <Icon name={appearance.icon} class="feed-subagent-status" role="img" aria-label={appearance.label} />
-        <span class="feed-subagent-summary">Subagent <b>{label}</b> {appearance.verb}</span>
+        <span class="feed-subagent-summary">{props.workers ? "" : "Subagent "}<b>{label}</b> {appearance.verb}</span>
         <span class="subagent-elapsed">{subagentElapsed(0, durationMs)}</span>
         <FeedTime timestamp={timestamp} />
       </div>
@@ -1172,6 +1206,7 @@ export function FeedTranscript(props: TranscriptProps & {
               <FeedTime timestamp={assistant()!.timestamp} />
             </div>
           }</Show>
+          <Show when={direct() && props.head}>{(head) => <ReplyHeadRow head={head()} />}</Show>
           <Show when={repliesTo()}>{(request) =>
             <button type="button" class="feed-reply-to" onClick={() => props.onShowRequest?.(request().id)}>
               <Icon name="corner-up-left" aria-hidden="true" />
@@ -1182,6 +1217,9 @@ export function FeedTranscript(props: TranscriptProps & {
             <FeedActivity {...props} live={flatLive()} running={isRunning()} detail={detail()} settled={settledDetail()}
               disclosures={disclosures} pendingLabel={activity()?.activity} stopped={assistant()?.stopped}
               failedWithoutReply={failedWithoutReply()} timestamp={assistant()?.timestamp ?? timestamp} waiting={!!activity() && !text() && !assistant()?.toolCallCount} />
+            <Show when={!!text() && hasWorkerRows(props.subagents, detail()?.toolCalls.map(feedToolStep) ?? flatLive()?.toolCalls.map(feedToolStep) ?? []) && props.head}>
+              {(head) => <ReplyHeadRow head={head()} />}
+            </Show>
             <Show when={!orderedAnswer() && joined().head}>
               <AnswerMessage text={joined().head} footer={false} />
             </Show>
@@ -1208,7 +1246,8 @@ export function FeedTranscript(props: TranscriptProps & {
         <Show when={seam()}>{(marker) => <MemoryRefreshed seam={marker()} />}</Show>
         <Show when={event()}>
           {(current) => <FeedEventRow agentId={props.agentId} item={current()} agentRuns={props.agentRuns}
-            onReopenThread={props.onReopenThread} reopenable={props.reopenable} busy={props.threadActionBusy} />}
+            onReopenThread={props.onReopenThread} reopenable={props.reopenable} busy={props.threadActionBusy} workers={props.workers}
+            subagents={props.subagents} />}
         </Show>
         <Show when={failure()}>
           {(notice) => <div class="message assistant system-message no-anim" role="status"
@@ -1246,7 +1285,10 @@ export function FeedTranscript(props: TranscriptProps & {
       </>}</For>
       {/* The same row as a live answer, so the first live frame takes its place without a jump. */}
       <Show when={showWorking()}>
-        <div class="feed-row" classList={{ "direct-feed-row": direct() }}><Activity steps={[]} mode={props.mode} running /></div>
+        <div class="feed-row" classList={{ "direct-feed-row": direct() }}>
+          <Show when={direct() && props.head}>{(head) => <ReplyHeadRow head={head()} />}</Show>
+          <Activity steps={[]} mode={props.mode} running />
+        </div>
       </Show>
     </Show>
   </>;

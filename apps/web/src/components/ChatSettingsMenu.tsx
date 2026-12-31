@@ -21,15 +21,17 @@ export function ChatSettingsMenu(props: {
   triggerRef?: (element: HTMLButtonElement) => void;
   beforePick?: (proceed: () => void) => void;
   onPick: (agentId: string) => void;
+  /** Only what is about this chat: no default agent and no share link. */
+  chatOnly?: boolean;
 }) {
   const [open, setOpen] = createSignal(false);
-  const [preference, { mutate: setPreference }] = createResource(() => !props.projectId && props.agentId, () => fetchMainAgentPreference().catch(() => null));
+  const [preference, { mutate: setPreference }] = createResource(() => !props.projectId && !props.chatOnly && props.agentId, () => fetchMainAgentPreference().catch(() => null));
   const currentPreference = () => preference.state === "ready" || preference.state === "refreshing" ? preference.latest : undefined;
   const isMain = () => currentPreference()?.accessible === true && currentPreference()?.mainAgentId === props.agentId;
   const [agents, setAgents] = createSignal<Agent[] | null>(null);
   const [loading, setLoading] = createSignal(false);
   const [sharing, setSharing] = createSignal(false);
-  const canShare = () => capabilities.multiUser && !!props.sessionId;
+  const canShare = () => !props.chatOnly && capabilities.multiUser && !!props.sessionId;
   const scope = () => `${props.agentId}\n${props.sessionId ?? ""}`;
   const [share, { mutate: setShare }] = createResource(
     () => open() && canShare() ? scope() : null,
@@ -134,7 +136,7 @@ export function ChatSettingsMenu(props: {
             <hr role="separator" />
           </>}
         </Show>
-        <Show when={!props.projectId && !isMain()}>
+        <Show when={!props.projectId && !props.chatOnly && !isMain()}>
           <button type="button" role="menuitem" disabled={loading()} onClick={() => void openPicker()}><Icon name="star" />Set as default agent</button>
         </Show>
         <Show when={canShare()}>

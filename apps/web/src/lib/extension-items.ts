@@ -17,7 +17,7 @@ export type ExtensionItem = {
   title: string;
   /** An item has exactly one of `path`, a page of the extension, and `thread`, a chat. */
   path?: string;
-  thread?: { agentId: string; id: string; role?: string };
+  thread?: { agentId: string; id: string; role?: string; panel?: { name: string; icon: string; path: string } };
   lastMessage?: string;
   activityAt?: number;
   unread?: boolean;
@@ -57,6 +57,17 @@ export const answeredExtensions = () => (extensionAnswers() ?? []).filter((entry
 export const findThreadItem = (agentId: string | undefined, threadId: string | undefined) =>
   threadId === undefined ? undefined : answeredExtensions().flatMap((extension) => extension.items)
     .find((item) => item.thread?.agentId === agentId && item.thread?.id === threadId);
+
+/** The extension of an item that a read gave. */
+export const itemExtension = (item: ExtensionItem) => answeredExtensions().find((extension) => extension.items.includes(item))!;
+
+/**
+ * The last read said nothing about this extension, because it or its gateway missed. An open page of one of its items
+ * stays then, so the person keeps what they see and typed.
+ */
+export const extensionMissedRead = (extension: { gateway?: string; id: string }) =>
+  (extension.gateway !== undefined && awayGateways().includes(extension.gateway)) ||
+  !!extensionAnswers()?.some((entry) => entry.gateway === extension.gateway && entry.id === extension.id && entry.status === "unavailable");
 
 /** The address of an item: its chat, or else its page next to the sidebar. */
 export const extensionItemHref = (extension: string, { type, id, thread }: Pick<ExtensionItem, "type" | "id" | "thread">, gateway?: string) =>

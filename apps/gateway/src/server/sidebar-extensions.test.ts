@@ -536,3 +536,33 @@ it("shows a thread item only to the owner of the thread, from the extension that
     await gateway.close();
   }
 }, 30_000);
+
+// ALG-1278: a thread item can give a panel page.
+it("passes the panel of a thread item, and drops only a panel with a wrong path", async () => {
+  let context!: ExtensionContext;
+  let answer: ExtensionSidebar["items"] = [];
+  const garden = fixture("garden", { getSidebar: async () => beds(...answer) });
+  const gateway = await startDurableTestGateway({
+    fixtureExtensions: [garden],
+    async startChannels(started) {
+      const { bindExtensionContext } = await import("../extensions/context.js");
+      context = bindExtensionContext(started, garden);
+    },
+  });
+  try {
+    await gateway.setDurableMode("local", true);
+    const make = () => context.createPrivateThread!("pilot", "local", { title: "Bed", hiddenFromSidebar: true });
+    const panel = (path: string) => ({ name: "Board", icon: "square-kanban", path });
+    const thread = async (id: string, path: string) =>
+      ({ type: "bed", id, title: id, thread: { agentId: "pilot", id: await make(), panel: panel(path) } });
+    answer = [await thread("good", "/x/garden/board/good"), await thread("away", "/x/shed/board"), await thread("query", "/x/garden/board?id=1")];
+    const items = (await (await gateway.request("local", read)).json()).extensions[0].items;
+    expect(items.map(({ id, thread: found }: { id: string; thread: { panel?: unknown } }) => [id, found.panel])).toEqual([
+      ["good", { name: "Board", icon: "square-kanban", path: "/x/garden/board/good" }],
+      ["away", undefined],
+      ["query", undefined],
+    ]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

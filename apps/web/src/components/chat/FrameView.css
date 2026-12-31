@@ -105,3 +105,5 @@
     padding-left: 64px;
   }
 }
+
+.frame-view-reload { align-self: flex-start; margin: 0 12px 12px; }

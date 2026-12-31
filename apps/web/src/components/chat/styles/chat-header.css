@@ -187,3 +187,14 @@
 @media (max-width: 768px) {
   .agent-description-inline, .chat-toolbar-tools { display: none; }
 }
+
+.chat-toolbar-tools .chat-toolbar-button.panel-tool-named {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  color: var(--ink);
+  font: 500 13px/18px var(--font);
+  white-space: nowrap;
+}

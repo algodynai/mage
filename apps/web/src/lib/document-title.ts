@@ -1,5 +1,9 @@
 import { platformName } from "@mage/shared/branding";
+import { createSignal } from "solid-js";
 import { stripBase } from "./path";
+
+/** The name of the extension item whose chat page is open. It titles the browser tab in place of the agent. */
+export const [chatItemTitle, setChatItemTitle] = createSignal<string>();
 
 const sectionRoutes: Array<[RegExp, string]> = [
   [/^\/open-loops$/, "Open loops"],

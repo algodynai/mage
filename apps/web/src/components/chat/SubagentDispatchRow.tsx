@@ -38,6 +38,11 @@ export function subagentDispatchArgs(call: Pick<FeedToolCall, "name" | "argument
   };
 }
 
+/** A dispatch call has a row once its run is known, or while the call runs. */
+export function showsDispatchRow(chat: ChatSubagents, call: Pick<FeedToolCall, "id" | "name" | "arguments" | "status">) {
+  return !!subagentDispatchArgs(call) && !chat.disabled() && (!!chat.byCall().get(call.id) || call.status === "running");
+}
+
 function ProgressTime(props: { at: string }) {
   const text = () => clock.formatToParts(Date.parse(props.at))
     .filter(({ type }) => type !== "dayPeriod").map(({ value }) => value).join("").trim();
@@ -50,6 +55,8 @@ export function SubagentDispatchRow(props: {
   agentName?: string;
   flashing?: string;
   modelName?: (run: SubagentRun) => string | undefined;
+  /** The page of an item calls them workers. */
+  workers?: boolean;
 }) {
   const [expanded, setExpanded] = createSignal(false);
   const [stopping, setStopping] = createSignal(false);
@@ -108,7 +115,7 @@ export function SubagentDispatchRow(props: {
     }
   }
 
-  return <Show when={args() && !props.chat.disabled() && (run() || callRunning())}>
+  return <Show when={showsDispatchRow(props.chat, props.call)}>
     <div class="feed-subagent subagent-dispatch" data-status={run()?.status ?? "running"}
       data-subagent-call={props.call.id} classList={{ "subagent-dispatch-flash": flashing() }}>
       <div class="subagent-dispatch-header">
@@ -118,7 +125,7 @@ export function SubagentDispatchRow(props: {
             <ThreadWorking decorative />
           </Show>
           <span class="feed-subagent-summary">
-            Subagent <b>{label()}</b> {status().verb}
+            {props.workers ? "" : "Subagent "}<b>{label()}</b>{props.workers && running() ? "" : ` ${status().verb}`}
             <Show when={!running()}>{run()?.status === "done" ? " in " : " after "}{elapsed()}</Show>
             <Show when={gist()}><span class="feed-subagent-gist"> · {gist()}</span></Show>
           </span>
@@ -153,14 +160,14 @@ export function SubagentDispatchRow(props: {
             <div class="subagent-actions">
               <Show when={running()}>
                 <button type="button" class="subagent-link" disabled={stopping()}
-                  onClick={() => void stop(current().id)}>Stop subagent</button>
+                  onClick={() => void stop(current().id)}>Stop {props.workers ? "worker" : "subagent"}</button>
               </Show>
               <button type="button" class="subagent-link" onClick={() => props.chat.openLog(current())}>View log</button>
               <button type="button" class="subagent-link" aria-label="Copy run ID" title={current().id}
                 data-feedback={feedback() || undefined} onClick={copy}><span role="status">{feedback() || "Copy run ID"}</span></button>
             </div>
           }</Show>
-          <Show when={stopError()}><span class="feed-subagent-error" role="alert">Couldn’t stop the subagent.</span></Show>
+          <Show when={stopError()}><span class="feed-subagent-error" role="alert">Couldn’t stop the {props.workers ? "worker" : "subagent"}.</span></Show>
         </div>
       </Show>
     </div>

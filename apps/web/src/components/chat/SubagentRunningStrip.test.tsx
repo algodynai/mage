@@ -50,3 +50,27 @@ it.each([1, 3])("jumps to a selected run when %s async runs are active", async (
     canvas.mockRestore();
   }
 });
+
+it.each([[1, "1 worker"], [3, "3 workers"]])("counts %s running workers on an item page", async (count, words) => {
+  const startedAt = new Date(Date.now() - 42_000).toISOString();
+  vi.mocked(fetchChatSubagents).mockResolvedValue({ items: ["Survey", "Draft", "Audit"].slice(0, count).map((label, index): SubagentRun => ({
+    id: `run-${index}`, toolCallId: `tool-${index}`, label, status: "running", mode: "async", startedAt, cwd: "/tmp", prompt: "", updates: [],
+  })) });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const dispose = render(() => {
+    const chat = createChatSubagents("orchard", "main", () => {});
+    return <SubagentRunningStrip chat={chat} onShow={() => {}} workers />;
+  }, root);
+  try {
+    await waitFor(() => expect(root.textContent).toContain(`${words} running`));
+    expect(root.textContent).not.toContain("subagent");
+    fireEvent.click(getByRole(root, "button", { name: "Show" }));
+    if (count > 1) expect(getByRole(root, "dialog", { name: "Running workers" })).toBeTruthy();
+  } finally {
+    dispose();
+    root.remove();
+    canvas.mockRestore();
+  }
+});

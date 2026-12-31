@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { within } from "@testing-library/dom";
+import { render } from "solid-js/web";
+import { A, Route, Router } from "@solidjs/router";
+import { ChatView } from "./ChatView";
+import { ToolbarOnlyShell } from "./ChatView.test-shell";
+import { clearCached } from "../api/cache";
+import { saveDurableMode } from "../api/durable-mode";
+import { PageNavigationContext } from "../api/core";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+import { resetExtensionItemsForTests } from "../lib/extension-items";
+
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+
+type Options = { agentId?: string; phone?: boolean; threadsAsTabs?: boolean; path?: string; respond?: (url: string) => Response | undefined };
+
+const project = (title = "Billing tests", thread: object = {}, agentId = "lead") => ({
+  type: "project", id: "billing", key: "ext//projects/project/billing", title,
+  thread: { agentId, id: "t-1", role: "Lead", ...thread },
+});
+const projects = (...items: object[]) => ({ id: "projects", name: "Projects", status: "ok",
+  types: [{ id: "project", name: "Project", icon: "square-kanban" }], entries: [], items });
+const reply = { id: "m_1", role: "assistant", timestamp: Date.now(), text: "Four areas have no tests.", toolCallCount: 0 };
+
+let items: () => Response | Promise<Response>;
+let threads: object[] | Promise<object[]>;
+/** The setting "Natural conversations". */
+let natural: boolean;
+let dispose: (() => void) | undefined;
+const give = (...extensions: object[]) => { items = () => Response.json({ extensions }); };
+
+beforeEach(() => {
+  setCapabilitiesForTests({ multiUser: false });
+  give(projects(project()));
+  threads = [];
+  natural = true;
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("WebSocket", class {
+    static readonly OPEN = 1;
+    readonly readyState = 0;
+    close() {}
+  });
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = "";
+  document.title = "";
+  history.replaceState(null, "", "/");
+  localStorage.clear();
+  sessionStorage.clear();
+  clearCached();
+  resetExtensionItemsForTests();
+  resetCapabilitiesForTests();
+  vi.unstubAllGlobals();
+});
+
+async function mount({ agentId = "lead", phone = false, threadsAsTabs = true, path, respond }: Options = {}) {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: phone, addEventListener() {}, removeEventListener() {} })));
+  const gateway = agentId.split("@")[1];
+  const agent = { id: agentId, name: "Project Lead", durable: true, ...(gateway && { gateway }) };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const answered = respond?.(url);
+    if (answered) return answered;
+    if (url === "/api/me/durable-mode") return Response.json({ enabled: natural, threadsAsTabs });
+    if (url === "/api/me/sidebar-extensions") return items();
+    if (url === `/api/agents/${encodeURIComponent(agentId)}`) return Response.json(agent);
+    if (url === "/api/agents") return Response.json([agent]);
+    if (url.endsWith("/threads")) return Response.json(await threads);
+    if (url.includes("/feed?")) return Response.json({ items: [reply], hasBefore: false, hasAfter: false, live: null });
+    if (url.endsWith("/suggestions") || url.endsWith("/webhooks") || url.endsWith("/dashboards") || url.includes("/api/schedules")) return Response.json([]);
+    return Response.json({});
+  }));
+  await saveDurableMode(true);
+  history.replaceState(null, "", path ?? `/chat/${encodeURIComponent(agentId)}?thread=t-1`);
+  const container = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <PageNavigationContext.Provider value={() => false}><Router>
+    <Route path="/chat/:agentId/:view?" component={() => <>
+      <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>
+      <A href={`/chat/${encodeURIComponent(agentId)}`} state={{ newThread: {} }}>Sidebar: new thread</A>
+    </>} />
+    <Route path="/" component={() => <p>Chats</p>} />
+  </Router></PageNavigationContext.Provider>, container);
+  const header = () => within(container.querySelector("header")!);
+  const view = within(container);
+  const shown = (title = "Billing tests") => vi.waitFor(() => expect(header().getByRole("heading", { name: title })).toBeTruthy());
+  return { container, view, header, shown };
+}
+
+it("heads a local project chat with its name and its lead, and offers nothing of the lead", async () => {
+  const { header, shown } = await mount();
+  await shown();
+  await vi.waitFor(() => expect(header().getByText("Led by Project Lead")).toBeTruthy());
+  expect(header().queryByText(/^@/)).toBeNull();
+  expect(header().queryByRole("button")).toBeNull();
+  expect(header().queryByRole("link", { name: "Back" })).toBeNull();
+});
+
+it.each([true, false])("heads a linked project chat with its gateway and titles the browser tab, tabs setting %s", async (threadsAsTabs) => {
+  items = () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok", extensions: [projects(project("Billing tests", {}, "lead@Mac-Studio"))] }] });
+  const { header, view, shown } = await mount({ agentId: "lead@Mac-Studio", threadsAsTabs });
+  await shown();
+  await vi.waitFor(() => expect(header().getByText("· Led by Project Lead")).toBeTruthy());
+  expect(header().getByText("@Mac-Studio")).toBeTruthy();
+  expect(view.queryByRole("tablist")).toBeNull();
+  await vi.waitFor(() => expect(document.title).toBe("Billing tests — Mage"));
+});
+
+it("shows nothing of the lead on a direct link until the items answer", async () => {
+  let answer!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => { answer = resolve; });
+  items = () => held;
+  const { header, view, shown } = await mount();
+  await vi.waitFor(() => expect(view.getByText("Loading messages…")).toBeTruthy());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(header().queryByText("Project Lead")).toBeNull();
+  expect(header().queryByRole("button")).toBeNull();
+  expect(header().queryByRole("link")).toBeNull();
+  expect(view.queryByRole("tablist")).toBeNull();
+  expect(view.queryByText("Four areas have no tests.")).toBeNull();
+  expect(view.queryByPlaceholderText("Message Project Lead…")).toBeNull();
+  answer(Response.json({ extensions: [projects(project())] }));
+  await shown();
+  await vi.waitFor(() => expect(view.getByText("Four areas have no tests.")).toBeTruthy());
+});
+
+it("opens a listed thread as a thread of the agent without a wait for the items", async () => {
+  items = () => new Promise<Response>(() => {});
+  threads = [{ id: "t-1", title: "Roof", generation: 1, order: 1, lastActivityAt: 1, createdAt: 1 }];
+  const { header, view } = await mount();
+  await vi.waitFor(() => expect(view.getByText("Four areas have no tests.")).toBeTruthy());
+  expect(header().getByText("Project Lead")).toBeTruthy();
+  expect(view.getByRole("tablist", { name: "Conversation and threads" })).toBeTruthy();
+});
+
+it("opens the thread page when the items cannot be read, and the project page after a good read", async () => {
+  items = () => new Response(null, { status: 500 });
+  const { header, view, shown } = await mount();
+  await vi.waitFor(() => expect(header().getByText("Project Lead")).toBeTruthy());
+  await vi.waitFor(() => expect(view.getByText("Four areas have no tests.")).toBeTruthy());
+  give(projects(project()));
+  window.dispatchEvent(new Event("sidebar-changed"));
+  await shown();
+  expect(header().queryByText("Project Lead")).toBeNull();
+});
+
+const changed = () => window.dispatchEvent(new Event("sidebar-changed"));
+
+it("takes the new name after a rename, and keeps the page while its gateway misses a read", async () => {
+  const studio = (title: string) => () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok",
+    extensions: [projects(project(title, {}, "lead@Mac-Studio"))] }] });
+  items = studio("Billing tests");
+  const { header, shown } = await mount({ agentId: "lead@Mac-Studio" });
+  await shown();
+  items = () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "unavailable" }] });
+  changed();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(header().getByRole("heading", { name: "Billing tests" })).toBeTruthy();
+  items = studio("Invoices");
+  changed();
+  await shown("Invoices");
+  await vi.waitFor(() => expect(document.title).toBe("Invoices — Mage"));
+});
+
+it("shows the thread page of the lead when the item is gone", async () => {
+  const { header, view, shown } = await mount();
+  await shown();
+  give(projects());
+  changed();
+  await vi.waitFor(() => expect(header().getByText("Project Lead")).toBeTruthy());
+  expect(header().queryByRole("heading", { name: "Billing tests" })).toBeNull();
+  expect(view.getByRole("tablist", { name: "Conversation and threads" })).toBeTruthy();
+});
+
+it("does not take a new draft thread of the lead for the project", async () => {
+  const { header, view, shown } = await mount({ threadsAsTabs: false });
+  await shown();
+  view.getByRole("link", { name: "Sidebar: new thread" }).click();
+  await vi.waitFor(() => expect(header().getByText("New thread")).toBeTruthy());
+  expect(header().queryByRole("heading", { name: "Billing tests" })).toBeNull();
+  expect(view.getByPlaceholderText("Message Project Lead…")).toBeTruthy();
+});
+
+const board = { panel: { name: "Board", icon: "square-kanban", path: "/x/projects/board" } };
+
+it("has one button for the panel of the item, and keeps its page over a rename and a later read", async () => {
+  give(projects(project("Billing tests", board)));
+  const { container, header, view, shown } = await mount();
+  await shown();
+  const button = header().getByRole("button", { name: "Board" });
+  expect(header().getAllByRole("button")).toEqual([button]);
+  expect(container.querySelector("iframe")).toBeNull();
+  button.click();
+  await vi.waitFor(() => expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/x/projects/board"));
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  expect(view.queryByRole("button", { name: "Close panel" })).toBeNull();
+  const frame = container.querySelector("iframe");
+  give(projects(project("Invoices", board)));
+  changed();
+  await shown("Invoices");
+  expect(container.querySelector("iframe")).toBe(frame);
+  button.click();
+  await vi.waitFor(() => expect(container.querySelector("iframe")).toBeNull());
+});
+
+it("has on a phone a back arrow, a More menu about this chat and the panel button", async () => {
+  items = () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok",
+    extensions: [projects(project("Billing tests", board, "lead@Mac-Studio"))] }] });
+  const { header, view, shown } = await mount({ agentId: "lead@Mac-Studio", phone: true });
+  await shown();
+  expect(header().queryByText(/Led by/)).toBeNull();
+  expect(header().getByText("@Mac-Studio")).toBeTruthy();
+  expect(header().getByRole("link", { name: "Back" }).getAttribute("href")).toBe("/");
+  expect(header().getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["More", "Board"]);
+  header().getByRole("button", { name: "More" }).click();
+  const names = [...header().getByRole("menu").querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent);
+  expect(names).toEqual(["Access to this Mac", "Reply sound"]);
+  header().getByRole("button", { name: "Board" }).click();
+  await vi.waitFor(() => expect(view.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Board"]));
+  expect(view.getByRole("button", { name: "Close panel" })).toBeTruthy();
+});
+
+it("has no panel button without a panel, on a phone", async () => {
+  const { header, shown } = await mount({ phone: true });
+  await shown();
+  expect(header().getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["More"]);
+});
+
+it("offers Reload below the error when a linked panel page cannot be prepared", async () => {
+  items = () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok",
+    extensions: [projects(project("Billing tests", board, "lead@Mac-Studio"))] }] });
+  const { header, view, shown } = await mount({ agentId: "lead@Mac-Studio" });
+  await shown();
+  header().getByRole("button", { name: "Board" }).click();
+  // The fake gateway answers the prepare request with an empty object.
+  await vi.waitFor(() => expect(view.getByText("Could not load the extension view. Reload to try again.")).toBeTruthy());
+  expect(view.getByRole("button", { name: "Reload" })).toBeTruthy();
+});
+
+it.each([[{}, "Lead", "the Lead"], [{ role: undefined }, "Project Lead", "Project Lead"]])(
+  "names the writer of each reply and of the message box, thread %o", async (thread, name, spoken) => {
+    give(projects(project("Billing tests", thread)));
+    const { view, shown } = await mount();
+    await shown();
+    await vi.waitFor(() => expect(view.getByText(name, { selector: "strong" })).toBeTruthy());
+    expect(view.getByPlaceholderText(`Message ${spoken}…`)).toBeTruthy();
+  });
+
+it("is no project page after Natural conversations goes off, where the message goes to the ordinary chat", async () => {
+  const { header, view, shown } = await mount();
+  await shown();
+  natural = false;
+  await saveDurableMode(false);
+  await vi.waitFor(() => expect(header().queryByRole("heading", { name: "Billing tests" })).toBeNull());
+  expect(header().queryByText("Led by Project Lead")).toBeNull();
+  expect(view.getByPlaceholderText("Message Project Lead…")).toBeTruthy();
+});
+
+it("keeps the panel of a direct link to a normal thread while the page is unresolved", async () => {
+  items = () => new Promise<Response>(() => {});
+  threads = new Promise((resolve) => setTimeout(() => resolve([{ id: "t-1", title: "Roof", generation: 1, order: 1, lastActivityAt: 1, createdAt: 1 }]), 100));
+  const { view } = await mount({ path: "/chat/lead?thread=t-1&panel=settings",
+    respond: (url) => url.includes("/agents/lead/") && url.endsWith("/settings") ? new Response(null, { status: 404 }) : undefined });
+  await vi.waitFor(() => expect(view.getByRole("region", { name: "Settings" })).toBeTruthy());
+});
+
+it("names the log beside a project chat a worker log", async () => {
+  const call = { id: "survey", name: "subagent", status: "done", isError: false, arguments: { action: "start", label: "Survey", prompt: "Count." } };
+  const answer = { ...reply, text: "", toolCallCount: 1 };
+  const run = { id: "run-1", toolCallId: call.id, label: "Survey", status: "done", mode: "async", cwd: "/tmp", prompt: "Count.",
+    startedAt: "2026-10-01T10:00:00.000Z", finishedAt: "2026-10-01T10:06:00.000Z", updates: [] };
+  // The transcript reads the detail of a reply when its row is in view.
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      queueMicrotask(() => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const { view, shown } = await mount({ respond: (url) => {
+    if (url.includes("/subagents/run-1/logs")) return Response.json({ events: [], cursor: 0 });
+    if (url.includes("/subagents")) return Response.json({ items: [run] });
+    if (url.includes("/messages/m_1")) return Response.json({ ...answer, reasoning: [], toolCalls: [call], parts: [{ type: "tool", call }] });
+    if (url.includes("/feed?")) return Response.json({ items: [answer], hasBefore: false, hasAfter: false, live: null });
+  } });
+  await shown();
+  await vi.waitFor(() => expect(view.getByRole("button", { name: /Survey finished/ })).toBeTruthy());
+  view.getByRole("button", { name: /Survey finished/ }).click();
+  view.getByRole("button", { name: "View log" }).click();
+  await vi.waitFor(() => expect(view.getByRole("complementary", { name: "Worker log" })).toBeTruthy());
+});

@@ -19,6 +19,15 @@ export type PanelDefinition = {
   onOpen?: () => void;
   /** Keep this panel alongside view tabs in the desktop chat stage. */
   homeTab?: boolean;
+  /**
+   * Only the page opens it: no button, no phone tab, no place in the keyboard shortcut. The desktop button shows
+   * while it has a warning.
+   */
+  quiet?: boolean;
+  /** The desktop button shows the label, and the label names the phone button when this is the only tool. */
+  named?: boolean;
+  /** On the desktop the content fills the panel, with no title row. */
+  bare?: boolean;
   content: () => JSX.Element;
 };
 
@@ -33,6 +42,11 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   const busy = () => !!active()?.busy?.();
   const discard = createDiscardPrompt(dirty, "Discard unsaved changes?");
   createEffect(() => { if (!active()) setActiveId(undefined); });
+  /** The panels that have a button, a phone tab and a place in the shortcut. */
+  const tools = () => panels().filter((panel) => !panel.quiet);
+
+  /** The panel that names the phone button, when it is the only tool. */
+  const namedTool = () => { const [first, ...rest] = tools(); return first?.named && !rest.length ? first : undefined; };
 
   /** `opened` runs after the panel opens, so it is skipped when the user keeps unsaved changes. */
   function open(id: string, trigger?: HTMLElement, opened?: () => void) {
@@ -41,8 +55,10 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
       const panel = panels().find((entry) => entry.id === id);
       if (!panel) return;
       opener = trigger ?? opener;
-      lastId = id;
-      if (sessionKey) lastUsedPanels.set(sessionKey, id);
+      if (!panel.quiet) {
+        lastId = id;
+        if (sessionKey) lastUsedPanels.set(sessionKey, id);
+      }
       setActiveId(id);
       panel.onOpen?.();
       opened?.();
@@ -71,13 +87,13 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   function toggleLast(trigger?: HTMLElement) {
     if (active()) close();
     else {
-      const next = panels().find((panel) => panel.id === lastId) ?? panels()[0];
+      const next = tools().find((panel) => panel.id === lastId) ?? tools()[0];
       if (next) open(next.id, trigger);
     }
   }
   onMount(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (!panels().length || event.defaultPrevented || event.isComposing || event.repeat ||
+      if ((!active() && !tools().length) || event.defaultPrevented || event.isComposing || event.repeat ||
           event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key !== ".") return;
       if (event.target instanceof Element && event.target.closest('dialog[open], [role="alertdialog"]')) return;
       event.preventDefault();
@@ -88,13 +104,24 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   });
 
   return {
-    panels, active, dirty, busy, open, close, back,
+    panels, tools, active, dirty,
+    /** The accessible name of the phone button and of its tabs. */
+    toolsLabel: () => namedTool()?.label ?? "Agent tools",
+    /** The phone button of a named panel is about that panel only. */
+    toolsPressed: () => { const named = namedTool(); return named ? active()?.id === named.id : !!active(); },
+    toggleTools: (trigger?: HTMLElement) => {
+      const named = namedTool();
+      if (!named) toggleLast(trigger);
+      else if (active()?.id === named.id) close();
+      else open(named.id, trigger);
+    },
+    busy, open, close, back,
     /** Runs `proceed` now, or after the user drops the unsaved changes. */
     confirm: discard.request, toggleLast, dismissOverlayAt, Dialog: discard.Dialog,
     isOpen: (id: string) => active()?.id === id,
     toggle: (id: string, trigger?: HTMLElement) => active()?.id === id ? close() : open(id, trigger),
     closeFromSurface: () => close(() => { if (opener?.isConnected) opener.focus(); }),
-    anyAttention: () => panels().some((panel) => !!panel.attention?.()),
+    anyAttention: () => tools().some((panel) => !!panel.attention?.()),
   };
 }
 
@@ -103,20 +130,21 @@ const attentionLabel = (label: string, attention: boolean) => attention ? label 
 
 export function PanelButtons(props: { host: PanelHost; phone?: boolean; leading?: boolean }) {
   return <Show when={props.phone} fallback={
-    <For each={props.host.panels().filter((panel) => !!panel.leading === !!props.leading)}>{(panel) => <Tooltip label={panel.label} detail={panel.detail?.()} warning={panel.attention?.()} placement="bottom">
+    <For each={props.host.panels().filter((panel) => !!panel.leading === !!props.leading && (!panel.quiet || !!panel.warningLabel?.()))}>{(panel) => <Tooltip label={panel.label} detail={panel.detail?.()} warning={panel.attention?.()} placement="bottom">
       <button type="button" class="chat-toolbar-button panel-tool-button"
-        classList={{ "panel-tool-leading": panel.leading, "panel-tool-warning": !!panel.warningLabel?.() }}
+        classList={{ "panel-tool-leading": panel.leading, "panel-tool-warning": !!panel.warningLabel?.(), "panel-tool-named": panel.named }}
         aria-label={attentionLabel([panel.label, panel.warningLabel?.()].filter(Boolean).join(", "), !!panel.attention?.())} aria-pressed={props.host.isOpen(panel.id)}
         onClick={(event) => props.host.toggle(panel.id, event.currentTarget)}>
         {panel.icon()}
+        <Show when={panel.named}><span>{panel.label}</span></Show>
         <Show when={panel.warningLabel?.()}>{(label) => <span>{label()}</span>}</Show>
         <Show when={panel.attention?.()}><span class="panel-attention" aria-hidden="true" /></Show>
       </button>
     </Tooltip>}</For>
   }>
-    <Show when={props.host.panels().length}>
-      <button type="button" class="chat-toolbar-button panel-tool-button" aria-label={attentionLabel("Agent tools", props.host.anyAttention())}
-        aria-pressed={!!props.host.active()} onClick={(event) => props.host.toggleLast(event.currentTarget)}>
+    <Show when={props.host.tools().length}>
+      <button type="button" class="chat-toolbar-button panel-tool-button" aria-label={attentionLabel(props.host.toolsLabel(), props.host.anyAttention())}
+        aria-pressed={props.host.toolsPressed()} onClick={(event) => props.host.toggleTools(event.currentTarget)}>
         <Icon name="panel-right" aria-hidden="true" />
         <Show when={props.host.anyAttention()}><span class="panel-attention" aria-hidden="true" /></Show>
       </button>
@@ -140,14 +168,15 @@ export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
       if (panel().back?.()) props.host.back();
       else props.host.closeFromSurface();
     }}>
+      <Show when={props.phone || !panel().bare}>
       <header class="panel-surface-header">
-        <Show when={props.phone} fallback={
+        <Show when={props.phone && !panel().quiet} fallback={
           <Show when={panel().back?.()} fallback={<h2>{panel().title()}</h2>}>
             {(way) => <BackButton label={way().label} onClick={props.host.back} />}
           </Show>
         }>
-          <div class="panel-surface-tabs" role="tablist" aria-label="Agent tools" onKeyDown={(event) => {
-            const tabs = props.host.panels();
+          <div class="panel-surface-tabs" role="tablist" aria-label={props.host.toolsLabel()} onKeyDown={(event) => {
+            const tabs = props.host.tools();
             const index = tabs.findIndex((tab) => tab.id === panel().id);
             const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
               : event.key === "ArrowRight" ? (index + 1) % tabs.length
@@ -157,7 +186,7 @@ export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
             props.host.open(tabs[next].id);
             if (props.host.isOpen(tabs[next].id)) document.getElementById(id + "-" + tabs[next].id)?.focus();
           }}>
-            <For each={props.host.panels()}>{(tab) => <button type="button" role="tab"
+            <For each={props.host.tools()}>{(tab) => <button type="button" role="tab"
               id={id + "-" + tab.id} aria-controls={tab.id === panel().id ? id : undefined}
               aria-selected={tab.id === panel().id} tabIndex={tab.id === panel().id ? 0 : -1}
               onClick={() => props.host.open(tab.id)}>{tab.label}</button>}</For>
@@ -167,11 +196,13 @@ export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
           <Icon name="x" aria-hidden="true" />
         </button>
       </header>
+      </Show>
       <Show when={props.phone && panel().back?.()}>
         {(way) => <div class="panel-surface-back-row"><BackButton label={way().label} onClick={props.host.back} /></div>}
       </Show>
-      <div class="panel-surface-body" classList={{ "panel-surface-home-body": panel().homeTab }} id={id} role={props.phone ? "tabpanel" : undefined}
-        aria-labelledby={props.phone ? id + "-" + panel().id : undefined}><Show when={panel()} keyed>{(active) => active.content()}</Show></div>
+      <div class="panel-surface-body" classList={{ "panel-surface-home-body": panel().homeTab, "panel-surface-bare-body": panel().bare }} id={id}
+        role={props.phone && !panel().quiet ? "tabpanel" : undefined}
+        aria-labelledby={props.phone && !panel().quiet ? id + "-" + panel().id : undefined}><Show when={panel()} keyed>{(active) => active.content()}</Show></div>
     </section>
   }</Show>;
 }

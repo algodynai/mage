@@ -14,37 +14,6 @@
 .item-page .frame-view { flex: 1; border: 0; border-radius: 0; }
 .item-page .frame-view iframe { background: var(--surface); }
 
-.item-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
-.item-toolbar h1 {
-  min-width: 0;
-  overflow: hidden;
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 20px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.item-tile {
-  display: grid;
-  flex: none;
-  width: 26px;
-  height: 26px;
-  place-items: center;
-  border-radius: var(--r-md);
-  background: var(--selected);
-  color: var(--ink-muted);
-}
-
-.item-gateway {
-  min-width: 0;
-  max-width: 40%;
-  overflow: hidden;
-  color: var(--ink-faint);
-  font-size: var(--type-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .item-toolbar .item-reload {
   display: inline-flex;
   flex: none;

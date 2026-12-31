@@ -13,6 +13,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The chat of a project looks like a project: its header has the project name, gateway and lead, each reply shows who wrote it, and subagents are called workers. See [Chat of an item](docs/web-ui.md#chat-of-an-item).
+- Extensions can give a thread item a panel page that opens beside its chat. See [Items that open a thread](docs/extensions.md#items-that-open-a-thread).
 - Projects: each active project is one row in the sidebar, with rename and archive. A click opens its chat. A linked project works in the same way. An older local gateway shows the projects of a newer linked gateway as not available.
 - The row of a project is selected while its chat is open. Its dot goes away when you read the reply, on every device, and the row changes without a reload.
 - An agent with `hiddenFromSidebar: true` in `agent.yaml` has no row in the sidebar. A new Project Lead has this field. To hide an existing Project Lead, add the field to its file.

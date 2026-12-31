@@ -1,6 +1,8 @@
 // The Durable test gateway with the real `projects` and `subagents` extensions, for the project tests.
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { Extension, ExtensionContext } from "@mage/shared";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { startDurableTestGateway } from "./durable-gateway.js";
 
 export type Gateway = Awaited<ReturnType<typeof startGateway>>;
@@ -88,3 +90,49 @@ export async function request(gateway: Gateway, sessionId?: string, user: User =
   await gateway.waitForIdle(user, sessionId);
   return JSON.stringify(gateway.requests.at(-1));
 }
+
+export type Task = {
+  id: string; title: string; status: string; reason?: string; questionClosed?: boolean;
+  note?: string; question?: string; runId?: string; prUrl?: string;
+  worker?: { runId: string; label: string; status: string; startedAt: string; finishedAt?: string; progress?: string; error?: string };
+};
+export async function newProject(gateway: Gateway, title = "Orchard", user: User = "local") {
+  const result = await call(gateway, "project_create", { title, lead: "pilot" }, { user });
+  expect(result.isError, result.text).toBe(false);
+  const project = result.json();
+  return { ...project, sessionId: "thread:" + project.threadId };
+}
+export type Lead = Created & { sessionId: string };
+
+/** The Lead calls one tool in the thread of its project. */
+export async function lead(gateway: Gateway, project: Lead, args: object, { user = "local" as User, tool = "project_task" } = {}) {
+  const result = await call(gateway, tool, args, { user, sessionId: project.sessionId });
+  return { ...result, value: () => JSON.parse(result.text) as object };
+}
+export async function task(gateway: Gateway, project: Lead, args: object, user: User = "local") {
+  const result = await lead(gateway, project, args, { user });
+  expect(result.isError, result.text).toBe(false);
+  return result.value() as unknown as Task;
+}
+/** A fake worker CLI. It waits for the file `release-<name>`, and fails when the file `fail-<name>` is there. */
+export async function fakeWorker(gateway: Gateway) {
+  await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
+name=$(printf '%s' "$*" | grep -o 'worker-[a-z]*' | head -1)
+echo $$ > "${gateway.home}/pid-$name"
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Counting in /srv/orchard."}}'
+while [ ! -f "${gateway.home}/release-$name" ] && [ ! -f "${gateway.home}/fail-$name" ]; do sleep 0.05; done
+if [ -f "${gateway.home}/fail-$name" ]; then echo "The counter broke." >&2; exit 3; fi
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwinkles."}}'
+`, { mode: 0o755 });
+  vi.stubEnv("PATH", gateway.home + path.delimiter + (process.env.PATH ?? ""));
+}
+export const touch = (gateway: Gateway, name: string) => fs.writeFile(path.join(gateway.home, name), "");
+
+export async function startWorker(gateway: Gateway, project: Lead, name: string, user: User = "local") {
+  const result = await lead(gateway, project,
+    { action: "start", profile: "Counter", label: name, prompt: name, mode: "async" }, { user, tool: "subagent" });
+  expect(result.isError, result.text).toBe(false);
+  return (result.value() as { runId: string }).runId;
+}
+export const interrupt = async (gateway: Gateway, runId: string) =>
+  expect((await gateway.request("local", `/api/agents/pilot/subagents/${runId}/interrupt`, { method: "POST" })).status).toBe(200);

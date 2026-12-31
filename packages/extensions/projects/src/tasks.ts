@@ -142,6 +142,12 @@ export async function taskList(host: TaskHost, store: ProjectStore, project: Pro
   return { tasks: await shownTasks(host, project, tasks.filter((task) => !older.has(task.id)), paths), doneCount: done.length };
 }
 
+/** The first question of a project that waits for the person. */
+export async function waitingQuestion(host: TaskHost, store: ProjectStore, project: Project, paths: boolean) {
+  const asking = (await store.tasks(project.owner, project.id)).filter((task) => task.status === "needs_you");
+  return (await shownTasks(host, project, asking, paths)).find((task) => task.status === "needs_you")?.question;
+}
+
 export async function runTaskTool(
   host: TaskHost, store: ProjectStore, project: Project, input: TaskInput, paths: boolean, changed: () => void,
 ) {

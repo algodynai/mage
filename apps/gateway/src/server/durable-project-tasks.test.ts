@@ -1,14 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
-import { call, request, sendId, startGateway, type Created, type Gateway, type User } from "../test-utils/projects-gateway.js";
+import { call, fakeWorker, interrupt, lead, newProject, request, sendId, startGateway, startWorker, task, touch, type Gateway, type Lead, type Task, type User } from "../test-utils/projects-gateway.js";
 
 // ALG-1270: the main seam of the issue's "Testing Decisions" (Pom: "the spec and the split in three are accepted").
-type Task = {
-  id: string; title: string; status: string; reason?: string; questionClosed?: boolean;
-  note?: string; question?: string; runId?: string; prUrl?: string;
-  worker?: { runId: string; label: string; status: string; startedAt: string; finishedAt?: string; progress?: string; error?: string };
-};
 type Loop = {
   id: string; type: string; status: string; text: string; at: number; key?: string; href: string;
   agent: { id: string; name: string };
@@ -17,24 +12,6 @@ type Loop = {
 
 const json = (body: unknown, method = "POST"): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-async function newProject(gateway: Gateway, title = "Orchard", user: User = "local") {
-  const result = await call(gateway, "project_create", { title, lead: "pilot" }, { user });
-  expect(result.isError, result.text).toBe(false);
-  const project = result.json();
-  return { ...project, sessionId: "thread:" + project.threadId };
-}
-type Lead = Created & { sessionId: string };
-
-/** The Lead calls one tool in the thread of its project. */
-async function lead(gateway: Gateway, project: Lead, args: object, { user = "local" as User, tool = "project_task" } = {}) {
-  const result = await call(gateway, tool, args, { user, sessionId: project.sessionId });
-  return { ...result, value: () => JSON.parse(result.text) as object };
-}
-async function task(gateway: Gateway, project: Lead, args: object, user: User = "local") {
-  const result = await lead(gateway, project, args, { user });
-  expect(result.isError, result.text).toBe(false);
-  return result.value() as unknown as Task;
-}
 /** What `project_get` from Main says about the tasks. */
 async function tasksOf(gateway: Gateway, project: Lead, user: User = "local") {
   const result = await call(gateway, "project_get", { project: project.id }, { user });
@@ -96,27 +73,6 @@ it("keeps the task list of the Lead and gives it to project_get from Main, also 
   }
 }, 60_000);
 
-/** A fake worker CLI. It waits for the file `release-<name>`, and fails when the file `fail-<name>` is there. */
-async function fakeWorker(gateway: Gateway) {
-  await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
-name=$(printf '%s' "$*" | grep -o 'worker-[a-z]*' | head -1)
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"Counting in /srv/orchard."}}'
-while [ ! -f "${gateway.home}/release-$name" ] && [ ! -f "${gateway.home}/fail-$name" ]; do sleep 0.05; done
-if [ -f "${gateway.home}/fail-$name" ]; then echo "The counter broke." >&2; exit 3; fi
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwinkles."}}'
-`, { mode: 0o755 });
-  vi.stubEnv("PATH", gateway.home + path.delimiter + (process.env.PATH ?? ""));
-}
-const touch = (gateway: Gateway, name: string) => fs.writeFile(path.join(gateway.home, name), "");
-
-async function startWorker(gateway: Gateway, project: Lead, name: string, user: User = "local") {
-  const result = await lead(gateway, project,
-    { action: "start", profile: "Counter", label: name, prompt: name, mode: "async" }, { user, tool: "subagent" });
-  expect(result.isError, result.text).toBe(false);
-  return (result.value() as { runId: string }).runId;
-}
-const interrupt = async (gateway: Gateway, runId: string) =>
-  expect((await gateway.request("local", `/api/agents/pilot/subagents/${runId}/interrupt`, { method: "POST" })).status).toBe(200);
 const states = async (gateway: Gateway, project: Lead) =>
   (await tasksOf(gateway, project)).tasks.map(({ status, reason, worker }) => [status, reason, worker?.status]);
 const waitForStates = (gateway: Gateway, project: Lead, expected: unknown[]) =>

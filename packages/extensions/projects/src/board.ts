@@ -1,0 +1,95 @@
+// The board of a project: the data that the page draws. All rules about groups and texts are here.
+import type { Project, ProjectStore } from "./store.js";
+import { shownText, taskList, type TaskHost } from "./tasks.js";
+
+const GROUPS = ["needs_you", "not_running", "working", "todo", "done"] as const;
+type ShownTask = Awaited<ReturnType<typeof taskList>>["tasks"][number];
+
+export type BoardTask = {
+  title: string;
+  text?: string;
+  pr?: { label: string; url: string };
+  /** Opens the log. */
+  runId?: string;
+  /** Working: the start of the worker. */
+  since?: string;
+  ended?: { how: "failed" | "stopped"; at?: string };
+};
+export type BoardData = {
+  /** The time of the gateway, so that a wrong clock in the browser does no harm. */
+  now: string;
+  groups: { id: (typeof GROUPS)[number]; count: number; tasks: BoardTask[] }[];
+  /** tasks.json cannot be read. The Files tab still works. */
+  tasksFailed?: true;
+  rules: string[];
+  newRule?: { text: string; addedAt: string };
+  notes: string;
+  changed: { rules?: string; notes?: string };
+};
+
+function prLink(url: string) {
+  const number = /\/(\d+)\/?(?:[?#].*)?$/.exec(url)?.[1];
+  return { label: number ? `PR #${number}` : "PR", url };
+}
+
+/** The first sentence or line, at most 200 characters. */
+function reason(error = "") {
+  const sentence = /^.*?(?:[.!?](?=\s|$)|$)/m.exec(error.trim())![0];
+  return sentence.slice(0, 200) || "The worker ended without an error text.";
+}
+
+/** The second line of a row. */
+function secondLine({ status, reason: how, note, question, updatedAt, worker }: ShownTask) {
+  if (status === "needs_you") return [question, note].filter(Boolean).join(" ");
+  if (status === "working") return worker?.progress ?? note;
+  if (status !== "not_running") return note;
+  // An older note is about the time before the worker ended.
+  const next = worker?.finishedAt && updatedAt > worker.finishedAt ? note : undefined;
+  if (how === "stopped") return next ?? "The worker was stopped.";
+  return [reason(worker?.error), next].filter(Boolean).join(" ");
+}
+
+function boardTask(task: ShownTask): BoardTask {
+  const { title, status, reason: how, prUrl, worker } = task;
+  const text = secondLine(task);
+  return {
+    title,
+    ...(text && { text }),
+    ...(status === "done" && prUrl && { pr: prLink(prUrl) }),
+    ...(worker && { runId: worker.runId }),
+    ...(status === "working" && worker && { since: worker.startedAt }),
+    ...(how && { ended: { how, ...(worker?.finishedAt && { at: worker.finishedAt }) } }),
+  };
+}
+
+async function boardGroups(host: TaskHost, store: ProjectStore, project: Project, paths: boolean): Promise<BoardData["groups"]> {
+  const { tasks, doneCount } = await taskList(host, store, project, paths);
+  return GROUPS.map((id) => {
+    const own = tasks.filter((task) => task.status === id);
+    return { id, count: id === "done" ? doneCount : own.length, tasks: own.map(boardTask) };
+  }).filter((group) => group.tasks.length);
+}
+
+/** Rules and notes can name a folder of the server, as a text of a task can. */
+async function files(store: ProjectStore, { owner, id, newRule }: Project, paths: boolean) {
+  const { rules, notes } = await store.memory(owner, id);
+  const shown = (text: string) => shownText(text, paths);
+  return {
+    rules: rules.map(shown),
+    // Line by line, so that one path does not hide all notes.
+    notes: notes.split("\n").map(shown).join("\n"),
+    // A hidden rule has no mark: its text does not name it.
+    ...(newRule && shown(newRule.text) === newRule.text && { newRule }),
+    changed: await store.changed(owner, id),
+  };
+}
+
+export async function boardData(host: TaskHost, store: ProjectStore, project: Project, paths: boolean): Promise<BoardData> {
+  const readable = await store.tasks(project.owner, project.id).then(() => true, () => false);
+  return {
+    now: new Date().toISOString(),
+    groups: readable ? await boardGroups(host, store, project, paths) : [],
+    ...(!readable && { tasksFailed: true }),
+    ...await files(store, project, paths),
+  };
+}

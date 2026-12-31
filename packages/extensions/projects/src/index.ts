@@ -1,15 +1,21 @@
 import path from "node:path";
-import type { AgentConfig, Extension, ExtensionAgentTool, ExtensionContext } from "@mage/shared";
+import { parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionContext } from "@mage/shared";
+import type { Context } from "hono";
 import { z } from "zod";
+import { boardPage } from "./board-page.js";
+import { boardData } from "./board.js";
+import { boardToken, boardTokenOwner } from "./board-token.js";
 import { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectOwner, projectSettings, type RunContext } from "./access.js";
 import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
-import { runTaskTool, shownText, TaskInputSchema, taskList, withdrawProjectQuestions } from "./tasks.js";
+import { runTaskTool, shownText, TaskInputSchema, taskList, waitingQuestion, withdrawProjectQuestions } from "./tasks.js";
 import { assertLocalMachine, checkFolder, makeProjectFolder, prepareFolder, prepareProjectsFolder, readRepoUrl, type MadeFolder } from "./workspace.js";
 
 export { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectSettings, type Level } from "./access.js";
 export { prepareProjectsFolder } from "./workspace.js";
 
 const LEAD = "project-lead";
+/** What the page routes of the host say about the person. */
+type AuthContext = { session: { userId: string }; impersonator?: object };
 const ProjectsExtensionConfigSchema = z.object({
   enabled: z.boolean().optional(),
   use: LevelSchema.optional(),
@@ -42,6 +48,18 @@ async function archive(owner: string, id: string, archived: boolean) {
     });
   });
 }
+/**
+ * The project of a person on its board, or nothing when the person cannot read it now. Each call checks the right to use
+ * Projects, the owner of the project and the access to its lead.
+ */
+async function boardProject(userId: string | undefined, id: string) {
+  const { context, store } = running();
+  const owner = await projectAccount(context.getConfig(), userId);
+  const project = owner ? await store.get(owner, id).catch(() => undefined) : undefined;
+  if (!project || !await context.canUserAccessAgent!(owner!, project.leadAgentId)) return undefined;
+  return { project, paths: await canChooseFolder(context.getConfig(), owner) };
+}
+
 const optedOut = (agent: AgentConfig) => agent.extensions?.projects?.enabled === false;
 const chatLink = (project: Project) => `/chat/${project.leadAgentId}?thread=${project.threadId}`;
 /** A person who cannot choose a folder gets no server path. */
@@ -296,6 +314,31 @@ export const projectsExtension: Extension = {
     return { valid: result.success, errors: result.success ? [] : result.error.issues.map((issue) => issue.message) };
   },
   registerRoutes() {},
+  tokenAuthenticatedRoutes: [{ method: "POST", path: "/board/:project/data" }],
+  registerPageRoutes(app) {
+    app.get("/board/:project", async (c) => {
+      const auth = (c as unknown as Context<{ Variables: { multiUserAuthContext?: AuthContext } }>).get("multiUserAuthContext");
+      const found = await boardProject(auth?.session.userId, c.req.param("project"));
+      if (!found) return c.notFound();
+      const { project, paths } = found;
+      const data = await boardData(taskHost(), running().store, project, paths);
+      // No token while an admin views the app as another person.
+      const token = auth?.impersonator ? undefined : boardToken(await running().store.boardKey(), project);
+      return c.html(boardPage({ data, token, theme: parseThemeCookie(c.req.header("cookie")) }));
+    });
+    // The page sends no cookies, so this route checks the token of the page.
+    app.post("/board/:project/data", async (c) => {
+      // Without it, the page cannot read the status.
+      c.header("Access-Control-Allow-Origin", "*");
+      const id = c.req.param("project");
+      const { token } = (await c.req.json().catch(() => ({})) ?? {}) as { token?: unknown };
+      const owner = boardTokenOwner(await running().store.boardKey(), token, id);
+      if (!owner) return c.json({ error: "unauthorized" }, 401);
+      const found = await boardProject(owner, id);
+      if (!found) return c.json({ error: "not_found" }, 404);
+      return c.json(await boardData(taskHost(), running().store, found.project, found.paths));
+    });
+  },
   async start(ctx) {
     context = ctx;
     // Always the gateway data folder, also with another extensionsPath.
@@ -316,13 +359,27 @@ export const projectsExtension: Extension = {
     const projects = owner ? (await store.list(owner)).filter((project) => project.status === "active") : [];
     return {
       types: [{ id: "project", name: "Project", icon: "square-kanban" }],
-      items: projects.map((project) => ({
-        type: "project",
-        id: project.id,
-        title: project.title,
-        thread: { agentId: project.leadAgentId, id: project.threadId, ...(project.leadAgentId === LEAD && { role: "Lead" }) },
-        canRename: true,
-        actions: [{ id: "archive", name: "Archive", icon: "archive", confirm: `Archive “${project.title}”? You can ask an agent to bring it back.` }],
+      items: await Promise.all(projects.map(async (project) => {
+        // A project with a broken task list has no question. The other projects keep theirs.
+        const question = await waitingQuestion(taskHost(), store, project, await canChooseFolder(context.getConfig(), owner))
+          .catch((error: unknown) => {
+            context.logger.warn(`[projects] Cannot read a question: ${error instanceof Error ? error.message : String(error)}`);
+            return undefined;
+          });
+        return {
+          type: "project",
+          id: project.id,
+          title: project.title,
+          thread: {
+            agentId: project.leadAgentId,
+            id: project.threadId,
+            ...(project.leadAgentId === LEAD && { role: "Lead" }),
+            panel: { name: "Board", icon: "square-kanban", path: `/x/projects/board/${project.id}` },
+          },
+          ...(question && { question }),
+          canRename: true,
+          actions: [{ id: "archive", name: "Archive", icon: "archive", confirm: `Archive “${project.title}”? You can ask an agent to bring it back.` }],
+        };
       })),
     };
   },

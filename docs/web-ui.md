@@ -183,6 +183,16 @@ A chat whose agent and thread are those of an [item that opens a thread](extensi
 - On a phone the header has a back arrow to `/` and a More menu with Device access and Reply sound.
 - On a direct link, the header and transcript wait until the thread list has the thread or the items answer. When the items cannot be read, the page is the thread page of the agent until a later read has the item. A page stays while its gateway or extension misses a read.
 
+### Project board
+
+The chat of a project has a **Board** button ([Chat of an item](#chat-of-an-item)). The board has two tabs and is read only.
+
+- **Board** shows the tasks in groups: **Needs you**, **Not running**, **Working**, **To do** and **Done**. It reads the data again every 5 seconds while it is visible.
+- A task with a worker opens the log of that worker. A PR link opens a new tab. On a phone, a question has **Answer in chat**.
+- **Files** shows the rules and the notes. A rule that the Lead added less than one hour ago has the mark "Added just now".
+- "Not up to date. Trying again…" means that a read failed. After 8 hours the board stops: close it and open it again. A linked board also stops when your gateway restarts.
+- A linked board follows the theme of the system.
+
 ### Show threads as tabs
 
 **Show threads as tabs** is in Settings > General, under **Natural conversations**. It shows only with Natural conversations on, and it is on by default. The gateway saves it for each person. Another open browser gets a change after a reload.

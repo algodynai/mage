@@ -23,6 +23,8 @@ Breaking changes are marked **⚠ BREAKING**.
 - **Show threads as tabs** in Settings > General, on by default. When it is off, each open thread is its own item in the sidebar that you can move, group and pin. Agent and room pages then have no tab bar, and their **Threads** menu is in the header. Start a thread from **New**, **Add** on a group page, the row of an agent or room, or the header: it opens as a draft, and your first message creates the thread. Rename it in its row. Close a thread from its row or its header, with **Undo** to put it back at its old place. Delete shows only on closed threads. A linked gateway that sends no thread list keeps its tabs.
 
 ### Changed
+
+- **⚠ BREAKING** You pick the fast and the strong model of each provider for subagents on the Subagents page. Mage has no built-in picks now. Existing gateways lose their fast and strong labels until someone sets them. There is no migration. The picks are in `extensions.subagents.modelPicks`.
 - The working spinner uses the accent colors in the direct chat mention picker and on the Agent Conversations page, as in the rest of the app.
 - Agents save less noise as open loops. A brainstorm becomes a digest, and status facts and casual offers stay out. In a room, an agent saves a loop only for its own next step or its own work that waits for a person.
 - Open loops shows a reply, a redirect and **Ask for status** as **Sent** at once, without a wait for the gateway. A failed send brings the row back with your text and the reason. A close says **Closed** or **Handled** in its row. The row then collapses, and the rows below slide up.

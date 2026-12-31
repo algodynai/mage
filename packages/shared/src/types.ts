@@ -1180,6 +1180,8 @@ export const SubagentsExtensionConfigSchema = z.object({
   enabled: z.boolean().optional(),
   builtinModels: z.boolean().optional(),
   maxActiveRuns: z.number().int().positive().optional(),
+  /** The fast and strong model of a provider, as chosen on the Subagents page. */
+  modelPicks: z.record(z.string(), z.object({ fast: z.string().optional(), strong: z.string().optional() })).optional(),
   profiles: z.array(SubagentRuntimeProfileSchema).optional().default([]),
 });
 export type SubagentsExtensionConfig = z.infer<

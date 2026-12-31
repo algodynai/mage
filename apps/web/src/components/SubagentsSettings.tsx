@@ -2,7 +2,7 @@ import { Icon } from "./ui/Icon";
 import { For, Index, Show, createResource, createSignal, createUniqueId } from "solid-js";
 import type { ManagementMode } from "../api/agent-management";
 import type { GatewayName } from "../api/gateway";
-import { fetchSubagentModels, removeSubagentProfile, saveBuiltinModels } from "../api/subagents-settings";
+import { fetchSubagentModels, removeSubagentProfile, saveBuiltinModels, type ModelPick } from "../api/subagents-settings";
 import { createCachedRead } from "../lib/cached-read";
 import { subagentsQuery } from "../lib/page-reads";
 import { resolveModelChoice } from "../desktop-setup/api";
@@ -10,6 +10,7 @@ import { ModelSourceIcon, providerMark } from "../desktop-setup/ModelSourceIcon"
 import { reasoningLabel } from "./agent-management/ModelField";
 import { cliTargets, profileModel, profileReasoning, SubagentProfileDialog } from "./SubagentProfileDialog";
 import { providerBrand } from "../desktop-setup/ModelPicker";
+import { SubagentModelPick } from "./SubagentModelPick";
 import { ActionMenu } from "./ui/ActionMenu";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Button } from "./ui/Button";
@@ -52,6 +53,15 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
     } finally {
       setSwitchPending(undefined);
     }
+  }
+
+  const pickerModels = () => models.state === "pending" || models.error ? [] : models.latest ?? [];
+  const builtinRow = (provider: string) => loaded()?.builtin.find((entry) => entry.provider === provider);
+
+  function pickSaved(provider: string, tier: "fast" | "strong", pick: ModelPick | undefined) {
+    settings.mutate((current) => current && { ...current,
+      builtin: current.builtin.map((entry) => entry.provider === provider ? { ...entry, [tier]: pick } : entry) });
+    void settings.refetch();
   }
 
   function profileSaved() {
@@ -120,7 +130,9 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
         </Show>
       </SettingsSection>
       <SettingsSection title="Built-in models" heading={heading()} help={
-        builtinEnabled() ? "A fast and a strong model for each provider you have a key for. Agents can also search all your models."
+        builtinEnabled() ? data().editablePicks
+          ? "Pick a fast and a strong model for each provider you have access to. Agents can also search all your models."
+          : "A fast and a strong model for each provider you have a key for. Agents can also search all your models."
           : profiles().length ? "Off. Agents see only your profiles." : undefined
       } right={<>
         <Show when={switchError()}>
@@ -135,10 +147,17 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
         <Show when={data().builtin.length}>
           <table class="subagents-builtins" classList={{ "subagents-builtins--off": !builtinEnabled() }} aria-label="Built-in models">
             <thead><tr><th scope="col">Provider</th><th scope="col">Fast</th><th scope="col">Strong</th></tr></thead>
-            <tbody><For each={data().builtin}>{(entry) => <tr>
-              <th scope="row">{providerBrand(entry.provider)}</th>
-              <td>{entry.fast?.name}</td>
-              <td>{entry.strong?.name}</td>
+            {/* Keyed by provider: a reload of the settings keeps each picker, with its focus and pending save. */}
+            <tbody><For each={data().builtin.map((entry) => entry.provider)}>{(provider) => <tr>
+              <th scope="row">{providerBrand(provider)}</th>
+              <For each={["fast", "strong"] as const}>{(tier) => <td>
+                <Show when={data().editablePicks} fallback={builtinRow(provider)?.[tier]?.name}>
+                  <SubagentModelPick provider={provider} tier={tier} label={`${tier === "fast" ? "Fast" : "Strong"} model for ${providerBrand(provider)}`}
+                    pick={builtinRow(provider)?.[tier]} gateway={props.gateway}
+                    models={pickerModels().filter((model) => model.provider === provider && !model.runtime)}
+                    modelsLoading={models.loading} modelsError={!!models.error} onSaved={(pick) => pickSaved(provider, tier, pick)} />
+                </Show>
+              </td>}</For>
             </tr>}</For></tbody>
           </table>
         </Show>
@@ -150,7 +169,7 @@ export function SubagentsSettings(props: { gateway?: GatewayName; place: string;
       </Show>
       <Show when={editing() !== undefined}>
         <SubagentProfileDialog profile={profiles().find((profile) => profile.name === editing())} names={profiles().map((profile) => profile.name)} place={props.place}
-          gateway={props.gateway} models={models.state === "pending" || models.error ? [] : models.latest ?? []} modelsLoading={models.loading} modelsError={!!models.error}
+          gateway={props.gateway} models={pickerModels()} modelsLoading={models.loading} modelsError={!!models.error}
           retryModels={() => void refetchModels()} onClose={() => setEditing(undefined)} onSaved={profileSaved} />
       </Show>
     </>}</Show>

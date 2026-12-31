@@ -8,7 +8,8 @@ import { reloadAfterExtensionWrite } from "../extensions/reload.js";
 import { writeFileAtomic, writeJsonAtomic } from "../util/atomic-write.js";
 
 export type Profile = SubagentRuntimeProfile & Record<string, unknown>;
-export type Settings = { enabled?: boolean; builtinModels?: boolean; profiles?: Profile[] };
+export type ModelPicks = Record<string, { fast?: string; strong?: string }>;
+export type Settings = { enabled?: boolean; builtinModels?: boolean; modelPicks?: ModelPicks; profiles?: Profile[] };
 export type RawConfig = {
   agentConversations?: { enabled?: boolean; hopLimit?: number };
   server?: { baseUrl?: string };

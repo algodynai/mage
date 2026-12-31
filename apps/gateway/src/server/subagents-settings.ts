@@ -1,5 +1,6 @@
 import { HopLimitSchema, SubagentRuntimeCliSchema, SubagentRuntimeProfileSchema, type SettingsAuditChange, type SubagentRuntimeCli } from "@mage/shared";
 import type { Context, MiddlewareHandler } from "hono";
+import { z } from "zod";
 import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { getConfigPath } from "../config/index.js";
@@ -9,7 +10,7 @@ import { readRuntimeStatuses } from "../extensions/runtime-status.js";
 import { credentialedPiSubagentModels } from "../sdk/pi/subagent.js";
 import { configuredHopLimit, DEFAULT_HOP_LIMIT } from "../durable/hop-limit.js";
 import { createAdminSettingsRouter } from "./admin-routes.js";
-import { readRawConfig, writeConfig, type Profile, type RawConfig, type Settings } from "./config-writer.js";
+import { readRawConfig, writeConfig, type ModelPicks, type Profile, type RawConfig, type Settings } from "./config-writer.js";
 
 type InstallState = "installed" | "not-installed" | "unknown";
 
@@ -33,26 +34,34 @@ async function cliInstallStates() {
   return Object.fromEntries(SubagentRuntimeCliSchema.options.map((cli) => [cli, state(cliRuntimes[cli])]));
 }
 
-async function builtInModels() {
-  type Model = { model: string; name: string };
-  const providers = new Map<string, { provider: string; fast?: Model; strong?: Model }>();
-  for (const { provider, model, name, tier } of await credentialedPiSubagentModels()) {
-    if (!tier) continue;
-    const entry = providers.get(provider) ?? { provider };
-    if (tier.includes("fast")) entry.fast = { model, name };
-    if (tier.includes("strong")) entry.strong = { model, name };
-    providers.set(provider, entry);
+/** A row for each provider that has models or a saved pick. A saved model that is not in the list is gone. */
+async function builtInModels(picks: ModelPicks = {}) {
+  const names = new Map<string, Map<string, string>>();
+  for (const { provider, model, name } of await credentialedPiSubagentModels()) {
+    const models = names.get(provider) ?? new Map<string, string>();
+    names.set(provider, models.set(model, name));
   }
-  return [...providers.values()];
+  return [...new Set([...names.keys(), ...Object.keys(picks)])].map((provider) => {
+    const pick = (model?: string) => {
+      if (!model) return;
+      const name = names.get(provider)?.get(model);
+      return name === undefined ? { model, name: model, missing: true as const } : { model, name };
+    };
+    return { provider, fast: pick(picks[provider]?.fast), strong: pick(picks[provider]?.strong) };
+  });
 }
 
 async function readSettings() {
   const { config } = await readRawConfig(getConfigPath());
   const subagents = config.extensions?.subagents;
   const available = isExtensionLoaded("subagents");
-  const [builtin, clis] = await Promise.all([builtInModels(), cliInstallStates()]);
-  return { available, builtinModels: subagents?.builtinModels !== false, profiles: subagents?.profiles ?? [], builtin, clis };
+  const [builtin, clis] = await Promise.all([builtInModels(subagents?.modelPicks), cliInstallStates()]);
+  return { available, builtinModels: subagents?.builtinModels !== false, profiles: subagents?.profiles ?? [], builtin, editablePicks: true, clis };
 }
+
+const ModelPickSchema = z.object({
+  provider: z.string().min(1), tier: z.enum(["fast", "strong"]), model: z.string().min(1).nullable(),
+});
 
 class SubagentsOff extends Error {}
 class ProfileNotFound extends Error {}
@@ -215,6 +224,21 @@ export function createSubagentsSettingsRoutes(deps: {
       if (enabled) delete settings.builtinModels;
       else settings.builtinModels = false;
       return diffSettings({ builtinModels: before }, { builtinModels: enabled });
+    });
+  });
+  routes.put("/model-picks", async (c) => {
+    const body = ModelPickSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "invalid_body" }, 400);
+    const { provider, tier, model } = body.data;
+    return saveSettings(c, (settings) => {
+      const { [provider]: current, ...others } = settings.modelPicks ?? {};
+      const { [tier]: before, ...entry } = current ?? {};
+      const next = model === null ? entry : { ...entry, [tier]: model };
+      const picks = Object.keys(next).length ? { ...others, [provider]: next } : others;
+      if (Object.keys(picks).length) settings.modelPicks = picks;
+      else delete settings.modelPicks;
+      const field = `modelPicks.${provider}.${tier}`;
+      return diffSettings({ [field]: before }, { [field]: model ?? undefined });
     });
   });
   routes.on(["POST", "PUT", "DELETE"], "/profiles", saveProfile);

@@ -27,6 +27,8 @@ export function ModelField(props: {
   disabled?: boolean;
   loading?: boolean;
   loadError?: boolean;
+  unavailableDetail?: string;
+  nameIsLabel?: boolean;
   local?: boolean;
   onAccessChanged?: () => unknown;
   onChange: (choice: ModelChoice) => void;
@@ -38,7 +40,7 @@ export function ModelField(props: {
     credentialType: !props.fallback && props.authMode === "api_key" ? "api_key" as const : undefined,
   };
   return <ManagedModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={selected()} unavailable={unavailable()} disabled={props.disabled === true}
-    loading={props.loading} loadError={props.loadError} fallback={props.fallback} fieldTrigger={props.fieldTrigger} inlineSummary={props.inlineSummary}
+    loading={props.loading} loadError={props.loadError} unavailableDetail={props.unavailableDetail} nameIsLabel={props.nameIsLabel} fallback={props.fallback} fieldTrigger={props.fieldTrigger} inlineSummary={props.inlineSummary}
     defaultKey={props.defaultModel && modelKey(props.defaultModel)} local={props.local} onAccessChanged={props.onAccessChanged}
     onSelect={(key) => { const model = index().get(key); if (model) props.onChange(modelChoiceOf(model)); }} />;
 }

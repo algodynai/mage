@@ -95,6 +95,9 @@ export function ModelPicker(props: {
   /** The model list is still being read. Until then, a saved model cannot be named. */
   loading?: boolean;
   loadError?: boolean;
+  /** Said under a saved model that has no source. Without it, the picker says "Source not set". */
+  unavailableDetail?: string;
+  nameIsLabel?: boolean;
   fallback?: boolean;
   fieldTrigger?: boolean;
   inlineSummary?: boolean;
@@ -161,7 +164,7 @@ export function ModelPicker(props: {
     const current = selectedTab();
     if (model && current) return `${current === "keys" ? providerBrand(model.provider) : label(current)} · ${accountType(model)}`;
     const saved = unavailableTab();
-    return saved ? `${saved === "owned" ? configuredPlatformName() : saved === "cli" ? labels.cli : label(saved)} · Unavailable` : "Source not set";
+    return saved ? `${saved === "owned" ? configuredPlatformName() : saved === "cli" ? labels.cli : label(saved)} · Unavailable` : props.unavailableDetail ?? "Source not set";
   };
   const summaryDetail = () => {
     const model = props.selected;
@@ -285,7 +288,7 @@ export function ModelPicker(props: {
 
   // While the list loads, a saved model has no name or source yet: show the wait, not the raw id.
   const waiting = () => props.loading === true && !props.selected;
-  return <SearchPicker label={props.label ?? "Model"} invalid={props.invalid} describedBy={props.describedBy} searchLabel="Search models" placeholder="Select a model" disabled={props.disabled || props.loadError || waiting()}
+  return <SearchPicker label={props.label ?? "Model"} invalid={props.invalid} describedBy={props.describedBy} nameIsLabel={props.nameIsLabel} searchLabel="Search models" placeholder="Select a model" disabled={props.disabled || props.loadError || waiting()}
     selected={props.selected && modelKey(props.selected)}
     selectionLabel={props.loadError ? "Couldn’t load models" : waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
     summary={props.loadError ? <><Icon name="circle-alert" aria-hidden="true" /><span>Couldn’t load models</span></>

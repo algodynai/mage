@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, findByRole, findByText, getByRole, getByLabelText, queryByText, within, waitFor } from "@testing-library/dom";
+import { fireEvent, findByRole, findByText, getByRole, getByLabelText, queryByRole, queryByText, within, waitFor } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SubagentsSettingsData } from "../api/subagents-settings";
@@ -258,4 +258,89 @@ it("shows the provider mark on Claude and OpenAI rows and the key icon on other 
   expect(await mark("chatgpt")).toBe(openai);
   expect(await mark("routed")).toBeUndefined();
   expect((await row("routed")).querySelector(".lucide-key-round")).toBeTruthy();
+});
+
+// Rendered page with HTTP fixtures, from the Testing Decisions of ALG-1262.
+const editable: SubagentsSettingsData = { ...initial, editablePicks: true, builtin: [{ provider: "anthropic" }] };
+const catalog = [
+  { provider: "anthropic", model: "haiku", name: "Claude Haiku", source: "environment" },
+  { provider: "anthropic", model: "opus", name: "Claude Opus", source: "environment" },
+  { provider: "openai", model: "luna", name: "GPT Luna", source: "environment" },
+  { provider: "claude-code", runtime: "claude-code", model: "sonnet", name: "Claude Sonnet", source: "claude-code" },
+];
+const cell = (name: string) => findByRole<HTMLButtonElement>(document.body, "button", { name });
+// The selection is the description of the picker, so that its name stays the column and the provider.
+const described = (element: HTMLElement) => element.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" ");
+
+it("saves a fast model chosen among the gateway models of its provider", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const data = structuredClone(editable);
+  const writes: unknown[] = [];
+  open(data, (url, init) => {
+    writes.push({ path: url.pathname, method: init.method, body: JSON.parse(String(init.body)) });
+    return pending.promise;
+  }, catalog);
+  expect(await findByText(document.body, "Pick a fast and a strong model for each provider you have access to. Agents can also search all your models.")).toBeTruthy();
+  await waitFor(async () => expect((await cell("Fast model for Anthropic")).disabled).toBe(false));
+  fireEvent.click(await cell("Fast model for Anthropic"));
+  const picker = within(getByRole(document.body, "dialog", { name: "Fast model for Anthropic" }));
+  expect(picker.getAllByRole("option").map((option) => option.textContent)).toEqual(["Claude Haiku", "Claude Opus"]);
+  expect(picker.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label"))).toEqual(["Environment"]);
+  fireEvent.click(picker.getByRole("option", { name: "Claude Haiku" }));
+  expect((await cell("Fast model for Anthropic")).disabled).toBe(true);
+  expect(writes).toEqual([{ path: base + "/model-picks", method: "PUT", body: { provider: "anthropic", tier: "fast", model: "haiku" } }]);
+  data.builtin = [{ provider: "anthropic", fast: { model: "haiku", name: "Claude Haiku" } }];
+  pending.resolve(Response.json({ ok: true }));
+  await waitFor(async () => expect((await cell("Fast model for Anthropic")).disabled).toBe(false));
+  expect((await cell("Fast model for Anthropic")).textContent).toContain("Claude Haiku");
+  expect((await cell("Strong model for Anthropic")).textContent).toContain("Select a model");
+  expect(described(await cell("Fast model for Anthropic"))).toContain("Claude Haiku");
+});
+
+it("clears a set model, also while built-in models are off", async () => {
+  const data: SubagentsSettingsData = { ...structuredClone(editable), builtinModels: false,
+    builtin: [{ provider: "anthropic", strong: { model: "opus", name: "Claude Opus" } }] };
+  const writes: unknown[] = [];
+  open(data, (_url, init) => {
+    writes.push(JSON.parse(String(init.body)));
+    data.builtin = [{ provider: "anthropic" }];
+    return Response.json({ ok: true });
+  }, catalog);
+  const clear = await findByRole(document.body, "button", { name: "Clear strong model for Anthropic" });
+  expect(queryByRole(document.body, "button", { name: "Clear fast model for Anthropic" })).toBeNull();
+  fireEvent.click(clear);
+  await waitFor(async () => expect((await cell("Strong model for Anthropic")).textContent).toContain("Select a model"));
+  expect(writes).toEqual([{ provider: "anthropic", tier: "strong", model: null }]);
+  expect(queryByRole(document.body, "button", { name: "Clear strong model for Anthropic" })).toBeNull();
+});
+
+it("brings the old model back when a save fails", async () => {
+  open({ ...editable, builtin: [{ provider: "anthropic", fast: { model: "haiku", name: "Claude Haiku" } }] },
+    () => new Response(null, { status: 500 }), catalog);
+  await waitFor(async () => expect((await cell("Fast model for Anthropic")).disabled).toBe(false));
+  fireEvent.click(await cell("Fast model for Anthropic"));
+  fireEvent.click(within(getByRole(document.body, "dialog", { name: "Fast model for Anthropic" })).getByRole("option", { name: "Claude Opus" }));
+  expect((await findByRole(document.body, "alert")).textContent).toBe("Couldn't save. Try again.");
+  expect((await cell("Fast model for Anthropic")).textContent).toContain("Claude Haiku");
+  expect((await cell("Fast model for Anthropic")).disabled).toBe(false);
+});
+
+it("shows a gone model as unavailable and clears it", async () => {
+  const data: SubagentsSettingsData = { ...structuredClone(editable),
+    builtin: [{ provider: "anthropic", fast: { model: "claude-retired", name: "claude-retired", missing: true } }] };
+  open(data, () => {
+    data.builtin = [{ provider: "anthropic" }];
+    return Response.json({ ok: true });
+  }, catalog);
+  await waitFor(async () => expect((await cell("Fast model for Anthropic")).textContent).toContain("claude-retiredUnavailable"));
+  expect(document.body.textContent).not.toContain("Source not set");
+  fireEvent.click(getByRole(document.body, "button", { name: "Clear fast model for Anthropic" }));
+  await waitFor(() => expect(queryByText(document.body, "claude-retired")).toBeNull());
+});
+
+it("keeps the table of an older linked gateway read-only", async () => {
+  open({ ...initial, builtin: [{ provider: "anthropic", fast: { model: "haiku", name: "Claude Haiku" } }] }, () => Response.json({}), catalog);
+  const table = within(await findByRole(document.body, "table", { name: "Built-in models" }));
+  expect(table.getByRole("cell", { name: "Claude Haiku" })).toBeTruthy();
+  expect(table.queryAllByRole("button")).toEqual([]);
 });

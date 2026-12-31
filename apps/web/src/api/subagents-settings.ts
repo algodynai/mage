@@ -3,11 +3,15 @@ import type { SubagentRuntimeCli, SubagentRuntimeProfile } from "@mage/shared/ty
 import { apiFetch, httpError } from "./core";
 import { gatewayApiPath, type GatewayName } from "./gateway";
 
+export type ModelPick = { model: string; name: string; missing?: boolean };
+
 export type SubagentsSettingsData = {
   available: boolean;
   builtinModels: boolean;
   profiles: SubagentRuntimeProfile[];
-  builtin: { provider: string; fast?: { model: string; name: string }; strong?: { model: string; name: string } }[];
+  builtin: { provider: string; fast?: ModelPick; strong?: ModelPick }[];
+  /** An older linked gateway does not send it, and cannot save a pick. */
+  editablePicks?: boolean;
   clis: Record<SubagentRuntimeCli, "installed" | "not-installed" | "unknown">;
 };
 
@@ -20,6 +24,14 @@ export async function fetchSubagentsSettings(gateway?: GatewayName): Promise<Sub
 export async function saveBuiltinModels(enabled: boolean, gateway?: GatewayName): Promise<void> {
   const response = await apiFetch(gatewayApiPath(gateway, "/api/admin/subagents/builtin-models"), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+    signal: AbortSignal.timeout(40_000),
+  });
+  if (!response.ok) throw new Error("Couldn't save. Try again.");
+}
+
+export async function saveModelPick(provider: string, tier: "fast" | "strong", model: string | null, gateway?: GatewayName): Promise<void> {
+  const response = await apiFetch(gatewayApiPath(gateway, "/api/admin/subagents/model-picks"), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider, tier, model }),
     signal: AbortSignal.timeout(40_000),
   });
   if (!response.ok) throw new Error("Couldn't save. Try again.");

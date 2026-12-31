@@ -5,7 +5,7 @@ import { claimAgentToolName, type ExtensionContext, type PreparePiSubagent, type
 import { CONFIG_DIR, getAgent, loadConfig } from "../../config/index.js";
 import { cliRuntimeById } from "../../desktop/cli-runtimes.js";
 import { createModelAuth, credentialedModels } from "../../desktop/model-auth.js";
-import { defaultModel, freeModel, strongModels } from "../../desktop/model-picker.js";
+import { freeModel } from "../../desktop/model-picker.js";
 import { gatewayToolResult } from "../../durable/tool-definition.js";
 import { durableExtensionEnv, durableShellEnv } from "../../durable/env.js";
 import { sandboxSubagentTools } from "./subagent-workspace.js";
@@ -31,11 +31,10 @@ export async function credentialedPiSubagentModels(env?: Record<string, string>)
     catalogs.set(provider, catalog);
   }
 
+  const picks = loadConfig().extensions?.subagents?.modelPicks;
   return Array.from(catalogs, ([provider, catalog]) => {
-    const models = [...catalog.values()];
-    const fast = defaultModel(models)?.id;
-    const strong = strongModels.get(provider);
-    return models.map((model): SubagentModelInfo => {
+    const { fast, strong } = picks?.[provider] ?? {};
+    return [...catalog.values()].map((model): SubagentModelInfo => {
       const tier = model.id === fast ? (model.id === strong ? "fast,strong" : "fast")
         : model.id === strong ? "strong" : undefined;
       return {

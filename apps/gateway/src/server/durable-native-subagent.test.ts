@@ -35,10 +35,11 @@ function latch() {
 
 type GatewayOptions = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
 
-async function startGateway({ multiUser = false, maxActiveRuns, noProfiles = false, profiles, extraYaml = "", fixtureExtensions = [], ...options }: {
+async function startGateway({ multiUser = false, maxActiveRuns, noProfiles = false, profiles, modelPicks, extraYaml = "", fixtureExtensions = [], ...options }: {
   maxActiveRuns?: number;
   noProfiles?: boolean;
   profiles?: Array<Record<string, string>>;
+  modelPicks?: Record<string, { fast?: string; strong?: string }>;
 } & Pick<GatewayOptions, "multiUser" | "extraYaml" | "enableDurableMode" | "customModel" | "startChannels" | "fixtureExtensions" | "additionalAgents"> = {}) {
   return startDurableTestGateway({
     ...options,
@@ -49,7 +50,7 @@ async function startGateway({ multiUser = false, maxActiveRuns, noProfiles = fal
         enabled: true, autoApprove: true, emailAndPassword: { enabled: true },
         sessionSecret: "fixture-session-secret-for-durable-tests",
       } }),
-      subagents: { maxActiveRuns, profiles: noProfiles ? [] : profiles ?? [
+      subagents: { maxActiveRuns, modelPicks, profiles: noProfiles ? [] : profiles ?? [
       { name: "Counter", cli: "codex" },
       { name: "Researcher", runtime: "pi-sdk", provider: "orchard", model: "small" },
     ] } } },
@@ -1281,6 +1282,26 @@ it("keeps the sender's principal in a legacy shared channel and interrupts a tim
   }
 }, 15_000);
 
+it("labels no model until someone picks one, and keeps the profiles and the models action", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "fixture-key");
+  const gateway = await startGateway();
+  try {
+    gateway.script({ tool: "subagent", args: { action: "models", provider: "anthropic", query: "haiku" } }, "Listed.");
+    expect((await gateway.send("local", "Which small models?", { clientSendId: "no-pick" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(gateway.prompt(0)).toContain("Researcher (pi-sdk · orchard/small)");
+    expect(gateway.prompt(0)).toContain("Use action `models` to see more models.");
+    expect(gateway.prompt(0)).not.toContain("- Model provider `");
+    expect((await gateway.history("local", "?view=full")).messages).toContainEqual(expect.objectContaining({
+      role: "toolResult", toolName: "subagent", isError: false,
+      content: [{ type: "text", text: expect.stringContaining("claude-haiku-5-5") }],
+    }));
+  } finally {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    await gateway.close();
+  }
+});
+
 it("starts a credentialed target advertised to a Codex agent through the CLI bridge", async () => {
   vi.stubEnv("OPENROUTER_API_KEY", undefined);
   vi.stubEnv("OPENAI_API_KEY", undefined);
@@ -1288,6 +1309,10 @@ it("starts a credentialed target advertised to a Codex agent through the CLI bri
   const gateway = await startGateway({
     noProfiles: true, extraYaml: "sdk: codex",
     customModel: { provider: "orchard", model: "small", apiKey: "fixture-model-key", baseUrl: child.baseUrl },
+    modelPicks: {
+      openrouter: { fast: "anthropic/claude-haiku-5.5", strong: "moonshotai/kimi-k3.1-pro" },
+      orchard: { fast: "small" },
+    },
   });
   try {
     const { getAgent, loadConfig, reloadConfig, resolveWorkspaceDir } = await import("../config/index.js");

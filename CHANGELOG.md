@@ -9,6 +9,10 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+### Added
+
+- Extensions can create a private thread for a person and read its history in pages. They can mark it hidden: it is then in no list, and it opens by ID for its owner. See [Private threads](docs/extensions.md#private-threads).
+
 ## v0.35.0 — Unified sidebar and improved Open Loops
 
 _Released 2026-12-31._

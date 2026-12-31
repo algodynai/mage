@@ -4,7 +4,8 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
-import type { RuntimeMcp } from "@mage/shared";
+import type { ExtensionContext, RuntimeMcp } from "@mage/shared";
+import { bindExtensionContext } from "../extensions/context.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 type User = Parameters<Gateway["request"]>[0];
@@ -1141,3 +1142,18 @@ it("lets a signed-in person post only to their own list with an agent that they 
     await gateway.close();
   }
 }, 120_000);
+
+it("runs no question check for a reply in a hidden thread of an extension", async () => {
+  let context!: ExtensionContext;
+  const gateway = await start({ startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); } });
+  try {
+    const check = await stubCheck(() => ({ kind: "question", question: "Which colour should the shed get?" }));
+    const hidden = await context.createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });
+    await ask(gateway, "Paint the pears.", "Which pear colour?", hidden);
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await check.checked("Which colour do you want?");
+    expect(check.inputs.map(({ agentReply }) => agentReply)).toEqual(["Which colour do you want?"]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

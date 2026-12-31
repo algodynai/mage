@@ -188,6 +188,10 @@ export type ThreadRecord = {
   lastActivityAt?: number;
   title?: string;
   dashboardId?: string;
+  /** The extension that created the thread. Only it reads the history through its context. */
+  ownerExtension?: string;
+  /** In no list and no activity. It still opens by ID for its owner. */
+  hidden?: boolean;
   forkedAt?: EntryId;
   forkedFrom?: string;
   generation: number;

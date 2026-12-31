@@ -1902,6 +1902,26 @@ export type ExtensionSidebar = z.infer<typeof ExtensionSidebarSchema>;
 
 export type ExtensionSidebarAction = { type: string; id: string } & ({ rename: string } | { action: string });
 
+export type PrivateThreadOptions = { title: string; hiddenFromSidebar?: boolean };
+
+export type PrivateThreadHistoryOptions = { limit?: number; before?: string; includeToolDetails?: boolean };
+
+export type PrivateThreadHistory = {
+  /** Oldest first. */
+  messages: {
+    id: string;
+    role: "user" | "assistant";
+    text: string;
+    timestamp: number;
+    /** User messages: the sender name, or the label of the extension input. */
+    sender?: string;
+    /** Assistant messages, only with `includeToolDetails`. */
+    toolCalls?: FeedToolCall[];
+  }[];
+  /** Set when older messages exist. Pass it to get the next page. */
+  before?: string;
+};
+
 export interface ExtensionContext {
   /** Tell open browsers to read the sidebar items again. No `userId` means everyone. */
   notifySidebarChanged?(userId?: string): void;
@@ -2072,6 +2092,13 @@ export interface ExtensionContext {
   submitSubagentReport?(input: SubagentReportInput): Promise<SubagentReportResult>;
   /** Admit an extension message into its owner's Durable Main or private thread. */
   submitExtensionInput?(input: ExtensionInput): Promise<ExtensionInputResult>;
+  /**
+   * Creates a private Durable thread that this extension owns, and returns its ID without the `thread:` prefix.
+   * `owner` is the account ID, or `local` on a single-user gateway. It waits for the Durable connection.
+   */
+  createPrivateThread?(agentId: string, owner: string, options: PrivateThreadOptions): Promise<string>;
+  /** Reads one page of a thread that this extension created. It waits for the Durable connection. */
+  readPrivateThreadHistory?(agentId: string, owner: string, threadId: string, options?: PrivateThreadHistoryOptions): Promise<PrivateThreadHistory>;
   /** Run one scheduled tick in its owner's Durable child when eligible. */
   runJobTick?(input: JobTickInput): Promise<JobTickResult>;
   registerUserNotifier(id: string, notifier: UserNotifier): () => void;

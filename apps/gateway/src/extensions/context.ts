@@ -100,7 +100,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** Bind extension-owned connector registration to the extension being started. */
-export function bindExtensionContext(context: ExtensionContext, extension: Pick<Extension, "id" | "registerPageRoutes">): ExtensionContext {
+export function bindExtensionContext(
+  { privateThreads, connectPrivateThreads: _gatewayOnly, ...context }: ExtensionContext & Partial<Pick<GatewayExtensionContext, "privateThreads" | "connectPrivateThreads">>,
+  extension: Pick<Extension, "id" | "registerPageRoutes">,
+): ExtensionContext {
   const extensionId = extension.id;
   const credentialConnect = context.credentialConnect;
   const writeConfig = context.updateAgentExtensionConfig;
@@ -109,6 +112,7 @@ export function bindExtensionContext(context: ExtensionContext, extension: Pick<
   const envPrefix = `${extensionId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_`;
   return {
     ...context,
+    ...privateThreads?.(extensionId),
     pageRoutePrefix: extension.registerPageRoutes
       ? `/x/${encodeURIComponent(extensionId)}` : undefined,
     updateAgentExtensionConfig: writeConfig && (async (agentId, targetId, patch) => {
@@ -137,6 +141,12 @@ export function bindExtensionContext(context: ExtensionContext, extension: Pick<
   };
 }
 
+type PrivateThreadCalls = Required<Pick<ExtensionContext, "createPrivateThread" | "readPrivateThreadHistory">>;
+/** The Durable side of the private thread calls. */
+export type PrivateThreads = {
+  [Call in keyof PrivateThreadCalls]: (extensionId: string, ...args: Parameters<PrivateThreadCalls[Call]>) => ReturnType<PrivateThreadCalls[Call]>;
+};
+
 export type GatewayExtensionContext = ExtensionContext & {
   roomStore: RoomStore;
   connectChannelInput: (submit: (input: ChannelInput) => Promise<ChannelAdmission>) => void;
@@ -146,6 +156,9 @@ export type GatewayExtensionContext = ExtensionContext & {
   submitSubagentReport(input: SubagentReportInput): Promise<SubagentReportResult>;
   connectExtensionInput: (submit: (input: ExtensionInput) => Promise<ExtensionInputResult>) => void;
   submitExtensionInput(input: ExtensionInput): Promise<ExtensionInputResult>;
+  /** The private thread calls of one owner extension. `bindExtensionContext` names it. */
+  privateThreads: (extensionId: string) => PrivateThreadCalls;
+  connectPrivateThreads: (threads: PrivateThreads) => void;
   connectJobTick: (run: (input: JobTickInput) => Promise<JobTickResult>) => void;
   readChannelHistory: (input: ChannelHistoryRequest) => Promise<ChannelHistoryResult | undefined>;
   listChannelParticipants: (input: Parameters<ChannelParticipants>[0]) => Promise<ChannelParticipant[] | undefined>;
@@ -174,6 +187,10 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
   let connectExtensionInput!: GatewayExtensionContext["connectExtensionInput"];
   const extensionInput = new Promise<GatewayExtensionContext["submitExtensionInput"]>((resolve) => {
     connectExtensionInput = resolve;
+  });
+  let connectPrivateThreads!: GatewayExtensionContext["connectPrivateThreads"];
+  const privateThreads = new Promise<PrivateThreads>((resolve) => {
+    connectPrivateThreads = resolve;
   });
   let runJobTick: ((input: JobTickInput) => Promise<JobTickResult>) | undefined;
   const deliveryOffers = new Map<string, DeliveryOfferProvider>();
@@ -211,6 +228,11 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
     async submitExtensionInput(input) {
       return (await extensionInput)(input);
     },
+    connectPrivateThreads,
+    privateThreads: (extensionId) => ({
+      createPrivateThread: async (...args) => (await privateThreads).createPrivateThread(extensionId, ...args),
+      readPrivateThreadHistory: async (...args) => (await privateThreads).readPrivateThreadHistory(extensionId, ...args),
+    }),
     connectJobTick(run) { runJobTick = run; },
     async runJobTick(input) {
       return runJobTick ? runJobTick(input) : { status: "not_durable" };

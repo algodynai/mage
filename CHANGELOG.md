@@ -45,6 +45,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Open loops: a long **Still open** list no longer makes the whole window scroll. Only the list scrolls, and the navigation stays in place.
 - Memory notes no longer end in the middle of a word with no warning. `topics_update` refuses a note over 600, a title over 100 or a question over 240 characters. A longer text of the memory keeper is cut after a whole word and ends with "…". The Open loops page and the memory panel show the full text of a long keeper note. A shortened text that the keeper sends back no longer replaces the stored one.
 - The closed model field shows the OpenAI, Claude or CLI icon instead of a chip, also for API keys and environment keys. Subagent profile rows show the OpenAI or Claude icon instead of a key.
 - MCP and extension sign-ins no longer show "The sign-in window closed before the connection finished." while the window is open. This occurred with providers that send `Cross-Origin-Opener-Policy`, for example TradingView. The page waits until success, failure, **Cancel** or the 5-minute limit. A denied MCP sign-in shows "Sign-in failed. Try again."

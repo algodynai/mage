@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -5,6 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { ExtensionContext } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
@@ -587,8 +589,12 @@ type Stored = { id: string; projectDir?: string; folderMade?: boolean };
 const folderOf = async (home: string, id: string) => (await records(home) as Stored[]).find((record) => record.id === id)!.projectDir!;
 
 it("gives a member who creates a project by title its own folder, and keeps each project apart", async () => {
-  const worker = await startWorkerModel((_call, index) =>
-    index === 0 ? { tool: "bash", args: { command: "printf worker > worker.txt" } } : "Planted.");
+  const reads: string[] = [];
+  const worker = await startWorkerModel((_call, index) => {
+    if (index === 0) return { tool: "bash", args: { command: "printf worker > worker.txt" } };
+    if (index <= reads.length) return { tool: "read", args: { path: reads[index - 1]! } };
+    return "Planted.";
+  });
   const { gateway, projects, update, create } = await open({});
   try {
     await worker.configure(gateway.home);
@@ -622,10 +628,19 @@ it("gives a member who creates a project by title its own folder, and keeps each
     }
     const write = await gateway.call("write", { path: "lead.txt", content: "lead" }, first.chat);
     expect(write.isError, write.text).toBe(false);
+    await gateway.call("write", { path: "secret.txt", content: "kumquat-second" }, second.chat);
+    await gateway.call("write", { path: "secret.txt", content: "kumquat-carol" }, other.chat);
+    const hidden = ["maria-2/pricing-page-2", "maria-3/pricing-page"].map((folder) => path.join(projects, folder, "secret.txt"));
+    expect(await Promise.all(hidden.map((file) => fs.readFile(file, "utf8")))).toEqual(["kumquat-second", "kumquat-carol"]);
+    reads.push("/project/lead.txt", ...hidden, "/project/secret.txt", "/project/../pricing-page-2/secret.txt");
     expect((await gateway.call("subagent", startWorker, first.chat)).text).toContain("Planted.");
     expect((await fs.readdir(path.join(projects, "maria-2", "pricing-page"))).sort()).toEqual(["lead.txt", "worker.txt"]);
-    await gateway.call("write", { path: "secret.txt", content: "second" }, second.chat);
-    await gateway.call("write", { path: "secret.txt", content: "carol" }, other.chat);
+    // The last message of each later request of the worker is the result of its read.
+    const [own, ...others] = worker.calls.slice(2).map((call) => JSON.stringify(call.messages.at(-1)));
+    expect(own).toContain("lead");
+    expect(others).toHaveLength(4);
+    for (const result of others) expect(result).toMatch(/no such file/i);
+    expect(JSON.stringify(worker.calls)).not.toContain("kumquat");
     for (const folder of ["maria-2/pricing-page-2", "maria-3/pricing-page"]) {
       const read = await gateway.call("read", { path: path.join(projects, folder, "secret.txt") }, first.chat);
       expect(read, folder).toMatchObject({ isError: true });
@@ -732,6 +747,20 @@ it("stops the lead and its worker at their next call when a member loses Project
     expect(await rows(gateway, "bob")).toEqual([project.id]);
     const write = await gateway.call("write", { path: "again.txt", content: "again" }, project.chat);
     expect(write.isError, write.text).toBe(false);
+
+    // The same change during a run of the lead: the tool call of its next answer is refused.
+    const containers = gateway.sandbox.containers.length;
+    const calls = gateway.callCount();
+    gateway.script(async () => {
+      expect((await put(gateway, { use: "admin" })).status).toBe(200);
+      return { tool: "bash", args: { command: "printf quince > quince.txt" } };
+    }, "A model request after the change.");
+    expect((await gateway.send("bob", "Again.", { sessionId: project.sessionId, clientSendId: "lead-use" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await (await gateway.request("bob",
+      "/api/agents/pilot/feed?thread=" + project.threadId)).json() as { live?: unknown }).live).toBeFalsy());
+    expect((await fs.readdir(folder)).sort()).toEqual(["again.txt"]);
+    expect(gateway.sandbox.containers).toHaveLength(containers);
+    expect(gateway.callCount()).toBe(calls + 1);
   } finally {
     await gateway.close();
     await worker.close();
@@ -755,6 +784,71 @@ it("stops a project in a chosen folder, and continues one that Mage made, when a
     expect(await refused(gateway, made.chat)).toEqual(refusal);
     update("role", "admin", "bob");
     expect((await gateway.send("bob", "Go.", { sessionId: chosen.sessionId, clientSendId: "back" })).status).toBe(202);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+/** A folder with a git repo that has one file and a remote, as a repo of a person. */
+async function repository(root: string) {
+  const folder = path.join(root, "repo");
+  await fs.mkdir(folder);
+  const git = (...args: string[]) => promisify(execFile)("git", ["-C", folder, ...args]);
+  await git("init", "--quiet");
+  await git("remote", "add", "origin", "https://example.com/orchard.git");
+  await fs.writeFile(path.join(folder, "README.md"), "Six quinces.\n");
+  return folder;
+}
+
+it("lets a person with the folder permission use an existing repo, with and without a sandboxed lead", async () => {
+  const { gateway, root, update, create } = await open({}, { additionalAgents: [
+    { id: "bare", model: { provider: "faux", model: "fixture" }, extraYaml: "toolDeferral: { enabled: false }" },
+  ] });
+  try {
+    update("role", "admin", "bob");
+    const folder = await repository(root);
+    const boxedProject = await create("bob", "Boxed", folder);
+    expect(boxedProject).toMatchObject({ projectDir: folder, repoUrl: "https://example.com/orchard.git" });
+    expect((await gateway.call("read", { path: "README.md" }, boxedProject.chat)).text).toContain("Six quinces.");
+
+    const made = await gateway.call("project_create", { title: "Bare", lead: "bare", folder }, { user: "bob" });
+    expect(made.isError, made.text).toBe(false);
+    const bare = JSON.parse(made.text) as { threadId: string };
+    expect(bare).toMatchObject({ leadAgentId: "bare", projectDir: folder, repoUrl: "https://example.com/orchard.git" });
+    gateway.script({ tool: "read", id: "bare-read", args: { path: path.join(folder, "README.md") } }, "Done.");
+    expect((await gateway.request("bob", "/api/agents/bare/messages", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" },
+      body: JSON.stringify({ message: "Read it.", sessionId: "thread:" + bare.threadId, clientSendId: "bare" }),
+    })).status).toBe(202);
+    const result = () => gateway.requests.at(-1)?.messages.find((item) => item.role === "toolResult" && item.toolCallId === "bare-read");
+    await vi.waitFor(() => expect(result()).toMatchObject({ isError: false, content: [{ text: expect.stringContaining("Six quinces.") }] }));
+    expect(gateway.prompt(-1)).toContain("Folder: " + folder);
+    expect(await fs.readdir(path.join(root, "projects"))).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+it("works as before on a single-user gateway that has the three keys", async () => {
+  const gateway = await startGateway();
+  try {
+    const root = await outside();
+    const file = path.join(gateway.home, "mage.json");
+    const config = JSON.parse(await fs.readFile(file, "utf8")) as { extensions: { projects: object } };
+    Object.assign(config.extensions.projects, { use: "off", chooseFolder: "off", projectsFolder: path.join(root, "projects") });
+    await fs.writeFile(file, JSON.stringify(config));
+    const { reloadConfig, loadConfig } = await import("../config/index.js");
+    reloadConfig();
+    expect(loadConfig().extensions?.projects).toMatchObject({ use: "off", chooseFolder: "off" });
+
+    const folder = await repository(root);
+    const chosen = await gateway.createProject("Orchard", folder);
+    expect(chosen.projectDir).toBe(folder);
+    expect((await gateway.call("read", { path: "README.md" }, { sessionId: chosen.sessionId })).text).toContain("Six quinces.");
+    const bare = await gateway.createProject("Shed");
+    expect(bare.projectDir).toBeUndefined();
+    expect((await gateway.call("project_list", {})).text).toContain(folder);
+    expect(await exists(path.join(root, "projects"))).toBe(false);
   } finally {
     await gateway.close();
   }

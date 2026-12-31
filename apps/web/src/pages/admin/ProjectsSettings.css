@@ -43,7 +43,11 @@
 .projects-folder-form .setting-input { width: 100%; }
 .projects-folder-form p { margin: 0; color: var(--danger); font: 400 13px/18px var(--font); }
 
-/* Phone: the taller full-width controls of the mockup. */
+/* Phone: the taller full-width controls and the vertical spacing of the mockup. */
 @media (max-width: 768px) {
   .settings-page:has(.projects-folder-choose) .setting-row--top .ui-segmented button { height: 40px; }
+  .settings-page:has(.projects-folder-choose) .settings-back { min-height: 44px; margin: -4px 0 0 -8px; }
+  .settings-page:has(.projects-folder-choose) .ui-page-header { margin-bottom: 24px; }
+  .settings-page:has(.projects-folder-choose) .setting-row--top { row-gap: 12px; }
+  .settings-page:has(.projects-folder-choose) .settings-section-help { margin-bottom: 12px; }
 }

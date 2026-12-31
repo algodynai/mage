@@ -8,7 +8,7 @@ import { AgentSettingsPanel } from "./AgentSettingsPanel";
 
 const row = (name: string): Model => ({
   provider: "opencode", model: "opencode/big-pickle", name, source: "opencode", runtime: "opencode",
-  credentialType: "oauth", default: true, ready: false, free: false,
+  credentialType: "oauth", ready: false, free: false,
 });
 vi.mock("../../desktop-setup/SetupGate", () => ({ useOptionalSetup: () => ({ models: () => [row("App list")] }) }));
 // Stand-in field: shows the list the panel passes and lets the test fire a model access change.

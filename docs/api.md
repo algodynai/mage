@@ -274,7 +274,7 @@ request passes the desktop access checks below.
 | POST | `/api/model-access/oauth/attempts/:handle/cancel` | Cancel without a body; returns the attempt |
 | POST | `/api/model-access/api-key` | Body `{ provider, key, checkOnly?, replace? }`; returns `{ provider, model, ready, saved }` |
 | POST | `/api/model-access/cli-runtimes/:id` | Body `{ enabled }` for one of the six ids above (`404` for another id). `true` installs the matching catalog extension unless its runtime is already registered, then shows the CLI's models; `false` hides them and never uninstalls. Returns the updated entry, or `{ error, message }` (`502` catalog unreachable, `404` catalog disabled, `409` busy or the runtime did not start) and leaves the switch off |
-| GET | `/api/model-access/models` | `{ models: [{ provider, model, name, source, credentialType, native?, ready, default, free }] }` |
+| GET | `/api/model-access/models` | `{ models: [{ provider, model, name, source, credentialType, native?, ready, free }] }` |
 | POST | `/api/model-access/models/check` | Body `{ provider, model, source? }`; `{ provider, model, ready }` (`422` with `message` if not ready) |
 | DELETE | `/api/model-access/:provider` | Remove the owned credential (`204`) |
 | POST | `/api/agents` | Create a desktop agent (same guard as the routes above) |
@@ -283,12 +283,18 @@ Attempt `state` is `waiting-browser`, `waiting-code`, `done`, `failed`, or
 `cancelled`. Model access responses never return a full stored key, only a masked hint. Use
 `checkOnly: true` to check an API key without saving it.
 
+The API key check calls the cheapest paid model of the provider, by catalog input
+plus output price. If that model fails, the check tries the next one, for at most
+5 models and 20 seconds. A `401`, or a `400` or `403` that names the API key,
+stops the check at once. A reply without text passes. `model` in the response is
+the model that passed.
+
 Each model row identifies one eligible `(source, provider, model)` and reports
 the `credentialType` (`oauth` or `api_key`). `source` is `owned` or `environment`
 for a login or key row. A CLI runtime's row also has `runtime`, and its `source`
 names its Device tab (`pi`, `codex`, `claude-code`, `opencode`, or `cli`). The
-gateway no longer reads Pi, Codex, Claude Code or OpenCode logins. Readiness and the default
-are tracked per source. An environment row resolved by the provider itself
+gateway no longer reads Pi, Codex, Claude Code or OpenCode logins. Readiness is
+tracked per source. An environment row resolved by the provider itself
 carries `native: true`. The agent management models endpoint returns the same row
 shape and includes Device rows only on a desktop gateway with relay enabled.
 

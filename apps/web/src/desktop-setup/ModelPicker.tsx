@@ -59,7 +59,7 @@ function accountType(model: Model) {
   return `${model.provider === "anthropic" ? "Claude" : providerBrand(model.provider)} subscription`;
 }
 
-function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; gone?: boolean; isDefault?: boolean; hideReady?: boolean; inPanel?: boolean }) {
+function ModelSummary(props: { name: string; detail?: string; tab?: string; icon?: string; model?: Model; fieldTrigger?: boolean; gone?: boolean; hideReady?: boolean; inPanel?: boolean }) {
   return <>
     <Show when={props.fieldTrigger} fallback={<Show when={props.tab}>{(tab) => <ModelSourceIcon source={tab()} image={props.icon} />}</Show>}>
       <Show when={!props.gone && props.tab} fallback={<Icon name={props.gone ? "circle-alert" : "cpu"} class={props.gone ? "model-picker-warning" : undefined} aria-hidden="true" />}>
@@ -67,9 +67,7 @@ function ModelSummary(props: { name: string; detail?: string; tab?: string; icon
       </Show>
     </Show>
     <span class="model-picker-name" title={props.name}>
-      <Show when={props.isDefault} fallback={<strong>{props.name}</strong>}>
-        <span class="model-picker-title"><strong>{props.name}</strong><span class="model-picker-default">Default</span></span>
-      </Show>
+      <strong>{props.name}</strong>
       <Show when={props.detail}><small classList={{ "model-picker-warning": props.gone && props.fieldTrigger }}>{props.detail}</small></Show>
     </span>
     <Show when={!props.fieldTrigger && props.model?.free}><span class="model-picker-tag model-picker-free">Free</span></Show>
@@ -101,8 +99,6 @@ export function ModelPicker(props: {
   fallback?: boolean;
   fieldTrigger?: boolean;
   inlineSummary?: boolean;
-  /** The key of the gateway's default row. When set, that row carries a "Default" tag, in the list and in the trigger. */
-  defaultKey?: string;
   access?: AccessActions;
   onSelect: (value: string) => void;
 }) {
@@ -293,8 +289,7 @@ export function ModelPicker(props: {
     selectionLabel={props.loadError ? "Couldn’t load models" : waiting() ? "Loading models" : name() ? `${name()}, ${selectedDetail()}` : undefined}
     summary={props.loadError ? <><Icon name="circle-alert" aria-hidden="true" /><span>Couldn’t load models</span></>
       : waiting() ? <Loading class="model-picker-loading" label="Loading models" announce={false} />
-      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={triggerTab()} icon={icon(triggerTab())} model={props.selected} fieldTrigger={props.fieldTrigger} gone={!!gone()} hideReady={props.inlineSummary}
-        isDefault={props.defaultKey !== undefined && !!props.selected && modelKey(props.selected) === props.defaultKey} />
+      : name() ? <ModelSummary name={name()!} detail={summaryDetail()} tab={triggerTab()} icon={icon(triggerTab())} model={props.selected} fieldTrigger={props.fieldTrigger} gone={!!gone()} hideReady={props.inlineSummary} />
       : props.fieldTrigger ? <><Icon name="cpu" aria-hidden="true" /><span class="search-picker-muted">Select a model</span></> : undefined}
     onOpen={openTab} onSelect={props.onSelect} panel={{ minWidth: props.preferBelow ? 0 : 380, preferBelow: props.preferBelow, class: "model-picker-panel", layout: renderPanel }}
     empty={(query, refresh) => {
@@ -326,7 +321,7 @@ export function ModelPicker(props: {
       }
       return [...groups].map(([provider, models]) => ({
         id: provider, label: provider ? providerBrand(provider) : undefined,
-        rows: models.map((model) => ({ id: modelKey(model), value: modelKey(model), content: <ModelSummary name={displayName(model)} model={model} inPanel isDefault={props.defaultKey !== undefined && modelKey(model) === props.defaultKey} /> })),
+        rows: models.map((model) => ({ id: modelKey(model), value: modelKey(model), content: <ModelSummary name={displayName(model)} model={model} inPanel /> })),
       }));
     }} />;
 }

@@ -26,7 +26,7 @@ it("checks a new key alone before replacement", async () => {
   const { createModelAccess } = await import("./model-access.js");
   const file = path.join(home, "auth.json");
   await fs.writeFile(file, JSON.stringify({ openai: { type: "api_key", key: "fake-old-key" } }));
-  const checkKey = vi.fn(async (_provider: string, key: string) => key === "fake-new-key");
+  const checkKey = vi.fn(async (_provider: string, key: string) => key === "fake-new-key" ? "valid" as const : "key_rejected" as const);
   const { routes } = createModelAccess(home, { createAuth: createModelAuth, checkKey });
   const post = (body: Record<string, unknown>) => routes.request("/api-key", { method: "POST", body: JSON.stringify({ provider: "openai", ...body }) });
   for (const key of ["!cmd", "$VAR", "${VAR}"]) expect((await post({ key })).status).toBe(400);
@@ -231,8 +231,8 @@ it("lists models for the registered Device runtime", async () => {
     listModels: async () => [{ id: "orchid", label: "Orchid" }, { id: "default" }],
   })]);
   expect(await listModels()).toEqual([...loginRows,
-    { provider: "claude-code", model: "orchid", name: "Orchid", source: "claude-code", runtime: "claude-code", ready: false, free: false, credentialType: "oauth", default: false },
-    { provider: "claude-code", model: "default", name: "default", source: "claude-code", runtime: "claude-code", ready: false, free: false, credentialType: "oauth", default: true },
+    { provider: "claude-code", model: "orchid", name: "Orchid", source: "claude-code", runtime: "claude-code", ready: false, free: false, credentialType: "oauth" },
+    { provider: "claude-code", model: "default", name: "default", source: "claude-code", runtime: "claude-code", ready: false, free: false, credentialType: "oauth" },
   ]);
   expect(status).not.toHaveBeenCalled();
 });
@@ -473,7 +473,7 @@ it("shortens or drops the hint of short keys, references, commands and sign-ins"
 it("shows the new hint after a key is replaced", async () => {
   const { createModelAccess } = await import("./model-access.js");
   await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "invented-old-key-000001111" } }));
-  const { routes } = createModelAccess(home, { checkKey: vi.fn(async () => true as const) });
+  const { routes } = createModelAccess(home, { checkKey: vi.fn(async () => "valid" as const) });
   const hint = async () => ((await (await routes.request("/")).json()) as { owned: { keyHint?: string }[] }).owned[0].keyHint;
   expect(await hint()).toBe("inve…1111");
   const saved = await routes.request("/api-key", { method: "POST", body: JSON.stringify({ provider: "openai", key: "fresh-replacement-key-2222", replace: true }) });

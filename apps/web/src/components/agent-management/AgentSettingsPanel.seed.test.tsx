@@ -7,7 +7,7 @@ import { AgentSettingsPanel } from "./AgentSettingsPanel";
 
 const big: Model = {
   provider: "opencode", model: "opencode/big-pickle", name: "Big Pickle", source: "opencode", runtime: "opencode",
-  credentialType: "oauth", default: true, ready: false, free: false,
+  credentialType: "oauth", ready: false, free: false,
 };
 let appModels: Model[] = [big];
 vi.mock("../../desktop-setup/SetupGate", () => ({ useOptionalSetup: () => ({ models: () => appModels }) }));

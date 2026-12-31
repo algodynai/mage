@@ -8,7 +8,7 @@ import { startNewChat } from "../api/chat";
 import { qualifiedAgentId } from "../api/gateway";
 import { AgentCraftingScreen, finishCrafting } from "../components/agent-management/AgentCraftingScreen";
 import { AvatarField, preventFileNavigation, type AvatarDraft } from "../components/agent-management/AvatarField";
-import { ModelField, modelChoiceOf } from "../components/agent-management/ModelField";
+import { ModelField } from "../components/agent-management/ModelField";
 import { createDiscardPrompt } from "../components/agent-management/discard";
 import { PageToolbar } from "../components/PageToolbar";
 import { Button } from "../components/ui/Button";
@@ -16,7 +16,7 @@ import { Notice, WarningBox } from "../components/ui/Notice";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { Tooltip } from "../components/ui/Tooltip";
-import { defaultModel, resolveModelChoice } from "../desktop-setup/api";
+import { resolveModelChoice } from "../desktop-setup/api";
 import { capabilities } from "../lib/capabilities";
 
 function createRequestId() {
@@ -42,19 +42,11 @@ export function NewAgent() {
   const customFolder = () => gateway()?.name && chooseFolder() ? folderPath().trim() : undefined;
   const [models, { refetch: retryModels }] = createResource(gateway, (target) => fetchAgentModels(target.name));
   const [model, setModel] = createSignal<ModelChoice>();
-  // A model the person picked counts as a change; the preselected default does not.
-  const [modelPicked, setModelPicked] = createSignal(false);
   const modelRows = () => models.error ? [] : models.latest ?? [];
-  const gatewayDefault = createMemo(() => defaultModel(modelRows()));
   createEffect(() => {
     if (models.state !== "ready") return;
     const current = model();
-    if (current && !resolveModelChoice(models() ?? [], current)) {
-      setModel(undefined);
-      setModelPicked(false);
-    }
-    const preselected = gatewayDefault();
-    if (!model() && preselected) setModel(modelChoiceOf(preselected));
+    if (current && !resolveModelChoice(models() ?? [], current)) setModel(undefined);
   });
   const [name, setName] = createSignal("");
   const [role, setRole] = createSignal("");
@@ -70,7 +62,7 @@ export function NewAgent() {
   let requestId: string | undefined;
   onCleanup(() => { disposed = true; });
 
-  const dirty = () => !finished && !!(name() || role() || purpose() || avatar().file || avatar().ribbon || chosen() || chooseFolder() || modelPicked());
+  const dirty = () => !finished && !!(name() || role() || purpose() || avatar().file || avatar().ribbon || chosen() || chooseFolder() || model());
   const discard = createDiscardPrompt(dirty, "Discard this new agent?", "Nothing has been created yet. What you typed is lost.", "agent-discard-dialog");
   useBeforeLeave((event) => {
     if (saving() && !finished) { event.preventDefault(); return; }
@@ -202,9 +194,9 @@ export function NewAgent() {
         <p class="agent-field-note" id={descriptionHintId}>{name().trim() ? `${name().trim()}’s instructions are written from this.` : "Used to write the agent’s instructions."}</p>
       </div>
       <div class="agent-model-field">
-        <ModelField models={modelRows()} value={model()} disabled={models.state !== "ready" || saving()} fieldTrigger defaultModel={gatewayDefault()}
+        <ModelField models={modelRows()} value={model()} disabled={models.state !== "ready" || saving()} fieldTrigger
           loading={models.loading && !models.error} local={!!gateway() && !gateway()?.name} onAccessChanged={retryModels}
-          onChange={(choice) => { setModelPicked(true); setModel(choice); }} />
+          onChange={setModel} />
         <Show when={models.error}>
           <Notice onAction={() => void retryModels()}>Couldn’t load the models on {gateway()?.name ? gateway()?.label : "this computer"}.</Notice>
         </Show>

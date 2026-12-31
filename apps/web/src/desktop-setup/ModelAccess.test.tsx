@@ -19,7 +19,7 @@ const cli = (id: string, name: string, state: Partial<CliRuntime> = {}): CliRunt
   ({ id, name, detected: true, installed: false, enabled: false, ...state });
 const runtimeRow = (id: string, name: string, extra: object = {}) => ({
   provider: id, model: "default", name, source: id === "pi-cli" ? "pi" : id, runtime: id,
-  credentialType: "oauth" as const, default: true, ready: false, free: false, ...extra,
+  credentialType: "oauth" as const, ready: false, free: false, ...extra,
 }) as Awaited<ReturnType<typeof readModels>>[number];
 const mount = (editing = false) => {
   const root = document.body.appendChild(document.createElement("div"));
@@ -155,7 +155,7 @@ it("places the Claude warning in its dialog row and restores the row action on c
   vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: [], owned: [{ providerId: "anthropic", type: "oauth", name: "Anthropic" }] });
   vi.mocked(readModels).mockResolvedValue([{
     provider: "anthropic", model: "haiku", name: "Haiku", source: "owned",
-    credentialType: "oauth", default: false, ready: true, free: false,
+    credentialType: "oauth", ready: true, free: false,
   }]);
   vi.mocked(request).mockRejectedValue(new SetupError("warning_required", "Use an API key to stay inside the terms."));
   const { root, done } = mount(true);
@@ -250,7 +250,7 @@ it("shows N ready in a group header only when that group has a ready source", as
     owned: [{ providerId: "openai-codex", type: "oauth", name: "OpenAI Codex" }],
   });
   vi.mocked(readModels).mockResolvedValue([
-    { provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false },
+    { provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", ready: true, free: false },
     runtimeRow("codex", "Cedar"),
   ]);
   const { root, done } = mount();
@@ -322,7 +322,7 @@ it("aborts a stalled sign-in poll on cancel and resumes polling a new sign-in at
     cliRuntimes: [],
   }));
   vi.mocked(readModels).mockImplementation(async () => owned
-    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false }]
+    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", ready: true, free: false }]
     : []);
   vi.mocked(request).mockImplementation((path, method = "GET", _body?: unknown, signal?: AbortSignal) => {
     if (path === "model-access/oauth/openai-codex" && method === "POST") {
@@ -382,7 +382,7 @@ it("times out a stalled sign-in status GET and resumes polling on the next tick"
     cliRuntimes: [],
   }));
   vi.mocked(readModels).mockImplementation(async () => owned
-    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false }]
+    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", ready: true, free: false }]
     : []);
   vi.mocked(request).mockImplementation((path, method = "GET", _body?: unknown, signal?: AbortSignal) => {
     if (path === "model-access/oauth/openai-codex" && method === "POST") {
@@ -458,7 +458,7 @@ it("keeps a failed Submit code alert visible across a waiting poll and clears it
     cliRuntimes: [],
   }));
   vi.mocked(readModels).mockImplementation(async () => owned
-    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false }]
+    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", ready: true, free: false }]
     : []);
   vi.mocked(request).mockImplementation((path, method = "GET") => {
     if (path === "model-access/oauth/attempts/h1/answer" && method === "POST") {
@@ -548,7 +548,7 @@ it("keeps a failed Cancel alert visible across a waiting poll and clears it when
     cliRuntimes: [],
   }));
   vi.mocked(readModels).mockImplementation(async () => owned
-    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", default: true, ready: true, free: false }]
+    ? [{ provider: "openai-codex", model: "gpt", name: "GPT", source: "owned", credentialType: "oauth", ready: true, free: false }]
     : []);
   vi.mocked(request).mockImplementation((path, method = "GET") => {
     if (path === "model-access/oauth/attempts/h1/cancel" && method === "POST") {

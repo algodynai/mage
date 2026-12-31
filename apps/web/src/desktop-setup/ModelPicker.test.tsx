@@ -6,15 +6,15 @@ import { expect, it, vi } from "vitest";
 import { ModelField } from "../components/agent-management/ModelField";
 import { ModelPicker } from "./ModelPicker";
 import { loadCapabilities, resetCapabilitiesForTests } from "../lib/capabilities";
-import { modelKey, type Model } from "./api";
+import type { Model } from "./api";
 
 const gptAstra: Model = {
   provider: "openai-codex", model: "gpt-6-astra", name: "GPT-6 Astra",
-  source: "owned", credentialType: "oauth", default: true, ready: false, free: false,
+  source: "owned", credentialType: "oauth", ready: false, free: false,
 };
 const willow: Model = {
   provider: "claude-code", model: "willow", name: "Willow CLI", source: "claude-code", runtime: "claude-code",
-  credentialType: "oauth", default: true, ready: false, free: false,
+  credentialType: "oauth", ready: false, free: false,
 };
 
 it("shows a Device tab only when its runtime has rows, never for a login row", () => {
@@ -79,7 +79,7 @@ it("gives each extra CLI its own Device tab with its name and icon", () => {
   const icon = "data:image/svg+xml;base64,PHN2Zy8+";
   const grok: Model = {
     provider: "grok", model: "orchid", name: "Orchid", source: "cli", runtime: "grok", runtimeName: "Grok CLI", runtimeIcon: icon,
-    credentialType: "oauth", default: true, ready: false, free: false,
+    credentialType: "oauth", ready: false, free: false,
   };
   const secondGrok: Model = { ...grok, model: "willow", name: "Willow" };
   const antigravity: Model = { ...grok, provider: "antigravity", runtime: "antigravity", runtimeName: "Antigravity", runtimeIcon: undefined, model: "aster", name: "Aster" };
@@ -129,7 +129,7 @@ it("gives each extra CLI its own Device tab with its name and icon", () => {
 it("shows a loading line, not the saved model's raw id, while the list loads", () => {
   const big: Model = {
     provider: "opencode", model: "opencode/big-pickle", name: "Big Pickle", source: "opencode", runtime: "opencode",
-    credentialType: "oauth", default: true, ready: false, free: false,
+    credentialType: "oauth", ready: false, free: false,
   };
   const root = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => {
@@ -146,41 +146,6 @@ it("shows a loading line, not the saved model's raw id, while the list loads", (
     expect(root.textContent).not.toContain("Source not set");
     (root as HTMLElement & { finish?: () => void }).finish?.();
     expect(getByRole(root, "button", { name: /Model: Big Pickle, OpenCode CLI · Local CLI/ })).toBeTruthy();
-  } finally {
-    dispose();
-    root.remove();
-  }
-});
-
-it("tags the default model in the trigger and its row, and drops the tag when another model is picked", () => {
-  const sonnet: Model = { provider: "anthropic", model: "linden", name: "Linden", source: "owned", credentialType: "api_key", default: false, ready: true, free: false };
-  const heron: Model = { provider: "anthropic", model: "heron", name: "Heron", source: "owned", credentialType: "api_key", default: true, ready: true, free: false };
-  const root = document.body.appendChild(document.createElement("div"));
-  const [selected, setSelected] = createSignal(heron);
-  const dispose = render(() => <ModelPicker models={[sonnet, heron]} selected={selected()} fieldTrigger defaultKey={modelKey(heron)} disabled={false}
-    onSelect={(key) => setSelected(key === modelKey(heron) ? heron : sonnet)} />, root);
-  try {
-    const trigger = () => getByRole(root, "button", { name: /^Model:/ });
-    expect(within(trigger()).getByText("Default")).toBeTruthy();
-    fireEvent.click(trigger());
-    expect(within(getByRole(root, "option", { name: /Heron/ })).getByText("Default")).toBeTruthy();
-    expect(within(getByRole(root, "option", { name: /Linden/ })).queryByText("Default")).toBeNull();
-    fireEvent.click(getByRole(root, "option", { name: /Linden/ }));
-    expect(trigger().textContent).toContain("Linden");
-    expect(within(trigger()).queryByText("Default")).toBeNull();
-  } finally {
-    dispose();
-    root.remove();
-  }
-});
-
-it("shows no Default tag when the picker is not given a default", () => {
-  const root = document.body.appendChild(document.createElement("div"));
-  const dispose = render(() => <ModelPicker models={[gptAstra]} selected={gptAstra} fieldTrigger disabled={false} onSelect={() => undefined} />, root);
-  try {
-    const trigger = getByRole(root, "button", { name: /^Model:/ });
-    fireEvent.click(trigger);
-    expect(root.textContent).not.toContain("Default");
   } finally {
     dispose();
     root.remove();

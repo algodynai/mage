@@ -24,6 +24,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- A new agent has no preselected model. You pick one on the **New agent** page and in the first agent step of the desktop setup. A saved draft keeps its model. The model list has no `default` field and no **Default** tag.
+- Mage tests a pasted API key with the cheapest paid model of the provider, and tries the next model if that one fails. A reply without text now passes.
 - **⚠ BREAKING** You pick the fast and the strong model of each provider for subagents on the Subagents page. Mage has no built-in picks now. Existing gateways lose their fast and strong labels until someone sets them. There is no migration. The picks are in `extensions.subagents.modelPicks`.
 - The working spinner uses the accent colors in the direct chat mention picker and on the Agent Conversations page, as in the rest of the app.
 - Agents save less noise as open loops. A brainstorm becomes a digest, and status facts and casual offers stay out. In a room, an agent saves a loop only for its own next step or its own work that waits for a person.

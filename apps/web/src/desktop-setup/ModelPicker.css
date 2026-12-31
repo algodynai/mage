@@ -95,17 +95,6 @@
   font: 500 11px/14px var(--font);
 }
 .model-picker-free { background: var(--success-wash); color: var(--success); }
-.model-picker-title { display: flex; align-items: center; min-width: 0; }
-.model-picker-title strong { flex: 0 1 auto; min-width: 0; }
-.model-picker-default {
-  flex: none;
-  margin-inline-start: 6px;
-  padding: 0 6px;
-  border-radius: var(--r-sm);
-  background: var(--field);
-  color: var(--ink-muted);
-  font: 500 11px/16px var(--font);
-}
 .model-picker-ready { width: 7px; aspect-ratio: 1; border-radius: 50%; background: var(--success); flex: none; }
 .model-picker-loading { color: var(--ink-faint); font: 400 14px/18px var(--font); }
 .search-picker-trigger .model-picker-warning, .search-picker-trigger .model-picker-name small.model-picker-warning { color: var(--warning); }

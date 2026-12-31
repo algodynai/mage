@@ -54,13 +54,46 @@ The separation covers the project tools and the sandboxed runs in a project's th
 | --- | --- | --- |
 | `project_create` | `title`, `folder?` (only for a person who can choose a folder), `lead?`, `goal?`, `machine?` | the project and its chat link |
 | `project_list` | `includeArchived?` | your projects, active by default |
-| `project_get` | `project` | the record, rules, notes and link |
+| `project_get` | `project` | the record, rules, notes, tasks and link |
 | `project_archive` | `project`, `archived?` | the project; files and thread stay |
+| `project_task` (project thread only) | `action` (`add`, `update`, `remove`, `list`), `task?`, `title?`, `status?`, `note?`, `question?`, `runId?`, `prUrl?` | the task, or the list |
 | `project_memory` (project thread only) | `action` (`add_rule`, `remove_rule`, `set_notes`), `text` | rules and notes |
 
 In the project's thread, `project` is optional. A rule is one line of at most 500 characters, and notes have at most 8,000 characters. `machine` is `local`.
 
 `project_create` does not wake the lead. Give the goal, or say "start", in the project's thread (`/chat/<lead>?thread=<id>`).
+
+## Task list
+
+The Lead keeps one task list for its project. The instructions of the Lead tell it to list each piece of work before it starts.
+
+- `add` needs `title` (1 to 120 characters). `update` and `remove` need `task`, the ID. An ID is not used again in the project.
+- `status` is `todo` (the default), `in_progress`, `needs_you` or `done`. `note` has at most 500 characters. An empty `note`, `runId` or `prUrl` clears the field. `prUrl` is an http or https URL.
+- `needs_you` needs a `question` of at most 240 characters. A question goes only with this status, and another status removes it.
+- `runId` links a worker. The run must be a run of the same person and lead, started in the thread of the project. Mage checks this only at the call that links the run.
+- `list` and `project_get` give all tasks that are not done, the 20 newest done tasks, and `doneCount`.
+
+The `status` in a result is the shown state:
+
+| Stored status | Condition | Shown state |
+| --- | --- | --- |
+| `todo` | | `todo` |
+| `in_progress` | the worker failed | `not_running`, `reason: "failed"` |
+| `in_progress` | the worker was stopped | `not_running`, `reason: "stopped"` |
+| `in_progress` | each other case | `working` |
+| `needs_you` | the question waits in Open loops | `needs_you` |
+| `needs_you` | the person marked it as handled, or the post failed | `todo`, `questionClosed: true` |
+| `done` | | `done` |
+
+A task with a worker also has `worker`: `runId`, `label`, `status`, `startedAt`, `finishedAt`, `progress` and `error`. A run that no longer exists gives no `worker`. A person who cannot choose a folder gets no text of a task or a worker that names a server path, also not in Open loops.
+
+### Questions in Open loops
+
+A task with `needs_you` puts one question in the Open loops of the person. A reply there goes to the thread of the project. A second update of the task changes the same item. A call with `needs_you` or a new `question` asks again, also after **Mark handled**. `remove`, another status and an archive take the question away, and no **Undo** brings it back. An archived project asks nothing. An unarchive does not ask again. A change of the title, note or PR link updates the context of a question that waits.
+
+A question that the Lead asks only in the chat is in no list.
+
+When the post fails, the task is saved and the tool returns an error with the task ID. The Lead then calls `update` with `needs_you`.
 
 ## A lead in a sandbox
 
@@ -93,6 +126,7 @@ $MAGE_HOME/extensions/projects/
   registry.json
   <project-id>/preferences.md   # standing rules, one line each
   <project-id>/notes.md         # goal, state, decisions, open questions
+  <project-id>/tasks.json       # the task list
 ```
 
-Mage saves the real path of a new project folder. One of these files that is a symlink is refused, and a registry record whose ID is not a slug is ignored. The Durable backup does not include this folder. Mage writes no file into the project folder.
+Mage saves the real path of a new project folder. One of these files that is a symlink is refused, and a registry record whose ID is not a slug is ignored. A broken `tasks.json` stops the tasks of that project only. The Durable backup does not include this folder. Mage writes no file into the project folder.

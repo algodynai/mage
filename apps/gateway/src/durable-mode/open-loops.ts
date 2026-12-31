@@ -3,7 +3,7 @@ import { shorten } from "../durable/memory.js";
 import { getAgent } from "../config/index.js";
 import { oneLine } from "../history/condense.js";
 import { activityExcerpt } from "../durable/feed.js";
-import type { LoopMemory } from "../durable/host.js";
+import type { LoopMemory, LoopThread } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
 import { roomPerson } from "../rooms/access.js";
 import { lentAvatar } from "../rooms/peer-hub.js";
@@ -28,7 +28,8 @@ export type OpenLoop = {
   place: {
     kind: "main" | "thread" | "room" | "room-thread" | "none" | "memory";
     room?: { id: string; name: string };
-    thread?: { id: string; title: string };
+    /** `hidden`: no thread list shows it, so no page can close it. */
+    thread?: { id: string; title: string; hidden?: true };
     /** Only on a memory loop: what `href` opens. */
     opens?: "chat" | "room" | "runs";
   };
@@ -165,7 +166,7 @@ function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: A
 async function questionLoops(input: OpenLoopsInput, questions: Question[]): Promise<OpenLoop[]> {
   const { agents, web, rooms } = input;
   const user = input.userId ?? "local";
-  const titles = new Map<string, Promise<Map<string, string>>>();
+  const threads = new Map<string, Promise<Map<string, LoopThread>>>();
   const item = ({ id, question, due, at, waiting, source, key }: Question) => ({
     id, text: question, at, ...(due && { due }), ...(source && { source }), ...(key !== undefined && { key }),
     ...(waiting === false ? { type: "loop" as const, status: "quiet" as const } : { type: "question" as const, status: "waiting" as const }),
@@ -182,10 +183,10 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
     if (!agent) return;
     let place: OpenLoop["place"] = { kind: "main" };
     if (threadId !== null) {
-      if (!titles.has(agentId)) titles.set(agentId, web.loopThreadTitles(agent, user));
-      const title = (await titles.get(agentId)!).get(threadId);
-      if (title === undefined) return;
-      place = { kind: "thread", thread: { id: threadId, title } };
+      if (!threads.has(agentId)) threads.set(agentId, web.loopThreadTitles(agent, user));
+      const thread = (await threads.get(agentId)!).get(threadId);
+      if (!thread) return;
+      place = { kind: "thread", thread };
     }
     return { ...item(question), agent: localAgent(agent), place, href: href("/chat/" + encodeURIComponent(agentId), threadId ?? undefined) };
   }));

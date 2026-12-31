@@ -760,7 +760,7 @@ type OpenLoop = {
     kind: "main" | "thread" | "room" | "room-thread" | "none" | "memory"; // none: a posted item without a chat
     opens?: "chat" | "room" | "runs"; // memory loops only: what href opens
     room?: { id: string; name: string };
-    thread?: { id: string; title: string };
+    thread?: { id: string; title: string; hidden?: true }; // hidden: in no thread list, so no close
   };
   text: string; // plain text, at most 240 characters
   at?: number; // epoch milliseconds; absent only on a memory loop with no stored date

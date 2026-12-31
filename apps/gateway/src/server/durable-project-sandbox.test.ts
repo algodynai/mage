@@ -853,3 +853,21 @@ it("works as before on a single-user gateway that has the three keys", async () 
     await gateway.close();
   }
 }, 120_000);
+
+it("puts no server path into the Open loops of a member", async () => {
+  const { gateway, create } = await open({});
+  try {
+    const project = await create("bob", "Orchard");
+    const result = await gateway.call("project_task", {
+      action: "add", title: "Read /srv/title", status: "needs_you", note: "See /srv/note.", question: "Keep /srv/question?",
+    }, project.chat);
+    expect(result.isError, result.text).toBe(false);
+    const { items } = await (await gateway.request("bob", "/api/me/open-loops")).json() as { items: { id: string; type: string; text: string }[] };
+    const question = items.find((item) => item.type === "question")!;
+    const exchange = await (await gateway.request("bob", "/api/me/open-loops/exchange?id=" + question.id)).text();
+    expect(exchange).toContain("Task:");
+    expect(JSON.stringify(items) + exchange).not.toContain("/srv/");
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);

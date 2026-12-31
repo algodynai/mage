@@ -593,6 +593,9 @@ importers:
       '@mage/extension-multi-user':
         specifier: workspace:*
         version: link:../multi-user
+      '@mage/extension-subagents':
+        specifier: workspace:*
+        version: link:../subagents
       '@mage/shared':
         specifier: workspace:*
         version: link:../../shared

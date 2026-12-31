@@ -13,7 +13,8 @@ export type OpenLoop = {
     /** Only on a memory loop: where `href` goes. */
     opens?: "chat" | "room" | "runs";
     room?: { id: string; name: string };
-    thread?: { id: string; title: string };
+    /** `hidden`: no thread list shows it, so the page does not close it. */
+    thread?: { id: string; title: string; hidden?: boolean };
   };
   text: string;
   /** Absent only on a memory loop without a stored date. */

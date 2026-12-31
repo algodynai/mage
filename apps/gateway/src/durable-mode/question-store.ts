@@ -161,15 +161,19 @@ export type JobAlert = { failed: boolean; runAt: number; status: (count: number)
 export const posted = (item: Question, agentId: string, key: string, job: boolean) =>
   item.agentId === agentId && item.key === key && (item.count !== undefined) === job;
 
-/** Stores a posted item, or updates the one of the same agent, key and source. True when the item is new. */
+/**
+ * Stores a posted item, or updates the one of the same agent, key and source. True when the item is new.
+ * With `ifWaiting`, it only updates an item that the person did not handle.
+ */
 export async function postQuestion(
-  dataDir: string, userId: string | undefined, post: Post, where: QuestionPlace | undefined, now: number, job?: JobAlert,
+  dataDir: string, userId: string | undefined, post: Post, where: QuestionPlace | undefined, now: number, job?: JobAlert, ifWaiting?: boolean,
 ): Promise<boolean> {
   let created = false;
   await withQuestions(dataDir, userId, (questions) => {
     const old = questions.find((item) => posted(item, post.agentId, post.key, !!job));
     // Two entries of a job can name one person. The run posts once, also when the person handled it meanwhile.
     if (job && old?.runAt === job.runAt) return;
+    if (ifWaiting && (!old || old.handled)) return;
     const place = where ?? old?.where;
     // A question of the check with the same text in that chat is the same question.
     const taken = job || !place ? undefined : questions.find((item) => item.key === undefined && !item.handled && item.agentId === post.agentId &&
@@ -206,6 +210,17 @@ export async function withdrawQuestion(
     return questions.map((item, at) => at === index ? { ...item, handled: Date.now(), closed } : item);
   });
   return found;
+}
+
+/** Removes the records that match, also handled ones. False when there is none. */
+export async function removeQuestions(
+  dataDir: string, userId: string | undefined, matches: (question: Question) => boolean,
+): Promise<boolean> {
+  const { before, after } = await withQuestions(dataDir, userId, (questions) => {
+    const next = questions.filter((item) => !matches(item));
+    return next.length < questions.length ? next : undefined;
+  });
+  return after.length < before.length;
 }
 
 /** Gives a posted item without a chat the thread of the answer. */

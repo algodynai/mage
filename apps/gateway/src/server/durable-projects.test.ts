@@ -3,95 +3,12 @@ import fs from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import type { Extension, ExtensionContext } from "@mage/shared";
+import type { Extension } from "@mage/shared";
 import { expect, it, vi } from "vitest";
-import { fixtureThreadOwner, startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { fixtureThreadOwner } from "../test-utils/durable-gateway.js";
+import { call, request, sendId, startGateway, type Gateway, type User } from "../test-utils/projects-gateway.js";
 
 // ALG-1266: the main seam of the issue's "Testing Decisions" (Pom: "The spec is accepted as written").
-type Gateway = Awaited<ReturnType<typeof startGateway>>;
-type Options = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
-type User = "local" | "alice" | "bob" | "carol";
-
-async function startGateway({ multiUser = false, dropReports = false, extraExtensions = [], ...options }: Options & { dropReports?: boolean; extraExtensions?: Extension[] } = {}) {
-  /** The lead of each private thread that Projects asked the gateway for. No list shows a hidden thread. */
-  const threads: string[] = [];
-  /** Each subagent report that the subagents extension sent to the gateway. */
-  const reports: Promise<unknown>[] = [];
-  const contexts: ExtensionContext[] = [];
-  const gateway = await startDurableTestGateway({
-    ...options,
-    multiUser,
-    extraYaml: "toolDeferral: { enabled: false }",
-    extraConfig: { agents: "$MAGE_HOME/agents/*", extensions: {
-      ...(multiUser && { multiUser: {
-        enabled: true, autoApprove: true, emailAndPassword: { enabled: true },
-        sessionSecret: "fixture-session-secret-for-durable-tests",
-      } }),
-      projects: { enabled: true },
-      subagents: { builtinModels: false, profiles: [
-        { name: "Counter", cli: "codex" },
-        { name: "Researcher", runtime: "pi-sdk", provider: "orchard", model: "small" },
-      ] },
-    } },
-    fixtureExtensions: async () => [
-      (await import("@mage/extension-subagents")).subagentsExtension,
-      (await import("@mage/extension-projects")).projectsExtension,
-      ...extraExtensions,
-    ],
-    async startChannels(context) {
-      const extensions = [
-        (await import("@mage/extension-subagents")).subagentsExtension,
-        (await import("@mage/extension-projects")).projectsExtension,
-      ];
-      const { bindExtensionContext } = await import("../extensions/context.js");
-      const { buildInnerApi } = await import("./api.core.js");
-      const { setExtensionActivator } = await import("../extensions/registry.js");
-      setExtensionActivator(async () => {}, buildInnerApi, buildInnerApi(extensions));
-      for (const extension of extensions) {
-        const bound = bindExtensionContext(context, extension);
-        // Without a report, no run of the Lead follows a worker.
-        if (dropReports && extension.id === "subagents") bound.submitSubagentReport = async () => ({ status: "admitted", duplicate: false });
-        contexts.push(bound);
-        await extension.start(extension.id !== "projects" ? { ...bound, submitSubagentReport: (input) => {
-          const report = bound.submitSubagentReport!(input);
-          reports.push(report);
-          return report;
-        } } : { ...bound, createPrivateThread: (agentId, ...args) => {
-          threads.push(agentId);
-          return bound.createPrivateThread!(agentId, ...args);
-        } });
-      }
-      return async () => {
-        for (const extension of extensions) await extension.stop();
-      };
-    },
-  });
-  return Object.assign(gateway, { threads, reports, contexts });
-}
-
-let sends = 0;
-/** Sends one message that makes the model call one tool, and returns the tool result. */
-async function call(gateway: Gateway, tool: string, args: object, { user = "local" as User, sessionId }: { user?: User; sessionId?: string } = {}) {
-  const id = `call-${++sends}`;
-  gateway.script({ tool, id, args: args as Record<string, string> }, "Done.");
-  expect((await gateway.send(user, "Go.", { sessionId, clientSendId: id })).status).toBe(202);
-  await gateway.waitForIdle(user, sessionId);
-  const message = gateway.requests.at(-1)?.messages.find((item) => item.role === "toolResult" && item.toolCallId === id);
-  if (message?.role !== "toolResult") throw new Error("Missing result for " + id);
-  const text = message.content[0]?.type === "text" ? message.content[0].text : "";
-  return { isError: message.isError, text, json: () => JSON.parse(text) as Created };
-}
-
-type Created = { id: string; threadId: string; leadAgentId: string; link: string; repoUrl?: string; projectDir?: string; status: string };
-
-/** Says something in a session and returns the model request. */
-async function request(gateway: Gateway, sessionId?: string, user: User = "local") {
-  gateway.script("Noted.");
-  expect((await gateway.send(user, "Status?", { sessionId, clientSendId: `ask-${++sends}` })).status).toBe(202);
-  await gateway.waitForIdle(user, sessionId);
-  return JSON.stringify(gateway.requests.at(-1));
-}
-
 const exists = (file: string) => fs.stat(file).then(() => true, () => false);
 
 it("creates a project from Main, and its thread has the rules, also after a restart", async () => {
@@ -113,7 +30,7 @@ it("creates a project from Main, and its thread has the rules, also after a rest
     });
     const lead = async (tool: string, args: object) => {
       const sessionId = "thread:" + project.threadId;
-      const id = `lead-${++sends}`;
+      const id = sendId("lead");
       gateway.script({ tool, id, args: args as Record<string, string> }, "Done.");
       expect((await gateway.request("local", "/api/agents/project-lead/messages", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -400,7 +317,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwi
 
 /** The Lead starts a worker and answers, so only the worker still runs. */
 async function startWorker(gateway: Gateway, threadId: string) {
-  const id = `worker-${++sends}`;
+  const id = sendId("worker");
   gateway.script({ tool: "subagent", id, args: { action: "start", profile: "Counter", label: id, prompt: "Count.", cwd: gateway.home, mode: "async" } }, "Started.");
   expect((await gateway.request("local", "/api/agents/pilot/messages",
     json({ message: "Go.", sessionId: "thread:" + threadId, clientSendId: id }))).status).toBe(202);
@@ -649,7 +566,7 @@ async function heldRun(gateway: Gateway, sessionId: string, answer: string) {
     await released;
     return answer;
   });
-  expect((await gateway.postMessage("alice", "Go.", { sessionId, clientSendId: `held-${++sends}` })).status).toBe(202);
+  expect((await gateway.postMessage("alice", "Go.", { sessionId, clientSendId: sendId("held") })).status).toBe(202);
   await running;
   return finish;
 }

@@ -131,3 +131,45 @@ it("renames a project for its owner, with a name of 1 to 120 characters", async 
   await expect(store.rename("bob", id, "Stolen")).rejects.toThrow("Project not found");
   expect((await store.get("alice", id)).title).toHaveLength(120);
 });
+
+const task = (id: string) => ({
+  id, title: "Pick the pears", status: "todo" as const,
+  createdAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z",
+});
+const addTask = (store: ReturnType<typeof createProjectStore>, id: string, owner = "alice") =>
+  store.changeTasks(owner, id, async (tasks, newId) => {
+    const added = task(newId());
+    return { tasks: [...tasks, added], result: added.id };
+  });
+
+it("keeps the tasks over a new store, never uses an ID again and hides them from another owner", async () => {
+  const store = createProjectStore(dir);
+  const { id } = await store.create(input);
+  expect(await store.tasks("alice", id)).toEqual([]);
+  const first = await addTask(store, id);
+  const second = await addTask(store, id);
+  expect(await createProjectStore(dir).tasks("alice", id)).toEqual([task(first), task(second)]);
+  await store.changeTasks("alice", id, async (tasks) => ({ tasks: tasks.filter((item) => item.id !== second), result: null }));
+  const third = await addTask(createProjectStore(dir), id);
+  expect(new Set([first, second, third]).size).toBe(3);
+  await expect(store.tasks("bob", id)).rejects.toThrow("Project not found");
+  await expect(addTask(store, id, "bob")).rejects.toThrow("Project not found");
+});
+
+it("refuses a broken or symlinked task file of one project only", async () => {
+  const store = createProjectStore(dir);
+  const broken = await store.create(input);
+  const fine = await store.create(input);
+  const file = path.join(dir, broken.id, "tasks.json");
+  for (const text of ["not json", "{}", JSON.stringify({ next: 2, tasks: [{ id: "t1" }] })]) {
+    await fs.writeFile(file, text);
+    await expect(store.tasks("alice", broken.id)).rejects.toThrow("tasks.json of this project is broken");
+    await expect(addTask(store, broken.id)).rejects.toThrow("tasks.json of this project is broken");
+    expect(await fs.readFile(file, "utf8")).toBe(text);
+  }
+  expect(await store.tasks("alice", fine.id)).toEqual([]);
+  expect(await store.list("alice")).toHaveLength(2);
+  await fs.rm(file);
+  await fs.symlink(path.join(dir, "registry.json"), file);
+  await expect(store.tasks("alice", broken.id)).rejects.toThrow("symlink");
+});

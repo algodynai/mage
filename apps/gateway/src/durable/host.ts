@@ -251,6 +251,9 @@ type ChildAdmission = {
 export type AgentCallerContext = Pick<AskToolInput, "owner" | "userName" | "caller">;
 
 /** One memory document with its open loops. `teamParent` is `teamjob:<id>` or `hook:<name>`, `name` its job or webhook. */
+/** A thread as the place of an open loop. No thread list shows a hidden one. */
+export type LoopThread = { id: string; title: string; hidden?: true };
+
 export type LoopMemory = { key: string; roomId?: string; teamParent?: string; name?: string; topics: readonly Topic[]; closed: readonly ClosedTopic[] };
 
 export class DurableHost {
@@ -3682,8 +3685,9 @@ export class DurableHost {
 
   /** The titles of the private threads of `owner`, also of the closed ones. A deleted thread has none. */
   async loopThreadTitles(owner: string) {
-    if (!await this.mayReadFeed(owner, owner)) return new Map<string, string>();
-    return new Map(Object.entries(await this.threadsFor(owner)).map(([id, thread]) => [id, thread.title ?? "New thread"]));
+    if (!await this.mayReadFeed(owner, owner)) return new Map<string, LoopThread>();
+    return new Map(Object.entries(await this.threadsFor(owner)).map(([id, thread]): [string, LoopThread] =>
+      [id, { id, title: thread.title ?? "New thread", ...(thread.hidden && { hidden: true as const }) }]));
   }
 
   /** The private threads of `owner` that the agent closed in the last 7 days, and that are still closed by that close. */

@@ -12,9 +12,12 @@ export type Closed = {
   undo: () => Promise<void>;
 };
 
+/** A hidden thread is in no thread list, and the close of an item never closes it. */
+const closes = ({ place }: OpenLoop) => !!place.thread && !place.thread.hidden;
+
 /** What the close of an item does to a chat: an open thread closes, all else stays as it is. */
-export const closeWord = ({ place }: OpenLoop, threadClosed: boolean) =>
-  place.kind === "memory" ? "Close loop" : place.thread && !threadClosed ? "Close thread" : "Mark handled";
+export const closeWord = (item: OpenLoop, threadClosed: boolean) =>
+  item.place.kind === "memory" ? "Close loop" : closes(item) && !threadClosed ? "Close thread" : "Mark handled";
 
 export const sameThread = (a: Pick<OpenLoop, "agent" | "place">, b: Pick<OpenLoop, "agent" | "place">) => !!a.place.thread && a.place.thread.id === b.place.thread?.id &&
   a.place.room?.id === b.place.room?.id && (!!a.place.room || a.agent.id === b.agent.id);
@@ -62,7 +65,7 @@ export async function closeItem(item: OpenLoop, held: OpenLoop[]): Promise<Close
 
 async function closeOnItsGateway(item: OpenLoop, held: OpenLoop[]): Promise<Closed> {
   const together = held.filter((other) => sameThread(item, other));
-  if (item.place.thread) {
+  if (closes(item)) {
     const threads = threadApi(item);
     const thread = (await threads.list()).find(({ id }) => id === item.place.thread!.id);
     if (!thread) throw new Error("Thread not found");

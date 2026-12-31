@@ -143,8 +143,9 @@ export function bindExtensionContext(
   };
 }
 
-type PrivateThreadCalls = Required<Pick<ExtensionContext, "createPrivateThread" | "readPrivateThreadHistory">>;
-/** The Durable side of the private thread calls. */
+type PrivateThreadCalls = Required<Pick<ExtensionContext,
+  "createPrivateThread" | "readPrivateThreadHistory" | "postThreadQuestion" | "withdrawThreadQuestion" | "waitingThreadQuestions">>;
+/** The Durable side of the calls on the private threads of an extension, and on their questions. */
 export type PrivateThreads = {
   [Call in keyof PrivateThreadCalls]: (extensionId: string, ...args: Parameters<PrivateThreadCalls[Call]>) => ReturnType<PrivateThreadCalls[Call]>;
 };
@@ -158,7 +159,7 @@ export type GatewayExtensionContext = ExtensionContext & {
   submitSubagentReport(input: SubagentReportInput): Promise<SubagentReportResult>;
   connectExtensionInput: (submit: (input: ExtensionInput) => Promise<ExtensionInputResult>) => void;
   submitExtensionInput(input: ExtensionInput): Promise<ExtensionInputResult>;
-  /** The private thread calls of one owner extension. `bindExtensionContext` names it. */
+  /** The private thread and question calls of one owner extension. `bindExtensionContext` names it. */
   privateThreads: (extensionId: string) => PrivateThreadCalls;
   connectPrivateThreads: (threads: PrivateThreads) => void;
   connectJobTick: (run: (input: JobTickInput) => Promise<JobTickResult>) => void;
@@ -234,6 +235,9 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
     privateThreads: (extensionId) => ({
       createPrivateThread: async (...args) => (await privateThreads).createPrivateThread(extensionId, ...args),
       readPrivateThreadHistory: async (...args) => (await privateThreads).readPrivateThreadHistory(extensionId, ...args),
+      postThreadQuestion: async (...args) => (await privateThreads).postThreadQuestion(extensionId, ...args),
+      withdrawThreadQuestion: async (...args) => (await privateThreads).withdrawThreadQuestion(extensionId, ...args),
+      waitingThreadQuestions: async (...args) => (await privateThreads).waitingThreadQuestions(extensionId, ...args),
     }),
     connectJobTick(run) { runJobTick = run; },
     async runJobTick(input) {

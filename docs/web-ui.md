@@ -7,7 +7,7 @@ Gateway starts Solid.js UI by default. UI discovers enabled features from `/api/
 - `/` — main agent home or agent list
 - `/agents` — agent catalog/list
 - `/chat/:agentId` — direct agent chat
-- `/open-loops` — new replies, running work and quiet threads of all your agents, also of linked gateways (Natural conversations only)
+- `/open-loops` — what needs you: questions, loops that wait for you, new replies and running work of all your agents, also of linked gateways (Natural conversations only)
 - `/agent-conversations` — all Agent Conversations of the signed-in user (Natural conversations only)
 - `/agent-conversations/:id` — one agent conversation (Natural conversations only)
 - `/shared/:token` — login-required, read-only shared chat (multi-user only)
@@ -262,23 +262,30 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 
 **A gateway that does not answer:** the page shows the other items and a note under the header. The note names the gateway and, for up to 3 known agents, the agents whose items are missing. **Try again** reads that gateway at once. A gateway without this list shows that it needs an update. The open item and unsent text stay. An action on such a gateway says `The gateway “<name>” did not answer.` A slow gateway delays only its own items.
 
-- **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies** or **Still open**.
+- **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies**. A loop of a disabled or deleted job stays here.
 - **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
 - The working row names the agents with a live run. Open it to see where each agent works and on what.
-- **Still open** holds the quiet open threads, the posted loops, which show the word **loop**, and the memory loops, which show the word **memory**. At phone width, a row shows up to 2 lines of text and no such word. The group line counts each kind.
 
-**Memory loops:** the list also has the open loops that agents keep in memory. A loop that needs your answer is in **Waiting for you**, with its question, its due date or age, and **<agent>’s memory**. All other loops are in **Still open**. A loop without a stored date comes last and shows no age. An open row shows the note of the loop and a link: **Open chat**, **Open room** or **Open runs**. In **Still open**, it also shows when the loop was last updated, or that no date is stored.
+The page shows only what needs you. It does not show quiet items:
+
+- A quiet thread stays open in its agent or room.
+- A memory loop that waits for nobody, or for another person, is in the [Memory panel](#open-loops-in-the-memory-panel) of its agent.
+- A posted item that does not wait for you shows nowhere in the app while it is open. After a withdraw, it is in **Closed by agents**.
+
+A row that is open, or that holds unsent text or files, stays in its section when its item becomes quiet. It leaves when you close the row, or send or clear the text.
+
+**Memory loops:** an agent keeps open loops in memory. A loop that needs your answer is in **Waiting for you**, with its question, its due date or age, and **<agent>’s memory**. An open row shows the note of the loop and a link: **Open chat**, **Open room** or **Open runs**.
 
 - A reply goes to your Main chat with the agent, also for a room or a team loop. It has your text, then the question or title, the note and a link.
-- After a reply, a loop that waited for you is closed. A loop for which the agent asked once to close or keep it stays open: reply "keep" to keep it, or "close it" to let the agent close it. A loop in **Still open** stays open and hides for one minute. **Ask for status** works in the same way.
+- After a reply, a loop that waited for you is closed. A loop for which the agent asked once to close or keep it stays open: reply "keep" to keep it, or "close it" to let the agent close it.
 - A redirect starts a new thread that quotes the loop, and closes the loop.
 - **Close loop** closes the loop in the memory of the agent. **Undo** puts it back. In a room or a team, the change applies to all people who see the loop.
 
-**Posted items:** an agent can [post a question or a loop](api.md#posted-items). It looks like a question from a chat. An item without a chat names its source in place of the chat, and the open row links to the source in a new tab. Your message to its agent has your text, then a quote of the item, its source link and its key. A name in the quote starts no other agent. The first answer to an item without a chat starts a new thread, and later answers on that item stay there. **Ask for status** on a posted loop also marks it handled, and the agent can post it again.
+**Posted items:** an agent can [post a question or a loop](api.md#posted-items). It looks like a question from a chat. An item without a chat names its source in place of the chat, and the open row links to the source in a new tab. Your message to its agent has your text, then a quote of the item, its source link and its key. A name in the quote starts no other agent. The first answer to an item without a chat starts a new thread, and later answers on that item stay there.
 
-A row of **Waiting for you**, **New replies** or **Still open** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. A thread does not show in **Still open** for one minute after your reply. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
+A row of **Waiting for you** or **New replies** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
 
-**Send:** the page does not wait for the gateway. The row shows a full check and **Sent** at once, then it collapses, and the next item of the section opens. The message goes out in the background. A redirect and **Ask for status** work in the same way.
+**Send:** the page does not wait for the gateway. The row shows a full check and **Sent** at once, then it collapses, and the next item of the section opens. The message goes out in the background. A redirect works in the same way.
 
 **A send that fails:** the row comes back in its place with your text and the reason. A retry of the same text to the same agent gives one message only.
 
@@ -294,9 +301,7 @@ Unsent text stays while the page is open, and its row stays in its section. The 
 
 Add files to a new task with the paperclip button, or drop them on the page while the box is open. Each file shows above the text, and **X** removes it. You can send files without text: the message is then `Attached file(s).`. The file types and the 25 MB limit are those of the chat. After a failed send, the text and the files stay. A linked gateway must have this version to take files.
 
-**Files in a reply:** the reply box of an open row, and of the full-screen item, takes files in the same way, also without text (`Attached file(s).`). The agent gets the text and the files in one message. In a room, the files also go to the room files. A drop goes to the open row under the pointer, or to the New task form; elsewhere it goes to the one open form, or to New task when both are open. The drop line shows above the form that gets the files. Unsent files keep their row in its section, and **Ask for status** is off while the box has them. A failed send keeps the text and the files, also over a page change; a reload clears them. A posted item without a chat and a reply to another agent start a thread with the files, so a linked gateway needs the version of the New task files for these two.
-
-**Ask for status:** an open row in **Still open** has this button. It sends "Where does this stand?" to the agent of the item, in the same thread, or in Main for a memory loop. It is off while the box has text.
+**Files in a reply:** the reply box of an open row, and of the full-screen item, takes files in the same way, also without text (`Attached file(s).`). The agent gets the text and the files in one message. In a room, the files also go to the room files. A drop goes to the open row under the pointer, or to the New task form; elsewhere it goes to the one open form, or to New task when both are open. The drop line shows above the form that gets the files. Unsent files keep their row in its section. A failed send keeps the text and the files, also over a page change; a reload clears them. A posted item without a chat and a reply to another agent start a thread with the files, so a linked gateway needs the version of the New task files for these two.
 
 Above phone width, a row opens in place with the last exchange and a link to its chat, thread or room. A question row shows the exchange that asked it, then the question. An open row marks only its conversation read. A reply row leaves **New replies** when you close it. A question row stays until the question has its answer.
 
@@ -308,13 +313,21 @@ Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** s
 
 The header counts the questions and memory loops that wait. A dot on the **Open loops** rail icon shows on every page while one of them waits. Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
 
-**Closed by agents** is the last row, and it is closed at each visit. It counts the items that agents and their memory keepers [closed](api.md#closed-by-agents) in the last 7 days, newest first, from this gateway and the linked ones. It also says how many were closed without your answer. Open, each item shows who closed it, when and why, with **Reopen**. **Reopen** puts a question, a posted item or a memory loop back in its section, and reopens a thread. The page then opens the item, and **Still open** when the item is there. When the reopened thread has no row, a question or a posted loop of that thread opens. A thread that you handled after its last message does not show again. A failed reopen keeps the item and says why. **Reopen** is off in an impersonated session. **J**, **K** and **E** skip these items.
+**Closed by agents** is the last row, and it is closed at each visit. It counts the items that agents and their memory keepers [closed](api.md#closed-by-agents) in the last 7 days, newest first, from this gateway and the linked ones. It also says how many were closed without your answer. Open, each item shows who closed it, when and why, with **Reopen**. **Reopen** puts a question, a posted item or a memory loop back in its section, and reopens a thread. When the item has a row in **Waiting for you** or **New replies**, the page opens it. When the reopened thread has no row, a question or a posted loop of that thread with a row opens. Else a message says where the item is, with a link:
+
+| Item | Message | Link |
+| --- | --- | --- |
+| Memory loop | Reopened in <agent>’s memory | **Open memory** |
+| Thread | Thread reopened | **Open thread** |
+| Posted item | Reopened. It does not wait for you | **Open chat**, **Open room** or **Open thread** |
+
+A failed reopen keeps the item and says why. **Reopen** is off in an impersonated session. **J**, **K** and **E** skip these items.
 
 **Phone width** (768 px and below): the page title and **New task** are in the top bar, and the summary line stays below it while the list scrolls. A tap on an item opens it full screen, as a dialog:
 
 - The bar has **Back**, the position in the section ("1 of 27"), **Previous**, **Next** and the close action. **Previous** and **Next** stop at the ends of the section.
 - The agent, the place and the age come next, then the exchange and the links. A memory loop or a posted loop shows its text as a title.
-- The reply box stays at the bottom, above the on-screen keyboard. **Ask for status** is in it for a quiet item.
+- The reply box stays at the bottom, above the on-screen keyboard.
 - After a reply or a close, the bar shows the check and the word in place of the close action. Then the next item of the section opens. After the last one, the list shows.
 - A reply that you open here stays in **New replies** until you go back to the list, so **Previous** can return to it.
 - **Back** or **Escape** shows the list at the same scroll position. Unsent text stays.
@@ -694,6 +707,10 @@ Vite preview and packaged desktop serve the web shell with the same Content-Secu
 Web Markdown views that support inline images load same-origin images and show external image references as alt text or filenames. User messages, shared transcripts, and room Markdown file previews show image references as text.
 
 MCP Markdown file previews keep inline equations, self-contained SVG diagrams, and embedded data images. External Markdown images appear as alt text or filenames. `DashboardKit.md` is separate: the dashboard content security policy blocks remote images, but the renderer does not substitute filename text.
+
+## Open loops in the Memory panel
+
+The **Open loops** group of the Memory panel has the loops of your private memory. After them, it has the loops of this agent from rooms and team runs that you can see, each with the word **room** or **team run**. The count includes them. An open row shows the note and **Open room** or **Open runs**. The circle closes the loop after the same confirm step, for all people who see it. The panel reads these loops when it opens and when it refreshes. When this read fails, one line says so, with **Try again**.
 
 ## Job alerts in Open loops
 

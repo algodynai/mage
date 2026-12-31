@@ -9,7 +9,7 @@ import { attempt, sendRedirect, sendReply, type Recipient, type Sending } from "
  * stay over a page change. A reload clears them.
  */
 
-export type Section = "waiting" | "replies" | "quiet";
+export type Section = "waiting" | "replies";
 /** A row and the section that it shows in. */
 export type Open = { item: OpenLoop; section: Section };
 /** The unsent reply to one item. */
@@ -25,8 +25,6 @@ export type Draft = Open & Sending & {
   to?: Recipient;
   /** A send of it failed: it stays when the page goes. */
   failed?: boolean;
-  /** The failed send had a fixed text, as **Ask for status**: the row stays also with no text. */
-  fixed?: boolean;
 };
 
 /** A draft with something to send. Unsent files count as unsent text. */
@@ -34,24 +32,6 @@ export const unsent = (draft: Draft) => draft.text !== "" || draft.files.pending
 
 export const threadKey = ({ agent, place }: OpenLoop) =>
   place.thread && `${place.room?.id ?? agent.id}/${place.thread.id}`;
-
-/** How long a thread stays out of Still open after a reply: the run starts after the room post returns. */
-const hushMs = 60_000;
-/** What hides after a reply. A memory loop has no thread, so it hides by its own ID. */
-const hushKey = (item: OpenLoop) => item.place.kind === "memory" ? item.id : threadKey(item);
-const [hushes, setHushes] = createSignal<ReadonlySet<string>>(new Set());
-const hushTimers = new Map<string, ReturnType<typeof setTimeout>>();
-function hush(item: OpenLoop) {
-  const key = hushKey(item);
-  if (!key) return;
-  setHushes((current) => new Set(current).add(key));
-  // A later reply in the same thread starts the time again.
-  clearTimeout(hushTimers.get(key));
-  hushTimers.set(key,
-    setTimeout(() => setHushes((current) => new Set([...current].filter((other) => other !== key))), hushMs));
-}
-/** True for the minute after a reply to this item or its thread, on any visit of the page. */
-export const hushed = (item: OpenLoop) => hushes().has(hushKey(item) ?? "");
 
 /** What the open page hears about a send. */
 type Page = {
@@ -99,7 +79,7 @@ export function connect(next: Page) {
   return () => {
     page = undefined;
     setDrafts((current) => new Map([...current].filter(([, draft]) =>
-      draft.sending || (draft.failed && (unsent(draft) || draft.fixed)))));
+      draft.sending || (draft.failed && unsent(draft)))));
   };
 }
 
@@ -107,12 +87,16 @@ export function connect(next: Page) {
 export const running = (match: (item: OpenLoop) => boolean) =>
   [...runs.values()].filter(({ item }) => match(item)).map(({ done }) => done);
 
+/**
+ * The last exchange of each item. A loop that another person closed has none on the gateway any more, so this
+ * stays as long as its draft can: over page changes.
+ */
+export const seen = new Map<string, OpenLoopExchange>();
+
 export function forgetOutbox() {
+  seen.clear();
   setDrafts(new Map());
   runs.clear();
-  hushTimers.forEach(clearTimeout);
-  hushTimers.clear();
-  setHushes(new Set<string>());
 }
 
 /** A message that goes out: the draft of a row, and where its text goes. */
@@ -121,7 +105,6 @@ type Post = {
   files: PendingFile[];
   agent: OpenLoop["agent"];
   to?: Recipient;
-  fixed: boolean;
   /** The exchange that the open row shows. Without one, a quote reads it first. */
   shown?: OpenLoopExchange;
 };
@@ -134,9 +117,9 @@ export function post(draft: Draft, message: Post) {
   void done.finally(() => { if (runs.get(item.id)?.done === done) runs.delete(item.id); });
 }
 
-async function deliver(draft: Draft, { text, files, agent, to, fixed, shown }: Post): Promise<boolean> {
+async function deliver(draft: Draft, { text, files, agent, to, shown }: Post): Promise<boolean> {
   const { item } = draft;
-  setDrafts((current) => new Map(current).set(item.id, { ...draft, failed: false, fixed }));
+  setDrafts((current) => new Map(current).set(item.id, { ...draft, failed: false }));
   // The new thread of a posted item without a chat. A redirect has none: its thread is of another agent.
   let started: string | undefined;
   let why = "";
@@ -154,9 +137,8 @@ async function deliver(draft: Draft, { text, files, agent, to, fixed, shown }: P
     else showToast(`Couldn’t send to ${agent.name}. Try again in Open loops.`, "error");
     return false;
   }
-  if (!to) hush(item);
   // The message is sent: a mark that fails is no error. The item can come back at a later read.
-  // A redirect leaves the source thread open, so also a quiet item is handled.
+  // A redirect leaves the source thread open, so also a thread item is handled.
   // A handled memory loop is closed: a reply closes only one that waited for me.
   const handled = to || (item.place.kind === "memory" ? item.status === "waiting" : item.type !== "thread");
   const reply = !to && item.place.kind === "memory" ? true : undefined;

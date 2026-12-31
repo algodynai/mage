@@ -718,7 +718,8 @@ it("refuses a memory loop of another agent with the text of an unknown ID", asyn
 }, 120_000);
 
 it("tags a room loop for the person of the run, and keeps a shared room run to the loops of its room", async () => {
-  const gateway = await start({ multiUser: true });
+  // All room calls share one session: a small context compacts a loaded tool away.
+  const gateway = await start({ multiUser: true, fauxLimits: { contextWindow: 32_000 } });
   try {
     await loops(gateway, "bob");
     await loops(gateway, "alice");

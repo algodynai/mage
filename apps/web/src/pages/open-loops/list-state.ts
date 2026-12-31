@@ -8,18 +8,16 @@ import { markAgentReadAt } from "../../lib/agent-activity";
 import { refreshRooms } from "../../lib/rooms";
 import { closeItem, closeWord, inClosedThreads, reopenItem, sameThread } from "./close";
 import { createGatewayReads } from "./gateway-reads";
-import { roomOf } from "./linked";
-import { connect, createDraftFiles, drafts, drop, hushed, keepFiles, patch, post, running, setDrafts, threadKey, unsent, type Draft, type Open, type Section } from "./outbox";
+import { linkLabel, roomOf } from "./linked";
+import { connect, createDraftFiles, drafts, drop, keepFiles, patch, post, running, seen, setDrafts, threadKey, unsent, type Draft, type Open, type Section } from "./outbox";
 import { refuseStop, type Recipient } from "./reply";
 
-/** The message after a close or an undo. */
-export type Notice = { text: string; failed?: boolean; undo?: () => void };
+/** The message after a close, an undo or a reopen. */
+export type Notice = { text: string; failed?: boolean; undo?: () => void; link?: { label: string; href: string } };
 /** A closed row leaves: the items that go, and the row below in the same section. */
 export type Leaving = { ids: string[]; next?: string; opened: boolean };
 /** The items that are done with, and the message. A close has an Undo, a reply has none. */
 type Done = { text: string; left: OpenLoop[]; undo?: () => Promise<void> };
-/** What "Ask for status" sends. */
-const statusQuestion = "Where does this stand?";
 
 /** How long a row shows its word, and then how long it takes to collapse. */
 const confirmMs = 400;
@@ -54,8 +52,7 @@ async function sendMark(item: OpenLoop, mark: number): Promise<boolean> {
 }
 
 /** Only a multi-user gateway has impersonation. There, an unknown status sends no mark. */
-const sectionOf = ({ status }: OpenLoop): Section =>
-  status === "waiting" ? "waiting" : status === "new" ? "replies" : "quiet";
+const sectionOf = ({ status }: OpenLoop): Section => status === "new" ? "replies" : "waiting";
 
 /** A memory loop can have no date. It comes after all dated items. */
 const since = ({ at }: OpenLoop) => at ?? Number.MAX_SAFE_INTEGER;
@@ -71,10 +68,8 @@ const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active =
  * It reads the lists only while the page is open. This gateway keeps the last good one, and a linked gateway
  * that does not answer keeps only the rows that the page holds.
  */
-export function createOpenLoops({ full, restored, showQuiet, answered, unlinked }: {
+export function createOpenLoops({ full, restored, answered, unlinked }: {
   full: () => boolean; restored: (id: string) => void;
-  /** Opens **Still open**: a failed row is in it. */
-  showQuiet: () => void;
   answered: (gateway: string) => void; unlinked: (gateway: string) => void;
 }) {
   // One list for each gateway, this one without a name.
@@ -131,6 +126,7 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
       const data = await fetchOpenLoopExchange(item);
       if (current !== request || disposed) return;
       exchangeFailed = false;
+      seen.set(item.id, data);
       setExchange({ data });
     } catch {
       if (current !== request || disposed) return;
@@ -160,16 +156,16 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
         setQuestionCheck(questionCheck);
         setFailed(false);
       }
-      // A held row follows the list to another section, but a quiet item does not pull it down.
+      // A held row follows the list to another section. A quiet item stays where it is.
       const listed = (row: Open): Open | undefined => {
         const found = items.find((item) => item.id === row.item.id && item.status !== "working");
-        if (!found || (found.status === "quiet" && row.section !== "quiet")) return;
+        if (!found || found.status === "quiet") return;
         return { item: found, section: sectionOf(found) };
       };
-      // A memory loop that left the list is closed: it waits no more. Unsent text stays, in Still open.
+      // A memory loop that left the list is closed: it waits no more. Unsent text keeps its row.
       const gone = ({ item }: Open) => item.gateway === gateway && item.place.kind === "memory"
         && !items.some(({ id }) => id === item.id);
-      const still = ({ item }: Open): Open => ({ item: { ...item, status: "quiet" }, section: "quiet" });
+      const still = ({ item, section }: Open): Open => ({ item: { ...item, status: "quiet" }, section });
       setDrafts((current) => new Map([...current].map(([id, draft]) =>
         [id, { ...draft, ...(gone(draft) && holds(draft) ? still(draft) : listed(draft)) }])));
       const row = untrack(open);
@@ -338,8 +334,8 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     for (const [id, draft] of drafts()) if (draft.sending && !going().has(id)) held.delete(id);
     const items = list().filter((item) => item.status === "working"
       || (!closed().has(item.id) && (!drafts().get(item.id)?.sending || going().has(item.id))));
-    const waiting: OpenLoop[] = [], replies: OpenLoop[] = [], quiet: OpenLoop[] = [];
-    const sections = { waiting, replies, quiet };
+    const waiting: OpenLoop[] = [], replies: OpenLoop[] = [];
+    const sections = { waiting, replies };
     const left = new Map(held);
     // A held row keeps its place in the list: items with the same date do not change places.
     for (const item of items) {
@@ -348,15 +344,14 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
       if (row) {
         left.delete(item.id);
         sections[row.section].push(row.item);
-      } else if (item.status === "new" ? !((read().get(item.id) ?? -1) >= (item.at ?? 0))
-        // A posted loop is not the thread that got the reply.
-        : !(item.status === "quiet" && (item.type === "thread" || item.place.kind === "memory")
-          && hushed(item))) sections[sectionOf(item)].push(item);
+      // A quiet item has no row: it is in its agent, its room or the Memory panel.
+      } else if (item.status === "waiting" || (item.status === "new" && !((read().get(item.id) ?? -1) >= (item.at ?? 0)))) {
+        sections[sectionOf(item)].push(item);
+      }
     }
     for (const { item, section } of left.values()) sections[section].push(item);
     waiting.sort(byDue);
     replies.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-    quiet.sort((a, b) => since(a) - since(b));
     for (const [id, { section, above }] of going()) {
       const ids = sections[section].map((item) => item.id);
       const from = ids.indexOf(id);
@@ -368,8 +363,8 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     // Newest first.
     const working = items.filter((item) => item.status === "working").sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     return {
-      waiting, replies, quiet, working,
-      byId: new Map([...waiting, ...replies, ...quiet].map((item) => [item.id, item])),
+      waiting, replies, working,
+      byId: new Map([...waiting, ...replies].map((item) => [item.id, item])),
     };
   });
 
@@ -380,13 +375,16 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     if (!next.failed) queueMicrotask(() => setAnnouncement(next.text));
   };
 
+  const closedElsewhere = (item: OpenLoop) => item.status === "quiet" ? seen.get(item.id) : undefined;
+
   const openRow = (row: Open | undefined) => {
     batch(() => {
       ++request;
-      setExchange({});
+      const kept = row && closedElsewhere(row.item);
+      setExchange(kept ? { data: kept } : {});
       setOpen(row);
     });
-    if (row) void load(row.item);
+    if (row && !closedElsewhere(row.item)) void load(row.item);
   };
 
   const sectionIds = (section: Section) => rows()[section].map((item) => item.id);
@@ -397,7 +395,7 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
   };
   /** The section where the row of an item shows now. */
   const sectionFor = (item: OpenLoop) =>
-    (["waiting", "replies", "quiet"] as const).find((section) => sectionIds(section).includes(item.id)) ?? sectionOf(item);
+    (["waiting", "replies"] as const).find((section) => sectionIds(section).includes(item.id)) ?? sectionOf(item);
 
   /** The items stay away until a list read that starts from now on. */
   const hide = (items: OpenLoop[]) => setClosed((current) => new Map([...current, ...items.map(({ id, gateway }) =>
@@ -517,9 +515,19 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
 
   /** The row that shows a reopened item. A question or a posted loop can stand for a thread without a row. */
   const rowOf = (item: ClosedLoop) => {
-    const listed = (lists().get(item.gateway) ?? []).filter(({ status }) => status !== "working");
+    const listed = (lists().get(item.gateway) ?? []).filter(({ id }) => rows().byId.has(id));
     return listed.find(({ id }) => id === item.id) ?? (item.type !== "thread" ? undefined : listed.find((other) =>
       (other.type === "question" || (other.type === "loop" && other.place.kind !== "memory")) && sameThread(item, other)));
+  };
+
+  /** Where a reopened item without a row is. */
+  const whereIs = ({ type, place, agent, href }: ClosedLoop): Notice => {
+    if (place.kind === "memory") return { text: `Reopened in ${agent.name}’s memory`,
+      link: { label: "Open memory", href: `/chat/${agent.id}?panel=memory` } };
+    if (type === "thread") return { text: "Thread reopened", link: { label: "Open thread", href } };
+    // A posted item without a chat has no link of its own.
+    return { text: "Reopened. It does not wait for you",
+      link: { label: place.kind === "none" ? "Open chat" : linkLabel(place), href } };
   };
 
   const reopening = new Set<string>();
@@ -540,8 +548,12 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
       }
       const found = listed ? rowOf(item) : undefined;
       if (found) openRow({ item: found, section: sectionOf(found) });
-      setAnnouncement("");
-      queueMicrotask(() => setAnnouncement("Reopened"));
+      // Without a new list, the page cannot tell whether the item has a row.
+      if (listed && !found) show(whereIs(item));
+      else {
+        setAnnouncement("");
+        queueMicrotask(() => setAnnouncement("Reopened"));
+      }
       return { opened: found?.id };
     } catch (error) {
       show({ text: `Couldn’t reopen. ${reason(error)}`, failed: true });
@@ -569,9 +581,8 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     drafts().get(item.id)!.files.attachFiles(added);
   };
 
-  /** A failed row comes back: it shows in its group, and opens when no other row is open above phone width. */
+  /** A failed row comes back: it opens when no other row is open above phone width. */
   const comeBack = (draft: Draft) => {
-    if (draft.section === "quiet") showQuiet();
     if (!open() && !full()) openRow(draft);
   };
 
@@ -584,23 +595,18 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     // A row that the link took away does not come back.
     const draft = drafts().get(id);
     if (!confirming && draft) comeBack(draft);
-    // The user can have closed the group while the word showed.
-    else if (draft?.section === "quiet") showQuiet();
     void refresh();
   };
 
   /**
-   * Sends the draft of an item. With `fixed`, that text goes out and the box stays as it is.
-   * The row leaves without a wait for the gateway. Undefined when nothing leaves.
+   * Sends the draft of an item. The row leaves without a wait for the gateway. Undefined when nothing leaves.
    */
-  const send = async (item: OpenLoop, fixed?: string): Promise<(() => Leaving) | undefined> => {
-    if (fixed && !drafts().has(item.id)) type(item, "");
+  const send = async (item: OpenLoop): Promise<(() => Leaving) | undefined> => {
     const draft = drafts().get(item.id);
-    const text = fixed ?? draft?.text.trim() ?? "";
+    const text = draft?.text.trim() ?? "";
     // A close of the thread takes this item too.
     const thread = threadKey(item);
-    // A fixed text, as **Ask for status**, never takes the files.
-    const files = fixed ? [] : draft?.files.pendingFiles() ?? [];
+    const files = draft?.files.pendingFiles() ?? [];
     if (!draft || (!text && !files.length) || draft.sending || [...going()].some(([id, row]) =>
       id === item.id || (row.close && !!thread && threadKey(row.item) === thread))) return;
     // Here, before the word: such a text shows its error and never "Sent".
@@ -609,16 +615,16 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     } catch (error) {
       return void patch(item.id, { error: reason(error) });
     }
-    const to = fixed ? undefined : draft.to;
-    // A status goes to the agent that the row has now.
-    const agent = to ?? (fixed ? item.agent : draft.agent);
+    const to = draft.to;
+    const agent = to ?? draft.agent;
     // The exchange that the open row shows, unless it can be old.
-    const shown = open()?.item.id === item.id && !exchangeReading && !exchangeFailed ? exchange().data : undefined;
+    const shown = closedElsewhere(item)
+      ?? (open()?.item.id === item.id && !exchangeReading && !exchangeFailed ? exchange().data : undefined);
     const section = sectionFor(item);
     batch(() => {
       const snapshot = { ...draft, sending: true, error: undefined };
       hold(item.id, { ...leavingRow(item, section), phase: "confirm", word: "Sent", draft: snapshot });
-      post({ ...draft, item, section }, { text, files, agent, to, fixed: !!fixed, shown });
+      post({ ...draft, item, section }, { text, files, agent, to, shown });
     });
     if (!await confirm([item.id], "Sent")) return;
     return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, section);
@@ -630,7 +636,6 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     type,
     attach,
     locked,
-    askStatus: (item: OpenLoop) => send(item, statusQuestion),
     /** The agent of the item brings the normal reply back. */
     pick: (item: OpenLoop, agent: Recipient) => {
       type(item, drafts().get(item.id)?.text ?? "");
@@ -662,8 +667,6 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     questionCheck,
     waitingIds: () => rows().waiting.map((item) => item.id),
     replyIds: () => rows().replies.map((item) => item.id),
-    quietIds: () => rows().quiet.map((item) => item.id),
-    isQuiet: (id: string) => rows().quiet.some((item) => item.id === id),
     item: (id: string) => rows().byId.get(id),
     working: () => rows().working,
     agentClosed,
@@ -688,23 +691,15 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
       setExchange({});
       if (exchangeReading !== request) void load(item);
     },
-    /** The quiet group closed: its open row must not load or mark from then on. */
-    closeQuiet: () => {
-      if (open()?.section !== "quiet") return;
-      batch(() => {
-        ++request;
-        setOpen(undefined);
-        setExchange({});
-      });
-    },
     toggle: (item: OpenLoop) => {
       const closing = open()?.item.id === item.id;
       batch(() => {
         ++request;
-        setExchange({});
+        const kept = closedElsewhere(item);
+        setExchange(kept ? { data: kept } : {});
         setOpen(closing ? undefined : { item, section: sectionOf(item) });
       });
-      if (!closing) void load(item);
+      if (!closing && !closedElsewhere(item)) void load(item);
     },
   };
 }

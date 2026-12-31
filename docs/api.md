@@ -34,7 +34,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | POST | `/api/me/sidebar-extensions/action` | Run a rename or a row action of one extension item |
 | GET | `/api/me/agent-activity` | Read the caller's continuous-session sidebar activity |
 | PUT | `/api/me/agent-read` | Mark an agent's latest response, or one conversation, as seen |
-| GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads |
+| GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads (the page hides the quiet ones) |
 | GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item, or the full note of a memory loop |
 | PUT | `/api/me/open-loops/handled` | Mark one item as handled or close a memory loop, or undo that |
 | POST | `/api/me/open-loops/posts` | Post or update an item outside a run |
@@ -765,6 +765,8 @@ item while the newest finished agent reply is the reply that asked it. A later r
 that asks nothing gives a `new` item beside the question. A thread with a listed
 question has no `quiet` item.
 
+The Open loops page does not show `quiet` items. The API and `open_loops_list` give them.
+
 A thread is also not `quiet` while its newest message is not newer than its handled
 time (`PUT /api/me/open-loops/handled`). A new message brings it back.
 
@@ -958,7 +960,8 @@ Native subagents do not get them.
   room run. A team or shared run must name one. A single-user gateway always uses the owner.
 - The person must have access to the agent, must pass the CLI runtime rules and must have
   continuous sessions on. Only that person sees the item, while they can see the agent.
-- A question is `waiting`. A loop (`waiting: false`) has type `loop` and status `quiet`.
+- A question is `waiting`. A loop (`waiting: false`) has type `loop` and status `quiet`. The page does not show it.
+  `open_loops_list` still gives it.
   Both show without a `maintenance` model.
 - The item keeps the chat of the run when the person can open it. A question that the agent
   posts and also asks in the reply of that run shows once.

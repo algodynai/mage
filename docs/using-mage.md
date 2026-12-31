@@ -4,7 +4,7 @@
 
 - Web chat with streaming, tool calls, files, and session history. Compaction preserves the transcript and adds collapsed summaries in Simple and Full views; use **Load earlier messages** to reach older messages.
 - Write Markdown in chat and Room messages, including quotes, lists, and code blocks with a copy button.
-- Open **Memory** in Durable chat. On phones, the progress ring opens Memory. Use the circle beside an open loop to mark it done.
+- Open **Memory** in Durable chat. On phones, the progress ring opens Memory. Use the circle beside an open loop to mark it done. The list also has the loops of rooms and team runs. Open loops shows only the loops that wait for you.
 - Multiple configurable agents and native subagent delegation on hosts and in sandboxes
 - Desktop setup and **Agents → New agent** show full-screen progress while Mage creates an agent.
 - On single-user gateways, set what your agents call you in **Settings → General**. Add an email for Gravatar or upload a profile photo.

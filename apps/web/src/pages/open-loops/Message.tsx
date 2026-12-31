@@ -1,3 +1,4 @@
+import { A } from "@solidjs/router";
 import { onCleanup, Show } from "solid-js";
 import type { Notice } from "./list-state";
 
@@ -15,10 +16,11 @@ export function Message(props: { notice: Notice; onDone: () => void }) {
   };
   wait();
   onCleanup(() => clearTimeout(timer));
-  return <div class="open-loops-message" classList={{ plain: !props.notice.undo }}
+  return <div class="open-loops-message" classList={{ plain: !props.notice.undo && !props.notice.link }}
     onPointerEnter={() => { pointed = true; wait(); }} onPointerLeave={() => { pointed = false; wait(); }}
     onFocusIn={() => { focused = true; wait(); }} onFocusOut={() => { focused = false; wait(); }}>
     <span role={props.notice.failed ? "alert" : undefined}>{props.notice.text}</span>
+    <Show when={props.notice.link}>{(link) => <A href={link().href}>{link().label}</A>}</Show>
     <Show when={props.notice.undo}>{(undo) => <button type="button" onClick={() => undo()()}>Undo</button>}</Show>
   </div>;
 }

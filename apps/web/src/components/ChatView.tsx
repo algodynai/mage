@@ -473,6 +473,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     onOpen: () => void refreshMemory(),
     content: () => <MemoryPanel agentName={agent()?.name ?? "the agent"}
       data={memory()?.data} fetchedAt={memory()?.fetchedAt} loading={memoryRead.loading} error={memory()?.error}
+      loopsOf={agent() && { id: params.agentId, gateway: agent()!.gateway }}
       retry={() => void refreshMemory()} jump={jumpToMemoryRef} openThread={(id) => void threads.open(id)} dropTopic={dropTopic} />,
   };
   const conversations = createMemo(on(() => shell() ? params.agentId : undefined,

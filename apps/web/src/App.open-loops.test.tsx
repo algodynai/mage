@@ -33,6 +33,8 @@ const run = { id: "i-run", type: "run", status: "working", agent: bram, place: {
 const quiet = { id: "i-quiet", type: "thread", status: "quiet", agent: orla,
   place: { kind: "thread", thread: { id: "th_2", title: "Ladder repair" } },
   text: "Ladder repair", at: now - 49 * 24 * 60 * min, href: "/chat/orla?thread=th_2" };
+/** The same thread with a reply that I did not read: it has a row. */
+const ladder = { ...quiet, type: "reply", status: "new" };
 
 class Socket {
   static OPEN = 1;
@@ -129,7 +131,7 @@ function atNow() {
 const rows = (section: HTMLElement) =>
   within(section).getAllByRole("button").map((button) => button.textContent).filter(Boolean);
 
-it("lists the new replies, the working agents and the quiet threads, from a rail entry above Chats", async () => {
+it("lists the new replies and the working agents, no quiet item, from a rail entry above Chats", async () => {
   atNow();
   routes();
   const page = start();
@@ -146,10 +148,8 @@ it("lists the new replies, the working agents and the quiet threads, from a rail
   expect(working.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(working);
   expect(page.getByText("Count the jars").parentElement!.textContent).toBe("Count the jarsBram,Main");
-  const still = page.getByRole("button", { name: /Still open/ });
-  expect(still.textContent).toBe("Still open11 quiet thread");
-  fireEvent.click(still);
-  expect(page.getByRole("button", { name: /^Ladder repair/ }).textContent).toBe("Ladder repairthreadOrla49 d");
+  expect(page.queryByText("Still open")).toBeNull();
+  expect(page.queryByText("Ladder repair")).toBeNull();
 });
 
 it("says that nothing is new, and names each working agent once", async () => {
@@ -208,7 +208,7 @@ it("opens a reply row in place, marks only that conversation and keeps the row u
   expect(document.activeElement).toBe(page.getByRole("button", { name: /^Use the small crates/ }));
 });
 
-it("marks a room thread when another row opens, and shows the thread as quiet", async () => {
+it("marks a room thread when another row opens, and the quiet thread has no row", async () => {
   exchanges["i-room"] = exchange("Use the large crates.", roomReply.at, 7);
   routes();
   const page = start();
@@ -219,7 +219,7 @@ it("marks a room thread when another row opens, and shows the thread as quiet", 
   listRead();
   fireEvent.click(page.getByRole("button", { name: /^Twelve crates/ }));
   await page.findByRole("region", { name: "New replies 1" });
-  await waitFor(() => expect(page.getByRole("button", { name: /Still open/ }).textContent).toContain("2 quiet threads"));
+  await waitFor(() => expect(page.queryByText("Crate sizes")).toBeNull());
   expect(writes.filter((call) => call.url.startsWith("/api/rooms/orchard"))).toHaveLength(1);
 });
 
@@ -272,36 +272,6 @@ it.each([["fails", 500], ["answers that there is none", 200]])("in a multi-user 
   await page.findByText("Twelve crates, all dry.");
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(agentMarks()).toHaveLength(status === 200 ? 1 : 0);
-});
-
-it("closes the open thread with its group, and gives the focus to a group that appears", async () => {
-  items = [main];
-  exchanges["i-main"] = exchange("Twelve crates, all dry.", main.at);
-  exchanges["i-quiet"] = exchange("The ladder is fixed.", quiet.at);
-  routes();
-  const page = start();
-  const row = await page.findByRole("button", { name: /^Twelve crates/ });
-  row.focus();
-  fireEvent.click(row);
-  await waitFor(() => expect(agentMarks()).toHaveLength(1));
-  const reads = vi.mocked(fetch).mock.calls.length;
-  items = [{ ...main, type: "thread", status: "quiet", text: "Crate count" }];
-  listRead();
-  await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(reads));
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  // The open row is still a reply, so there is no quiet group yet.
-  expect(page.queryByRole("button", { name: /Still open/ })).toBeNull();
-  fireEvent.click(row);
-  const still = page.getByRole("button", { name: /Still open/ });
-  expect(document.activeElement).toBe(still);
-  items = [quiet];
-  listRead();
-  fireEvent.click(still);
-  fireEvent.click(await page.findByRole("button", { name: /^Ladder repair/ }));
-  await page.findByText("The ladder is fixed.");
-  fireEvent.click(still);
-  fireEvent.click(still);
-  expect(page.getByRole("button", { name: /^Ladder repair/ }).getAttribute("aria-expanded")).toBe("false");
 });
 
 it("turns the sidebar mark off for the newest reply of an agent", async () => {
@@ -708,13 +678,12 @@ it("keeps the name of an open row of a closed thread when the list drops it", as
 });
 
 it("moves with J and K over all sections, closes with E, collapses with Escape and undoes with Control Z", async () => {
-  items = [ask(1), main, quiet];
+  items = [ask(1), ask(2), main];
   closing();
   const page = start();
   const first = await page.findByRole("button", { name: /^Question 1\?/ });
-  fireEvent.click(page.getByRole("button", { name: /^Still open/ }));
-  const second = page.getByRole("button", { name: /^Twelve crates/ });
-  const third = page.getByRole("button", { name: /^Ladder repair/ });
+  const second = page.getByRole("button", { name: /^Question 2\?/ });
+  const third = page.getByRole("button", { name: /^Twelve crates/ });
   press("j");
   expect(document.activeElement).toBe(first);
   press("j");
@@ -724,12 +693,12 @@ it("moves with J and K over all sections, closes with E, collapses with Escape a
   press("k");
   expect(document.activeElement).toBe(second);
   // Enter is the key of a native button: it opens the row, which a click does here.
-  expect(second.tagName).toBe("BUTTON");
-  fireEvent.click(second);
+  expect(third.tagName).toBe("BUTTON");
+  fireEvent.click(third);
   page.getByRole("link", { name: "Open chat" }).focus();
   press("Escape");
-  expect(second.getAttribute("aria-expanded")).toBe("false");
-  expect(document.activeElement).toBe(second);
+  expect(third.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(third);
 
   for (const held of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) press("e", held);
   press("E", { shiftKey: true });
@@ -739,23 +708,23 @@ it("moves with J and K over all sections, closes with E, collapses with Escape a
   press("j");
   expect(document.activeElement).toBe(field);
   field.remove();
-  second.focus();
+  third.focus();
   const dialog = document.body.appendChild(document.createElement("div"));
   dialog.setAttribute("role", "dialog");
   press("e");
   press("j");
-  expect(document.activeElement).toBe(second);
+  expect(document.activeElement).toBe(third);
   dialog.remove();
   expect(changes()).toEqual([]);
 
   // E from a link inside the open row.
-  fireEvent.click(second);
+  fireEvent.click(third);
   page.getByRole("link", { name: "Open chat" }).focus();
   press("e");
   await gone(page, /Twelve crates/);
   expect(changes()).toEqual([handledBody(main, true)]);
   // It was the last row of its section: the focus rule of a row that leaves applies, and nothing opens.
-  await waitFor(() => expect(document.activeElement).toBe(page.getByRole("button", { name: /^Still open/ })));
+  await waitFor(() => expect(document.activeElement).toBe(page.getByRole("button", { name: /^Question 2\?/ })));
   expect(page.queryByRole("link", { name: "Open chat" })).toBeNull();
 
   // A text field that has text keeps its own undo.
@@ -1057,17 +1026,15 @@ const nextRead = async () => {
   await new Promise((resolve) => setTimeout(resolve, 300));
 };
 
-it("keeps the unsent text of each item through other rows and a closed Still open group", async () => {
-  items = [main, quiet];
+it("keeps the unsent text of each item through other rows", async () => {
+  items = [main, ladder];
   closing();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  await page.findByRole("region", { name: "New replies 2" });
   fireEvent.click(row(page, /^Ladder repair/));
   type(box(), "Order the wood.");
   fireEvent.click(row(page, /^Twelve crates/));
   expect(box().value).toBe("");
-  fireEvent.click(row(page, /^Still open/));
-  fireEvent.click(row(page, /^Still open/));
   fireEvent.click(row(page, /^Ladder repair/));
   expect(box().value).toBe("Order the wood.");
 });
@@ -1092,19 +1059,18 @@ it("keeps a read reply with unsent text in its section, and lets it go when the 
 });
 
 it("keeps the text, the focus and the caret while the row moves to another section", async () => {
-  items = [quiet];
+  items = [main];
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(row(page, /^Ladder repair/));
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
   const before = box();
   type(before, "Order the wood.");
   before.setSelectionRange(3, 8);
   await nextRead();
   expect(box()).toBe(before);
-  items = [{ ...quiet, type: "reply", status: "new", text: "The ladder is fixed.", at: now }];
+  items = [{ ...main, type: "question", status: "waiting", text: "Which shelf?", at: now }];
   await nextRead();
-  expect(page.getByRole("region", { name: "New replies 1" })).toBeTruthy();
+  expect(page.getByRole("region", { name: "Waiting for you 1" })).toBeTruthy();
   expect(box().value).toBe("Order the wood.");
   expect(document.activeElement).toBe(box());
   expect([box().selectionStart, box().selectionEnd]).toEqual([3, 8]);
@@ -1150,27 +1116,6 @@ it("drops the unsent text of an item that the user closes", async () => {
   fireEvent.click(page.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(box().value).toBe(""));
 });
-it("does not show a thread as quiet for one minute after a reply in it", async () => {
-  items = [thread];
-  closing([], (url) => url.endsWith("/messages") ? Response.json({ status: "accepted" }) : undefined);
-  const page = start();
-  const field = await page.findByRole("button", { name: /^Seeds ordered/ });
-  vi.useFakeTimers();
-  fireEvent.click(field);
-  type(box(), "Thanks.");
-  // The run did not start yet: the list gives the thread as quiet.
-  const later = { ...thread, type: "thread", status: "quiet", text: "Nursery" };
-  routes((url) => url.endsWith("/messages") ? Response.json({ status: "accepted" })
-    : url === "/api/me/open-loops" ? Response.json({ items: [later, quiet], questionCheck: true }) : undefined);
-  press("Enter");
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(row(page, /^Still open/).textContent).toContain("1 quiet thread");
-  await vi.advanceTimersByTimeAsync(58_000);
-  expect(row(page, /^Still open/).textContent).toContain("1 quiet thread");
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(row(page, /^Still open/).textContent).toContain("2 quiet threads");
-});
-
 it("collapses with Escape and gives the row the focus, and leaves the keys of a text composition alone", async () => {
   items = [main];
   closing();
@@ -1224,16 +1169,15 @@ it("shows a disabled box in an impersonated session, and leaves the focus on the
   expect(box().placeholder).toBe("Read-only — exit impersonation to send.");
   expect(document.activeElement).toBe(collapsed);
 });
-it("answers a quiet thread with no handled mark, and as the last of its section opens nothing", async () => {
-  items = [main, quiet];
+it("answers the last row of its section, and opens nothing", async () => {
+  items = [ask(1), main];
   closing();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  await answer(page, /^Ladder repair/, "Any news?");
-  await gone(page, /^Ladder repair/);
-  expect(changes().map(({ url }) => url)).toEqual(["/api/agents/orla/messages"]);
-  expect(document.activeElement).toBe(row(page, /^Twelve crates/));
-  expect(row(page, /^Twelve crates/).getAttribute("aria-expanded")).toBe("false");
+  await answer(page, /^Twelve crates/, "Any news?");
+  await waitFor(() => expect(page.queryByRole("region", { name: /New replies/ })).toBeNull());
+  await waitFor(() => expect(changes().map(({ url }) => url)).toEqual(["/api/agents/orla/messages", "/api/me/open-loops/handled"]));
+  expect(document.activeElement).toBe(row(page, /^Question 1/));
+  expect(row(page, /^Question 1/).getAttribute("aria-expanded")).toBe("false");
 });
 it("does not close a thread while the reply to one of its items goes out", async () => {
   atMonday();
@@ -1266,42 +1210,19 @@ it("uses the first send ID again for a text that failed before another one", asy
 
 it("keeps the full-screen item while its row moves to another section, and then gives that row the focus", async () => {
   atPhone();
-  items = [quiet];
-  exchanges["i-quiet"] = exchange("The ladder is fixed.", now);
+  items = [main];
+  exchanges["i-main"] = exchange("The ladder is fixed.", now);
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(row(page, /^Ladder repair/));
-  items = [{ ...quiet, type: "reply", status: "new", text: "The ladder is fixed.", at: now }];
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  items = [{ ...main, type: "question", status: "waiting", text: "The ladder is fixed.", at: now }];
   await nextRead();
   expect(page.getByRole("dialog", { name: "The ladder is fixed." })).toBeTruthy();
   expect(document.activeElement).toBe(back());
   fireEvent.click(back());
-  // It was read in the full-screen item, so it leaves New replies with Back.
-  expect(page.queryByRole("region", { name: /New replies/ })).toBeNull();
+  expect(document.activeElement).toBe(row(page, /^Orla|^The ladder/));
 });
 
-it("hides a thread for one minute from the last of two replies in it", async () => {
-  items = [inThread(1), inThread(2)];
-  closing([], (url) => url.endsWith("/messages") ? Response.json({ status: "accepted" }) : undefined);
-  const page = start();
-  const first = await page.findByRole("button", { name: /^Question 1\?/ });
-  vi.useFakeTimers();
-  fireEvent.click(first);
-  type(box(), "Yes.");
-  press("Enter");
-  await vi.advanceTimersByTimeAsync(30_000);
-  type(box(), "Yes too.");
-  press("Enter");
-  await vi.advanceTimersByTimeAsync(1_000);
-  items = [{ ...thread, type: "thread", status: "quiet", text: "Nursery" }, quiet];
-  // The focus of the window reads the list at once.
-  window.dispatchEvent(new Event("focus"));
-  await vi.advanceTimersByTimeAsync(45_000);
-  expect(row(page, /^Still open/).textContent).toContain("1 quiet thread");
-  await vi.advanceTimersByTimeAsync(20_000);
-  expect(row(page, /^Still open/).textContent).toContain("2 quiet threads");
-});
 it("sends no reply to an item of a thread while the close of that thread runs", async () => {
   atMonday();
   items = [inThread(1), inThread(2)];
@@ -1410,8 +1331,8 @@ it("redirects a question to another agent in a new thread that quotes it, and op
   expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
-it("redirects a room reply and a quiet thread, with the name of the person and the place of each", async () => {
-  items = [roomReply, quiet];
+it("redirects two replies of threads, with the name of the person and the place of each", async () => {
+  items = [roomReply, ladder];
   exchanges = { "i-room": { request: { author: "Robin", self: false, text: "Which crates?", at: now },
     reply: { text: "Use the large crates.", at: now } }, "i-quiet": { reply: { text: "The ladder waits.", at: now } } };
   dispatching();
@@ -1423,11 +1344,8 @@ it("redirects a room reply and a quiet thread, with the name of the person and t
   type(box(), "Check this.");
   press("Enter");
   await gone(page, /large crates/);
-  fireEvent.click(page.getByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
   await page.findByText("The ladder waits.");
   pickAgent("Orla", "Bram");
-  expect(page.queryByRole("button", { name: "Ask for status" })).toBeNull();
   type(box("Bram"), "Finish it.");
   press("Enter");
   await gone(page, /Ladder repair/);
@@ -1437,7 +1355,7 @@ it("redirects a room reply and a quiet thread, with the name of the person and t
     ["/api/me/open-loops/handled", { id: "i-room", at: roomReply.at, handled: true }],
     ["/api/agents/bram/threads", "Finish it.\n\n> **Orla:** The ladder waits.\n\n" +
       `From Orla in Ladder repair: ${origin()}/chat/orla?thread=th_2`],
-    ["/api/me/open-loops/handled", { id: "i-quiet", at: quiet.at, handled: true }],
+    ["/api/me/open-loops/handled", { id: "i-quiet", at: ladder.at, handled: true }],
   ]);
 });
 
@@ -1543,81 +1461,28 @@ it("says that the agents did not load, and reads them again when the box opens a
   await waitFor(() => expect(picker("Orla")).toBeTruthy());
 });
 
-it("asks for the status of a quiet thread in one click, and keeps the row after a failure", async () => {
-  items = [quiet];
-  let fail = true;
-  closing([], (url) => url.endsWith("/messages") && fail ? refused() : undefined);
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
-  const ask = () => page.getByRole("button", { name: "Ask for status" }) as HTMLButtonElement;
-  type(box(), "Wait.");
-  expect(ask().disabled).toBe(true);
-  type(box(), "");
-  fireEvent.click(ask());
-  await page.findByText("The agent is offline.");
-  expect(box().value).toBe("");
-  fail = false;
-  fireEvent.click(ask());
-  await gone(page, /Ladder repair/);
-  expect(changes()).toEqual([0, 1].map(() => ({ method: "POST", url: "/api/agents/orla/messages",
-    body: { sessionId: "thread:th_2", message: "Where does this stand?", clientSendId: anyId } })));
-  expect(sendId(1)).toBe(sendId(0));
-});
-
-it("asks for the status in a room thread with a mention", async () => {
-  items = [{ ...roomReply, type: "thread", status: "quiet", text: "Crate sizes" }];
-  closing();
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Crate sizes/ }));
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  await gone(page, /Crate sizes/);
-  expect(changes()).toEqual([{ method: "POST", url: "/api/rooms/orchard/threads/th_1/messages",
-    body: { message: "@bram Where does this stand?", clientSendId: anyId } }]);
-});
-
-it("turns New task, the picker and Ask for status off in an impersonated session", async () => {
-  items = [quiet];
+it("turns New task, the picker off in an impersonated session", async () => {
+  items = [ladder];
   multiUser = true;
   impersonating = true;
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Ladder repair/ }));
   await waitFor(() => expect(newTaskButton().disabled).toBe(true));
   expect((picker() as HTMLButtonElement).disabled).toBe(true);
-  expect((page.getByRole("button", { name: "Ask for status" }) as HTMLButtonElement).disabled).toBe(true);
   press("n");
   expect(taskBox()).toBeNull();
 });
 
-it("asks the agent that a room thread has now, also after a cleared draft", async () => {
-  items = [{ ...roomReply, type: "thread", status: "quiet", text: "Crate sizes" }];
-  closing();
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Crate sizes/ }));
-  type(box("Bram"), "Wait.");
-  type(box("Bram"), "");
-  items = [{ ...roomReply, type: "thread", status: "quiet", text: "Crate sizes", agent: orla, at: roomReply.at + min }];
-  listRead();
-  await waitFor(() => expect(box("Orla")).toBeTruthy());
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  await gone(page, /Crate sizes/);
-  expect(changes().map(({ body }) => (body as { message: string }).message)).toEqual(["@orla Where does this stand?"]);
-});
-
-it("quotes the newest message of a quiet thread that changed while its row is open", async () => {
-  items = [quiet];
-  exchanges = { "i-quiet": { reply: { text: "The ladder waits.", at: quiet.at } } };
+it("quotes the newest message of a thread that changed while its row is open", async () => {
+  items = [ladder];
+  exchanges = { "i-quiet": { reply: { text: "The ladder waits.", at: ladder.at } } };
   dispatching();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Ladder repair/ }));
   await page.findByText("The ladder waits.");
-  exchanges = { "i-quiet": { reply: { text: "The ladder is done.", at: quiet.at + min } } };
-  items = [{ ...quiet, at: quiet.at + min }];
+  exchanges = { "i-quiet": { reply: { text: "The ladder is done.", at: ladder.at + min } } };
+  items = [{ ...ladder, at: ladder.at + min }];
   listRead();
   await page.findByText("The ladder is done.");
   pickAgent("Orla", "Bram");
@@ -1625,25 +1490,24 @@ it("quotes the newest message of a quiet thread that changed while its row is op
   press("Enter");
   await gone(page, /Ladder repair/);
   expect(threadBody().message).toContain("> **Orla:** The ladder is done.");
-  expect(changes().at(-1)).toEqual(handledBody({ id: quiet.id, at: quiet.at + min }, true));
+  expect(changes().at(-1)).toEqual(handledBody({ id: ladder.id, at: ladder.at + min }, true));
 });
 
 it("reads the exchange again for a redirect when the read of a newer one failed", async () => {
-  items = [quiet];
-  exchanges = { "i-quiet": { reply: { text: "The ladder waits.", at: quiet.at } } };
+  items = [ladder];
+  exchanges = { "i-quiet": { reply: { text: "The ladder waits.", at: ladder.at } } };
   dispatching();
   const answer = vi.mocked(fetch).getMockImplementation()!;
   let failRead = false;
   vi.mocked(fetch).mockImplementation((input, init) => failRead && String(input).includes("/exchange?")
     ? Promise.resolve(refused()) : answer(input, init));
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Ladder repair/ }));
   await page.findByText("The ladder waits.");
   failRead = true;
-  items = [{ ...quiet, text: "Ladder repair, part two", at: quiet.at + min }];
+  items = [{ ...ladder, text: "Ladder repair, part two", at: ladder.at + min }];
   listRead();
-  await page.findByRole("button", { name: /^Ladder repair, part two/ });
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/exchange?"))).toHaveLength(2));
   pickAgent("Orla", "Bram");
   type(box("Bram"), "Check it.");
   press("Enter");
@@ -1792,57 +1656,25 @@ it("redirects a posted item with its source and no thread in the handled mark", 
 });
 
 const postedLoop = { ...posted, id: "q_loop", type: "loop", status: "quiet", key: "ORC-9", text: "The fence waits for wood." };
-const openStill = async (page: ReturnType<typeof start>) =>
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
 
-it("asks for the status of a posted loop without a chat, in a new thread", async () => {
-  items = [postedLoop];
-  exchanges = { q_loop: { reply: { text: "No wood yet.", at: now } } };
-  dispatching();
-  const page = start();
-  await openStill(page);
-  fireEvent.click(page.getByRole("button", { name: /^The fence/ }));
-  await page.findByText("No wood yet.");
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  await gone(page, /The fence/);
-  const sent = threadBody(0).clientSendId;
-  expect(threadBody(0).message).toBe("Where does this stand?\n\n> **Orla:** No wood yet.\n>\n" +
-    `> **Loop:** The fence waits for wood.\n\nSource: ${gateUrl}\nKey: ORC-9`);
-  expect(changes().at(-1)).toEqual(handledWith(postedLoop, sent));
-});
-
-it("reads an open posted loop again, which can be posted again with the same age", async () => {
-  items = [postedLoop];
+it("reads an open posted question again, which can be posted again with the same age", async () => {
+  items = [{ ...postedLoop, type: "question", status: "waiting" }];
   exchanges = { q_loop: { reply: { text: "No wood yet.", at: now } } };
   routes();
   const page = start();
-  await openStill(page);
-  fireEvent.click(page.getByRole("button", { name: /^The fence/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^The fence/ }));
   await page.findByText("No wood yet.");
   exchanges = { q_loop: { reply: { text: "The wood is here.", at: now } } };
   listRead();
   await page.findByText("The wood is here.");
 });
 
-it("shows posted loops in Still open with their own word, and counts both kinds", async () => {
-  items = [postedLoop, quiet, { ...quiet, id: "i-quiet-2", text: "Paint",
-    place: { kind: "thread", thread: { id: "th_3", title: "Paint" } } }];
-  routes();
-  const page = start();
-  const still = await page.findByRole("button", { name: /^Still open/ });
-  expect(still.textContent).toBe("Still open31 posted loop, 2 quiet threads");
-  fireEvent.click(still);
-  expect(page.getByRole("button", { name: /^The fence/ }).textContent).toBe("The fence waits for wood.loopOrla2 d");
-});
-
 it.each([
   ["question", { ...posted }],
-  ["loop", postedLoop],
 ])("closes a posted %s and puts it back with Undo", async (_type, item) => {
   items = [item];
   closing();
   const page = start();
-  if (item.status === "quiet") await openStill(page);
   fireEvent.click(await page.findByRole("button", { name: "Mark handled: " + item.text }));
   await gone(page, new RegExp(item.text.slice(0, 8)));
   fireEvent.click(page.getByRole("button", { name: "Undo" }));
@@ -1855,7 +1687,7 @@ it("takes a posted loop with the close of its thread, and Undo puts it back", as
   closing([{ id: "th_9", generation: 1, closed: false }]);
   const page = start();
   fireEvent.click(await page.findByRole("button", { name: "Close thread: Which gate do we open?" }));
-  await waitFor(() => expect(page.queryByRole("button", { name: /^Still open/ })).toBeNull());
+  await waitFor(() => expect(page.queryByRole("region", { name: /Waiting for you/ })).toBeNull());
   fireEvent.click(page.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(changes().filter(({ url }) => url.endsWith("/handled"))).toHaveLength(2));
   expect(changes().filter(({ url }) => url.endsWith("/handled"))).toEqual(
@@ -1916,40 +1748,16 @@ it.each([
   expect(await page.findByText(line)).toBeTruthy();
 });
 
-it("shows quiet memory loops as one line, counts each kind and says when the loop was updated", async () => {
-  atMonday();
-  items = [
-    undated("m_none", { status: "quiet", text: "Van insurance" }),
-    loop("m_old", { status: "quiet", text: "Pallet order" }),
-    postedLoop, { ...quiet, at: monday - 3 * day },
-  ];
-  exchanges = { m_old: { reply: { text: "The order waits for a price." } } };
-  routes();
-  const page = start();
-  const still = await page.findByRole("button", { name: /^Still open/ });
-  expect(still.textContent).toBe("Still open42 memory loops, 1 posted loop, 1 quiet thread");
-  fireEvent.click(still);
-  const dated = page.getByRole("button", { name: /^Pallet order/ });
-  expect(dated.textContent).toBe("Pallet ordermemoryOrla10 d");
-  expect(page.getByRole("button", { name: /^Van insurance/ }).textContent).toBe("Van insurancememoryOrlano date");
-  expect(rows(still.closest("section")!).at(-1)).toBe("Van insurancememoryOrlano date");
-  fireEvent.click(dated);
-  await page.findByText("The order waits for a price.");
-  expect(dated.closest("li")!.textContent).toMatch(/From Orla’s memory, last updated 10 days ago.*The order waits/s);
-  fireEvent.click(page.getByRole("button", { name: /^Van insurance/ }));
-  expect(page.getByText("From Orla’s memory, no date stored")).toBeTruthy();
-});
-
 it.each([
   [30_000, "just now"], [60 * min, "1 hour ago"], [5 * 60 * min, "5 hours ago"], [day, "1 day ago"],
-])("writes the age of an open memory loop out in words", async (age, words) => {
+])("writes the age of a full-screen memory loop out in words", async (age, words) => {
   atMonday();
-  items = [loop("m", { status: "quiet", at: monday - age })];
+  atPhone();
+  items = [loop("m", { at: monday - age })];
   routes();
   const page = start();
-  await openStill(page);
-  fireEvent.click(page.getByRole("button", { name: /^Which pallet/ }));
-  expect(page.getByText(`From Orla’s memory, last updated ${words}`)).toBeTruthy();
+  fireEvent.click(await page.findByRole("button", { name: /^Which pallet/ }));
+  expect(page.getByText(`From memory, last updated ${words}`)).toBeTruthy();
 });
 
 it.each([
@@ -2023,29 +1831,6 @@ it.each([
   ]);
 });
 
-it("keeps a quiet loop after a reply, and hides it for one minute", async () => {
-  items = [loop("m", { status: "quiet", text: "Pallet order" }), quiet];
-  exchanges = note;
-  closing([], (url) => url.endsWith("/messages") ? Response.json({ status: "accepted" }) : undefined);
-  const page = start();
-  await openStill(page);
-  const field = page.getByRole("button", { name: /^Pallet order/ });
-  vi.useFakeTimers();
-  fireEvent.click(field);
-  type(box(), "Order it.");
-  press("Enter");
-  await vi.advanceTimersByTimeAsync(1_000);
-  // The loop stays open: the list still gives it.
-  expect(page.queryByRole("button", { name: /^Pallet order/ })).toBeNull();
-  expect(changes()).toEqual([
-    mainSend(`Order it.\n\n> **Open loop:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`),
-  ]);
-  await vi.advanceTimersByTimeAsync(58_000);
-  expect(page.queryByRole("button", { name: /^Pallet order/ })).toBeNull();
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(page.getByRole("button", { name: /^Pallet order/ })).toBeTruthy();
-});
-
 it("keeps the text of a reply when the note cannot be read, and sends nothing", async () => {
   items = [loop("m")];
   closing([], (url) => url.startsWith("/api/me/open-loops/exchange") ? refused() : undefined);
@@ -2058,12 +1843,11 @@ it("keeps the text of a reply when the note cannot be read, and sends nothing", 
 });
 
 it("redirects a memory loop in a new thread that quotes it, and closes the loop", async () => {
-  items = [loop("m", { status: "quiet", text: "Pallet order" })];
+  items = [loop("m", { text: "Pallet order" })];
   exchanges = note;
   dispatching();
   const page = start();
-  await openStill(page);
-  fireEvent.click(page.getByRole("button", { name: /^Pallet order/ }));
+  fireEvent.click(await page.findByRole("button", { name: /^Pallet order/ }));
   await page.findByText("Sam did not choose.");
   await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
   await waitFor(() => { fireEvent.click(picker()); within(root).getByRole("menuitemradio", { name: "Bram" }); });
@@ -2073,23 +1857,9 @@ it("redirects a memory loop in a new thread that quotes it, and closes the loop"
   press("Enter");
   await gone(page, /Pallet order/);
   expect(threadBody().message).toBe(
-    `Take this.\n\n> **Open loop:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`);
+    `Take this.\n\n> **Question:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`);
   expect(threadPosts()[0]!.url).toBe("/api/agents/bram/threads");
   expect(changes().at(-1)).toEqual(handledBody(loop("m"), true));
-});
-
-it("asks for the status of a quiet loop in Main and leaves it open", async () => {
-  items = [loop("m", { status: "quiet", text: "Pallet order" })];
-  exchanges = note;
-  closing();
-  const page = start();
-  await openStill(page);
-  fireEvent.click(page.getByRole("button", { name: /^Pallet order/ }));
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
-  expect(changes()).toEqual([
-    mainSend(`Where does this stand?\n\n> **Open loop:** Pallet order\n>\n${quotedNote}\n\n${source("/chat/orla")}`),
-  ]);
 });
 
 const atPhone = () => {
@@ -2204,18 +1974,12 @@ it("closes from the top bar, opens the next item, shows the list after the last 
   expect(document.activeElement).toBe(back());
 });
 
-it("redirects and asks for status in the full-screen item with the requests of desktop", async () => {
+it("redirects from the full-screen item with the requests of desktop", async () => {
   atPhone();
-  items = [quiet, { ...quiet, id: "i-quiet-2", place: { kind: "thread", thread: { id: "th_3", title: "Fence" } }, text: "Fence", at: quiet.at + min }];
+  items = [ladder];
   dispatching();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
-  fireEvent.click(inFull().getByRole("button", { name: "Ask for status" }));
-  await waitFor(() => expect(page.getByRole("dialog", { name: "Fence" })).toBeTruthy());
-  expect(document.activeElement).toBe(back());
-  expect(changes()).toEqual([{ method: "POST", url: "/api/agents/orla/messages",
-    body: { sessionId: "thread:th_2", message: "Where does this stand?", clientSendId: anyId } }]);
+  fireEvent.click(await page.findByRole("button", { name: /^Ladder repair/ }));
   type(box(), "Please take this.");
   await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
   fireEvent.click(picker());
@@ -2282,27 +2046,26 @@ it.each([
   expect(inFull().queryByRole("heading", { name: item.text }) !== null).toBe(item.type === "loop");
 });
 
-it("puts its title and New task in the top bar at phone width, and drops the word of a quiet row", async () => {
+it("puts its title and New task in the top bar at phone width", async () => {
   atPhone();
-  items = [quiet];
+  items = [ladder];
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  await page.findByRole("button", { name: /^Ladder repair/ });
   const bar = within(root.querySelector<HTMLElement>(".shell-toolbar")!);
   expect(bar.getByRole("heading", { name: "Open loops" })).toBeTruthy();
   expect(page.getAllByRole("button", { name: "New task" })).toHaveLength(1);
-  expect(page.getByRole("button", { name: /^Ladder repair/ }).textContent).toBe("Ladder repairOrla49 d");
   fireEvent.click(bar.getByRole("button", { name: "New task" }));
   expect(taskBox()).toBeTruthy();
 });
 
 it("keeps the order of loops without a date while I go through them", async () => {
   atPhone();
-  items = ["Jars", "Lids", "Labels"].map((text) => ({ id: "i-" + text, type: "loop", status: "quiet", agent: orla,
+  items = ["Jars", "Lids", "Labels"].map((text) => ({ id: "i-" + text, type: "loop", status: "waiting", agent: orla,
     place: { kind: "memory", opens: "chat" }, text, href: "/chat/orla" }));
   routes();
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  await page.findByRole("region", { name: "Waiting for you 3" });
   fireEvent.click(page.getByRole("button", { name: /^Jars/ }));
   for (const [name, position] of [["Jars", "1 of 3"], ["Lids", "2 of 3"], ["Labels", "3 of 3"]]) {
     expect(page.getByRole("dialog", { name })).toBeTruthy();
@@ -2419,9 +2182,9 @@ it("shows linked and local items in one order, also with equal raw IDs", async (
   fireEvent.click(page.getByRole("button", { name: "Grug and Bram are working" }));
   expect([...root.querySelectorAll(".open-loops-line p:first-child")].map((line) => line.textContent))
     .toEqual(["Sweep the logs", "Count the jars"]);
-  fireEvent.click(page.getByRole("button", { name: /Still open/ }));
-  expect(rows(page.getByRole("button", { name: /Still open/ }).closest("section")!).slice(1))
-    .toEqual(["Disk cleanupthreadGrug60 d", "Ladder repairthreadOrla49 d"]);
+  // No quiet item of either gateway.
+  expect(page.queryByText("Disk cleanup")).toBeNull();
+  expect(page.queryByText("Ladder repair")).toBeNull();
 });
 
 it("shows the local items at once, and waits with the header line for each linked gateway", async () => {
@@ -2470,23 +2233,12 @@ it("closes a linked item without a thread on its gateway, and Undo puts it back"
   ]));
 });
 
-it("asks for the status of a linked thread, and closes and reopens it with the agent routes", async () => {
+it("closes and reopens a linked thread with the agent routes", async () => {
   items = [];
-  linked([farQuiet]);
-  custom[`GET ${grugAgent}/threads`] = () => Response.json(openThread("th_2"));
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Disk cleanup/ }));
-  fireEvent.click(await page.findByRole("button", { name: "Ask for status" }));
-  await waitFor(() => expect(acts()).toEqual([
-    post(`${grugAgent}/messages`, { sessionId: "thread:th_2", clientSendId: anId, message: "Where does this stand?" }),
-  ]));
-  outgoing = [];
-  // The reply hides the thread for a minute, so close another one.
-  far.items = [{ ...farQuiet, id: "i-other@homelab", text: "Old logs",
-    place: { kind: "thread", thread: { id: "th_3", title: "Old logs" } } }];
+  linked([{ ...farQuiet, type: "reply", status: "new", id: "i-other@homelab", text: "Old logs",
+    place: { kind: "thread", thread: { id: "th_3", title: "Old logs" } } }]);
   custom[`GET ${grugAgent}/threads`] = () => Response.json(openThread("th_3"));
-  listRead();
+  const page = start();
   fireEvent.click(await page.findByRole("button", { name: "Close thread: Old logs" }));
   fireEvent.click(await page.findByRole("button", { name: "Undo" }));
   await waitFor(() => expect(acts()).toEqual([
@@ -3274,15 +3026,29 @@ it("opens the reopened question in its section, with the focus in its reply box,
   expect(root.querySelector(".open-loops-message")).toBeNull();
 });
 
-it("opens Still open for a reopened thread that is quiet", async () => {
+const memoryClosed = { id: "m_1", type: "loop", agent: orla, place: { kind: "memory", opens: "chat" }, text: "Pallet order",
+  href: "/chat/orla", closed: { at: now - day, by: "agent", unanswered: false } };
+const threadClosed = { ...memoryClosed, id: "i-t", type: "thread", place: nursery, text: "Nursery", href: "/chat/orla?thread=th_9" };
+const postedClosed = { ...memoryClosed, id: "q_p", type: "question", place: { kind: "none" }, text: "Gate?", href: "/open-loops" };
+it.each([
+  ["a memory loop", memoryClosed, { type: "loop", status: "quiet" }, "Reopened in Orla’s memory", "Open memory", "/chat/orla?panel=memory"],
+  ["a quiet thread", threadClosed, { type: "thread", status: "quiet" }, "Thread reopened", "Open thread", "/chat/orla?thread=th_9"],
+  ["a posted item without a chat", postedClosed, { type: "loop", status: "quiet" }, "Reopened. It does not wait for you", "Open chat", "/open-loops"],
+  ["a posted item of a room", { ...postedClosed, place: { kind: "room", room: { id: "orchard", name: "Orchard" } }, href: "/rooms/orchard" },
+    { type: "loop", status: "quiet" }, "Reopened. It does not wait for you", "Open room", "/rooms/orchard"],
+  ["a posted item of a thread", { ...postedClosed, place: nursery, href: "/chat/orla?thread=th_9" },
+    { type: "loop", status: "quiet" }, "Reopened. It does not wait for you", "Open thread", "/chat/orla?thread=th_9"],
+])("says where %s is after a reopen, with a link", async (_name, closed, listed, text, label, href) => {
   items = [main];
-  shut = [closedThread];
-  reopening([{ id: "i-t", type: "thread", status: "quiet", agent: orla, place: nursery, text: "Nursery", at: now - day, href: "/chat/orla?thread=th_9" }]);
+  shut = [closed];
+  reopening([{ ...closed, at: now - day, ...listed }]);
   const page = start();
-  await reopenClosed(page, "Nursery");
-  await expanded(/^Nursery/);
-  expect(page.getByRole("button", { name: /^Still open/ }).getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(box());
+  await reopenClosed(page, closed.text);
+  const link = await page.findByRole("link", { name: label });
+  expect(link.getAttribute("href")).toBe(href);
+  expect(link.closest(".open-loops-message")!.textContent).toBe(text + label);
+  await waitFor(() => expect(status(page).textContent).toBe(text));
+  expect(page.queryByRole("button", { name: new RegExp("^" + closed.text.slice(0, 5)) })).toBeNull();
 });
 
 it("opens the row of a reopened thread before a question of the same thread", async () => {
@@ -3326,7 +3092,7 @@ it.each([
   await reopenClosed(page, "Closed a?");
   await waitFor(() => expect(document.activeElement).toBe(target()));
   expect(root.querySelector('[aria-expanded="true"].open-loops-row')).toBeNull();
-  await waitFor(() => expect(status(page).textContent).toBe("Reopened"));
+  await waitFor(() => expect(status(page).textContent).toBe("Reopened. It does not wait for you"));
 });
 
 it("tells two items with the same text apart for the focus", async () => {
@@ -3385,7 +3151,7 @@ it("opens a reopened item full screen at phone width", async () => {
   atPhone();
   items = [main];
   shut = [closedThread];
-  reopening([{ id: "i-t", type: "thread", status: "quiet", agent: orla, place: nursery, text: "Nursery", at: now - day, href: "/chat/orla?thread=th_9" }]);
+  reopening([{ id: "i-t", type: "reply", status: "new", agent: orla, place: nursery, text: "Nursery", at: now - day, href: "/chat/orla?thread=th_9" }]);
   const page = start();
   await reopenClosed(page, "Nursery");
   await waitFor(() => expect(page.getByRole("dialog", { name: "Nursery" })).toBeTruthy());
@@ -4156,21 +3922,6 @@ it("keeps a failed draft that gets another file during a close that started befo
   expect(vi.mocked(URL.revokeObjectURL)).not.toHaveBeenCalled();
 });
 
-it("turns Ask for status off while the row has files", async () => {
-  items = [quiet];
-  closing();
-  uploading();
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
-  const status = () => page.getByRole("button", { name: "Ask for status" }) as HTMLButtonElement;
-  expect(status().disabled).toBe(false);
-  addFiles("Orla", picture());
-  expect(status().disabled).toBe(true);
-  fireEvent.click(replyForm().getByRole("button", { name: "Remove leaf.png" }));
-  expect(status().disabled).toBe(false);
-});
-
 const tooLarge = () => {
   const file = new File(["x"], "large.txt", { type: "text/plain" });
   Object.defineProperty(file, "size", { value: 26 * 1024 * 1024 });
@@ -4477,28 +4228,6 @@ it("shows the word with reduced motion too", async () => {
   expect(entry.isConnected).toBe(true);
 });
 
-it("opens Still open and the row when a failed status question comes back, and can ask again", async () => {
-  items = [quiet, { ...quiet, id: "i-quiet-2", place: { kind: "thread", thread: { id: "th_3", title: "Shed" } }, text: "Shed" }];
-  const { release, route } = heldSend();
-  let fail = true;
-  closing([], (url) => fail ? route(url) : undefined);
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  await gone(page, /^Ladder repair/);
-  fireEvent.click(page.getByRole("button", { name: /^Still open/ }));
-  release(refused());
-  const row = await page.findByRole("button", { name: /^Ladder repair/ });
-  expect(row.getAttribute("aria-expanded")).toBe("true");
-  expect(box().value).toBe("");
-  expect(page.getByText("The agent is offline.")).toBeTruthy();
-  fail = false;
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  await gone(page, /^Ladder repair/);
-  expect(sendId(1)).toBe(sendId(0));
-});
-
 it("shows a failed row below the tenth question at the next visit", async () => {
   atMonday();
   items = Array.from({ length: 12 }, (_, n) => ask(n + 1));
@@ -4603,35 +4332,6 @@ it("locks the box of an open row while its close confirms, and keeps the text in
   expect(box().value).toBe("Not yet.");
 });
 
-it("keeps a thread quiet for its minute when the user left the page before the gateway took the reply", async () => {
-  items = [thread];
-  const { release, route } = heldSend();
-  closing([], route);
-  const page = start();
-  await answer(page, /^Seeds ordered/, "Thanks.");
-  await leavePage(page);
-  release();
-  await waitFor(() => expect(posts()).toHaveLength(1));
-  await later(50);
-  items = [{ ...thread, type: "thread", status: "quiet", text: "Nursery" }, quiet];
-  visitAgain(page);
-  expect((await page.findByRole("button", { name: /^Still open/ })).textContent).toContain("1 quiet thread");
-});
-
-it("opens Still open for a failed status question, also when the user closed the group during the word", async () => {
-  items = [quiet];
-  const { release, route } = heldSend();
-  closing([], route);
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  fireEvent.click(page.getByRole("button", { name: /^Still open/ }));
-  release(refused());
-  await page.findByRole("alert");
-  expect(page.getByRole("button", { name: /^Ladder repair/ }).textContent).toContain("Not sent");
-});
-
 it.each([["skips the collapse with reduced motion", true, 0], ["takes the row away also when the collapse never ends", false, 1]])(
   "%s", async (_name, reduced, animations) => {
     window.matchMedia = vi.fn().mockImplementation((query: string) =>
@@ -4720,18 +4420,6 @@ it("holds Sent for 400 ms, then takes 250 ms to collapse the row", async () => {
   }
 });
 
-it("shows Sent at once for Ask for status, then opens the next item", async () => {
-  items = [quiet, { ...quiet, id: "i-quiet-2", place: { kind: "thread", thread: { id: "th_3", title: "Shed" } }, text: "Shed" }];
-  const { route } = heldSend();
-  closing([], route);
-  const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
-  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
-  fireEvent.click(page.getByRole("button", { name: "Ask for status" }));
-  await confirmsAndLeaves(page);
-  expect(row(page, /^Shed|^Orla/).getAttribute("aria-expanded")).toBe("true");
-});
-
 it("shows Sent at once for a redirect to an agent of a linked gateway", async () => {
   items = [localQuestion];
   linked([farQuestion]);
@@ -4788,6 +4476,89 @@ it("keeps a row and its place over a list read during the collapse", async () =>
   } finally {
     delete (Element.prototype as Partial<Element>).animate;
   }
+});
+
+it("keeps an open reply row whose thread turns quiet, and lets it go when I close it", async () => {
+  items = [roomReply];
+  routes();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Use the large crates/ });
+  fireEvent.click(row);
+  items = [{ ...roomReply, type: "thread", status: "quiet", text: "Crate sizes" }];
+  listRead();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(page.getByRole("region", { name: "New replies 1" })).toBeTruthy();
+  fireEvent.click(row);
+  await waitFor(() => expect(page.queryByRole("region", { name: /New replies/ })).toBeNull());
+  expect(page.queryByText("Crate sizes")).toBeNull();
+});
+
+it("can retry the failed text of a loop that another person closed, also after a page change", async () => {
+  items = [loop("m", { status: "waiting", text: "Which pallet do we use?" })];
+  exchanges = { m: { reply: { text: "Two sizes came." } } };
+  let gone = false;
+  let fail = true;
+  closing([], (url) => url.endsWith("/messages") && fail ? refused()
+    : gone && url.includes("/exchange?") ? Response.json({}, { status: 404 }) : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which pallet/ }));
+  await page.findByText("Two sizes came.");
+  type(box(), "The blue one.");
+  press("Enter");
+  await page.findByText("The agent is offline.");
+  await leavePage(page);
+  gone = true;
+  items = [];
+  fail = false;
+  visitAgain(page);
+  const section = await page.findByRole("region", { name: "Waiting for you 1" });
+  const row = within(section).getByRole("button", { name: /^Which pallet|^Orla/ });
+  if (row.getAttribute("aria-expanded") === "false") fireEvent.click(row);
+  await waitFor(() => expect(box().value).toBe("The blue one."));
+  box().focus();
+  press("Enter");
+  await waitFor(() => expect(posts().length).toBe(2));
+});
+
+it("sends the unsent text of a loop that another person closed, with the note that I saw", async () => {
+  items = [loop("m", { status: "waiting", text: "Which pallet do we use?" })];
+  exchanges = { m: { reply: { text: "Two sizes came." } } };
+  let gone = false;
+  closing([], (url) => gone && url.includes("/exchange?") ? Response.json({}, { status: 404 }) : undefined);
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Which pallet/ });
+  fireEvent.click(row);
+  await page.findByText("Two sizes came.");
+  type(box(), "The blue one.");
+  fireEvent.click(row);
+  gone = true;
+  items = [];
+  window.dispatchEvent(new Event("focus"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  fireEvent.click(within(page.getByRole("region", { name: "Waiting for you 1" })).getByRole("button", { name: /Which pallet/, expanded: false }));
+  press("Enter");
+  await waitFor(() => expect(changes().map(({ body }) => (body as { message?: string }).message)).toEqual([
+    expect.stringMatching(/^The blue one\.\n\n[^]*> Two sizes came\./),
+  ]));
+});
+
+it("keeps the unsent text of a loop that another person closed in Waiting for you, until it is cleared", async () => {
+  items = [loop("m", { status: "waiting", text: "Which pallet do we use?" })];
+  closing();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Which pallet/ });
+  fireEvent.click(row);
+  type(box(), "The blue one.");
+  fireEvent.click(row);
+  items = [];
+  window.dispatchEvent(new Event("focus"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const section = page.getByRole("region", { name: "Waiting for you 1" });
+  fireEvent.click(within(section).getByRole("button", { name: /Which pallet/ , expanded: false }));
+  expect(box().value).toBe("The blue one.");
+  type(box(), "");
+  fireEvent.click(within(section).getByRole("button", { name: /Which pallet/, expanded: true }));
+  await waitFor(() => expect(page.queryByRole("region", { name: /Waiting for you/ })).toBeNull());
 });
 
 it("is not available without continuous sessions", async () => {

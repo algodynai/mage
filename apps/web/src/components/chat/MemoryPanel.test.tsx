@@ -1,6 +1,7 @@
 import { fireEvent, getByRole, getByText, queryByRole } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
+import { Route, Router } from "@solidjs/router";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentMemory } from "@mage/shared/types";
 import { dropMemoryTopic } from "../../api/durable";
@@ -154,4 +155,120 @@ it("starts Decisions and Summaries collapsed and shows the numbered plan with it
   }
   expect(button("Plan").getAttribute("aria-expanded")).toBe("true");
   expect(getByText(document.body, "Repair the lantern")).toBeTruthy();
+});
+
+const pilot = { id: "pilot", name: "Pilot" };
+const loop = (id: string, opens: string, text: string, more: object = {}) => ({ id, type: "loop", status: "quiet", agent: pilot,
+  place: { kind: "memory", opens }, text, at: 1, href: opens === "room" ? "/rooms/harbor" : "/agents/pilot/runs", ...more });
+const loops = [loop("m_room", "room", "Order rope"), loop("m_runs", "runs", "Count buoys", { status: "waiting" }),
+  loop("m_chat", "chat", "Lantern inspection"), loop("m_other", "room", "Paint the hull", { agent: { id: "mate", name: "Mate" } }),
+  { ...loop("q_1", "room", "A question"), type: "question", place: { kind: "main" } }];
+let calls: { url: string; body?: unknown }[];
+let setLoading: (loading: boolean) => void;
+
+function mountShared(respond: (url: string) => Response | undefined = () => undefined, agent: { id: string; gateway?: string } = pilot,
+  items: unknown[] = loops) {
+  calls = [];
+  const [loading, set] = createSignal(false);
+  setLoading = set;
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push({ url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    return respond(url) ?? (url.endsWith("/open-loops") ? Response.json({ items, questionCheck: true })
+      : url.includes("/exchange?") ? Response.json({ reply: { text: "The rope is frayed." } }) : Response.json({ ok: true }));
+  }));
+  dispose = render(() => <Router><Route path="*" component={() => <MemoryPanel agentName="Pilot" loading={loading()} retry={() => {}}
+    jump={() => {}} openThread={() => {}} dropTopic={async () => {}} loopsOf={agent}
+    data={{ topics: [inspection], plan: { goals: [], nextSteps: [], updatedAt: null }, gauge: { inputTokens: 0, ceilingTokens: null } }} />} /></Router>,
+  document.body);
+}
+const titles = () => Array.from(document.querySelectorAll(".memory-topic-toggle > span:first-of-type"), (title) => title.textContent);
+
+it("lists the room and team run loops of this agent after the private ones, with their word, and counts them", async () => {
+  mountShared();
+  await vi.waitFor(() => expect(titles()).toEqual(["Lantern inspection", "Order rope", "Count buoys"]));
+  expect(getByText(document.body, "Open loops").textContent).toBe("Open loops 3");
+  expect(getByText(document.body, "Order rope").closest("button")!.textContent).toMatch(/^Order roperoom/);
+  expect(getByText(document.body, "Count buoys").closest("button")!.textContent).toMatch(/^Count buoysteam run/);
+});
+
+const open = async (title: string) => fireEvent.click((await vi.waitFor(() => getByText(document.body, title))).closest("button")!);
+
+it("shows the note of an open room or team run loop, with the link to its place", async () => {
+  mountShared();
+  await open("Order rope");
+  await vi.waitFor(() => getByText(document.body, "The rope is frayed."));
+  expect(calls.map(({ url }) => url)).toContain("/api/me/open-loops/exchange?id=m_room");
+  expect(getByRole(document.body, "link", { name: "Open room" }).getAttribute("href")).toBe("/rooms/harbor");
+  await open("Count buoys");
+  expect(getByRole(document.body, "link", { name: "Open runs" }).getAttribute("href")).toBe("/agents/pilot/runs");
+});
+
+it("closes a room loop from its circle with the same confirm step and the handled call", async () => {
+  mountShared();
+  await vi.waitFor(() => getByText(document.body, "Order rope"));
+  fireEvent.click(button("Mark done: Order rope"));
+  expect(calls.some(({ url }) => url.endsWith("/handled"))).toBe(false);
+  fireEvent.click(button("Mark done"));
+  await vi.waitFor(() => expect(titles()).toEqual(["Lantern inspection", "Count buoys"]));
+  expect(calls.filter(({ url }) => url.endsWith("/handled"))).toEqual([
+    { url: "/api/me/open-loops/handled", body: { id: "m_room", at: 1, handled: true } },
+  ]);
+  expect(getByText(document.body, "Open loops").textContent).toBe("Open loops 2");
+});
+
+it("shows the note of a team run loop and closes it after the confirm step", async () => {
+  mountShared();
+  await open("Count buoys");
+  await vi.waitFor(() => getByText(document.body, "The rope is frayed."));
+  expect(calls.map(({ url }) => url)).toContain("/api/me/open-loops/exchange?id=m_runs");
+  fireEvent.click(button("Mark done: Count buoys"));
+  expect(calls.some(({ url }) => url.endsWith("/handled"))).toBe(false);
+  fireEvent.click(button("Mark done"));
+  await vi.waitFor(() => expect(titles()).toEqual(["Lantern inspection", "Order rope"]));
+  expect(calls.filter(({ url }) => url.endsWith("/handled"))).toEqual([
+    { url: "/api/me/open-loops/handled", body: { id: "m_runs", at: 1, handled: true } },
+  ]);
+});
+
+it("keeps the private memory when the room and team run loops did not load, and reads them again", async () => {
+  let fails = true;
+  mountShared((url) => url.endsWith("/open-loops") && fails ? Response.json({}, { status: 500 }) : undefined);
+  const line = await vi.waitFor(() => getByText(document.body, /loops from rooms and team runs/));
+  expect(line.textContent).toBe("The loops from rooms and team runs did not load. Try again");
+  expect(titles()).toEqual(["Lantern inspection"]);
+  fails = false;
+  fireEvent.click(button("Try again"));
+  await vi.waitFor(() => expect(titles()).toEqual(["Lantern inspection", "Order rope", "Count buoys"]));
+  expect(queryButton("Try again")).toBeNull();
+});
+
+it("reads and closes the loops of a linked agent on its gateway", async () => {
+  const far = { id: "pilot@lab", name: "Pilot" };
+  mountShared(undefined, { id: "pilot@lab", gateway: "lab" },
+    [loop("m_far@lab", "room", "Order rope", { agent: far, gateway: "lab" }), loop("m_near", "room", "Local twin")]);
+  await open("Order rope");
+  await vi.waitFor(() => getByText(document.body, "The rope is frayed."));
+  fireEvent.click(button("Mark done: Order rope"));
+  fireEvent.click(button("Mark done"));
+  await vi.waitFor(() => expect(titles()).toEqual(["Lantern inspection"]));
+  expect(calls.map(({ url, body }) => body ? [url, body] : url)).toEqual([
+    "/api/relay/gateways/lab/api/me/open-loops",
+    "/api/relay/gateways/lab/api/me/open-loops/exchange?id=m_far",
+    ["/api/relay/gateways/lab/api/me/open-loops/handled", { id: "m_far", at: 1, handled: true }],
+  ]);
+});
+
+it("reads the note of an open loop again when the loop changed", async () => {
+  let at = 1;
+  let note = "The rope is frayed.";
+  mountShared((url) => url.endsWith("/open-loops") ? Response.json({ items: [loop("m_room", "room", "Order rope", { at })], questionCheck: true })
+    : url.includes("/exchange?") ? Response.json({ reply: { text: note } }) : undefined);
+  await open("Order rope");
+  await vi.waitFor(() => getByText(document.body, "The rope is frayed."));
+  at = 2;
+  note = "The rope is ordered.";
+  setLoading(true);
+  setLoading(false);
+  await vi.waitFor(() => getByText(document.body, "The rope is ordered."));
 });

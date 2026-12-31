@@ -8,6 +8,7 @@ import { Icon } from "../../components/ui/Icon";
 import { createChatAttachmentRuntime } from "../../lib/chat-runtime";
 import { renderMarkdownCached } from "../../lib/markdown";
 import type { createAgents } from "./agents";
+import { linkLabel } from "./linked";
 import type { createOpenLoops } from "./list-state";
 import { unsent } from "./outbox";
 import { ReplyBox } from "./ReplyBox";
@@ -63,13 +64,6 @@ export function stored({ at }: OpenLoop, now: number) {
   return `last updated ${past ? past + " ago" : "just now"}`;
 }
 
-const memoryLinks = { chat: "Open chat", room: "Open room", runs: "Open runs" };
-
-function linkLabel({ kind, opens }: OpenLoop["place"]) {
-  if (kind === "memory") return memoryLinks[opens!];
-  return kind === "main" ? "Open chat" : kind === "room" ? "Open room" : "Open thread";
-}
-
 function markdown(text: string) {
   return renderMarkdownCached(text, { filesAsText: true });
 }
@@ -108,10 +102,10 @@ const noFiles = createChatAttachmentRuntime();
 /** The form that gets the files which are dragged over the page: "task", or the ID of an item. */
 export const DropForm = createContext<() => string | undefined>(() => undefined);
 
-/** The reply box of an item, with its notice, its error, the agent picker and "Ask for status". */
+/** The reply box of an item, with its notice, its error and the agent picker. */
 export function Composer(props: {
   state: State; agents: Agents; item: OpenLoop;
-  onSend: () => void; onStatus: () => void; onEscape: () => void;
+  onSend: () => void; onEscape: () => void;
 }) {
   const draft = () => props.state.draft(props.item.id);
   const dropForm = useContext(DropForm);
@@ -125,11 +119,6 @@ export function Composer(props: {
     name={`Message to ${agent().name}`}
     placeholder={to() ? `Tell ${agent().name} what to do` : `Reply to ${agent().name}`}
     notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}
-    actions={<Show when={props.state.isQuiet(props.item.id) && !to()}>
-      <Button variant="ghost" size="md" class="open-loops-status"
-        disabled={impersonationStatus()?.active || locked() || (!!draft() && unsent(draft()!))}
-        onClick={() => props.onStatus()}>Ask for status</Button>
-    </Show>}
     text={draft()?.text ?? ""} sending={locked()} error={draft()?.error}
     readOnly={impersonationStatus()?.active}
     onEscape={props.onEscape}

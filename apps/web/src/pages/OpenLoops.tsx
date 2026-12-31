@@ -13,7 +13,7 @@ import { createAgents } from "./open-loops/agents";
 import { createNewTask } from "./open-loops/new-task";
 import { Message } from "./open-loops/Message";
 import { ReplyBox } from "./open-loops/ReplyBox";
-import { Avatar, Composer, count, Exchange, Links, Place, span, stored, DropForm } from "./open-loops/parts";
+import { Avatar, Composer, count, Exchange, Links, Place, span, DropForm } from "./open-loops/parts";
 import { FullItem } from "./open-loops/FullItem";
 import { AwayNote } from "./open-loops/AwayNote";
 import { useIsPhone } from "../lib/viewport";
@@ -94,8 +94,6 @@ function Skeleton() {
 function Page() {
   const isPhone = useIsPhone();
   const agents = createAgents();
-  // Here, so that a reopened item and a failed send can open the group.
-  const [stillOpen, setStillOpen] = createSignal(false);
   // An undone close gives the focus to Back of the full-screen item, else to its row.
   const state = createOpenLoops({ full: isPhone, restored: (id) => {
     const page = document.querySelector(".open-loops");
@@ -103,7 +101,7 @@ function Page() {
     const target = page.querySelector<HTMLButtonElement>(".open-loops-back")
       ?? entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row");
     target?.focus();
-  }, showQuiet: () => setStillOpen(true), answered: agents.answered, unlinked: agents.unlinked });
+  }, answered: agents.answered, unlinked: agents.unlinked });
   const full = () => isPhone() && !!state.openItem();
   const task = createNewTask(agents, state);
   let page!: HTMLDivElement;
@@ -188,8 +186,7 @@ function Page() {
       <Show when={full()} fallback={message()}>
         <FullItem state={state} agents={agents} message={message()} onBack={() => goBack(state, page)}
           onClose={(item) => void close(state, item, page)}
-          onSend={(item) => void reply(state, item, page)}
-          onStatus={(item) => void askStatus(state, item, page)} />
+          onSend={(item) => void reply(state, item, page)} />
       </Show>
       <div class="open-loops-column">
         <header class="open-loops-head">
@@ -230,8 +227,7 @@ function Page() {
           <Waiting state={state} agents={agents} />
           <Replies state={state} agents={agents} />
           <Working state={state} />
-          <StillOpen state={state} agents={agents} open={stillOpen()} onOpen={setStillOpen} />
-          <ClosedByAgents state={state} onReopen={(item) => void reopen(state, item, page, () => setStillOpen(true))} />
+          <ClosedByAgents state={state} onReopen={(item) => void reopen(state, item, page)} />
           <p class="open-loops-keys">
             <span><kbd>J</kbd><kbd>K</kbd>Move</span>
             <span><kbd>↵</kbd>Open</span>
@@ -248,12 +244,8 @@ function Page() {
 function Detail(props: { state: State; agents: Agents; item: OpenLoop }) {
   const page = () => document.querySelector<HTMLElement>(".open-loops")!;
   return <div class="open-loops-detail">
-    <Show when={props.item.place.kind === "memory" && props.state.isQuiet(props.item.id)}>
-      <p class="open-loops-memory">From {props.item.agent.name}’s memory, {stored(props.item, props.state.now())}</p>
-    </Show>
     <Exchange state={props.state} item={props.item} />
     <Composer state={props.state} agents={props.agents} item={props.item}
-      onStatus={() => void askStatus(props.state, props.item, page())}
       onEscape={() => {
         const row = entry(page(), props.item.id)!.querySelector<HTMLButtonElement>(".open-loops-row")!;
         row.focus();
@@ -312,11 +304,8 @@ function goBack(state: State, page: HTMLElement) {
   state.toggle(item);
   if (button?.isConnected) button.focus({ preventScroll: true });
   else if (button) focusAfter(page, before, button, { preventScroll: true });
-  // A row below "Show more", or in a closed group: the button that shows it.
-  else {
-    const hidden = state.isQuiet(item.id) ? ".open-loops-group.still" : ".open-loops-more";
-    page.querySelector<HTMLButtonElement>(hidden)?.focus({ preventScroll: true });
-  }
+  // A row below "Show more": the button that shows it.
+  else page.querySelector<HTMLButtonElement>(".open-loops-more")?.focus({ preventScroll: true });
 }
 
 const entry = (page: Element, id: string) =>
@@ -330,14 +319,11 @@ const close = async (state: State, item: OpenLoop, page: HTMLElement) =>
 const reply = async (state: State, item: OpenLoop, page: HTMLElement) =>
   leaveRow(state, await state.send(item), item, page);
 
-const askStatus = async (state: State, item: OpenLoop, page: HTMLElement) =>
-  leaveRow(state, await state.askStatus(item), item, page);
-
 /**
  * Reopen one item of **Closed by agents**. The row that opens gets the focus, as a row that the user opens.
  * With no such row, the focus goes to the next Reopen button, else to the group row, else to the row above.
  */
-async function reopen(state: State, item: ClosedLoop, page: HTMLElement, showQuiet: () => void) {
+async function reopen(state: State, item: ClosedLoop, page: HTMLElement) {
   // By ID: two items can have the same text.
   const rows = () => [...page.querySelectorAll<HTMLElement>(".open-loops-closed li")];
   const ids = rows().map((row) => row.dataset.id);
@@ -346,7 +332,6 @@ async function reopen(state: State, item: ClosedLoop, page: HTMLElement, showQui
   const done = await state.reopen(item);
   if (!done || !page.isConnected) return;
   if (done.opened !== undefined) {
-    if (state.isQuiet(done.opened)) showQuiet();
     // The full-screen item takes the focus itself.
     if (!phone()) focusOpen(page, done.opened);
     return;
@@ -396,7 +381,6 @@ function collapse(element: () => HTMLElement, leaving: () => boolean) {
 
 function Row(props: { state: State; agents: Agents; section: Section; id: string }) {
   const isPhone = useIsPhone();
-  const quiet = () => props.section === "quiet";
   return <Show when={props.state.item(props.id)}>{(item) => {
     let element!: HTMLLIElement;
     // At phone width, the open item is full screen and its row stays closed: the list keeps its height.
@@ -416,42 +400,28 @@ function Row(props: { state: State; agents: Agents; section: Section; id: string
     collapse(() => element, () => going()?.phase === "collapse" && !props.state.collapses(props.section));
     return <li ref={element} class="open-loops-item" data-id={props.id}
       classList={{ open: expanded() }}>
-      <div class="open-loops-entry" classList={{ quiet: quiet(), done: !!going() && going()!.phase !== "held" }}>
+      <div class="open-loops-entry" classList={{ done: !!going() && going()!.phase !== "held" }}>
       <button type="button" class="open-loops-circle" title={props.state.closeWord(item())}
         aria-label={`${props.state.closeWord(item())}: ${item().text}`}
         onClick={(event) => void close(props.state, item(), event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
         <span><Icon name="check" size={11} aria-hidden="true" /></span>
       </button>
-      <button type="button" class="open-loops-row" classList={{ "open-loops-quiet": quiet() }}
+      <button type="button" class="open-loops-row"
         aria-expanded={expanded()} onClick={(event) => press(props.state, item(), event.currentTarget)}>
-        <Show when={!quiet()} fallback={<>
-          <span class="open-loops-say">{item().text}</span>
-          <Show when={!word()} fallback={<span class="open-loops-when open-loops-word" classList={{ unsent: !going() }}>{word()}</span>}>
-          <span class="open-loops-when">
-            <Show when={!isPhone()}>
-              <span>{item().place.kind === "memory" ? "memory" : item().type === "loop" ? "loop" : "thread"}</span>
-            </Show>
-            <Avatar agent={item().agent} size={18} />
-            <span class="open-loops-sr">{item().agent.name}</span>
-            <span>{when() || <span class="open-loops-sr">no date</span>}</span>
-          </span>
+        <Avatar agent={item().agent} size={28} />
+        <span class="open-loops-what">
+          <Show when={!head()} fallback={<>
+            <span class="open-loops-say">{item().text}</span>
+            <Place item={item()} name={item().agent.name} />
+          </>}>
+            <span class="open-loops-name">{item().agent.name}</span>
+            <Place item={item()} />
           </Show>
-        </>}>
-          <Avatar agent={item().agent} size={28} />
-          <span class="open-loops-what">
-            <Show when={!head()} fallback={<>
-              <span class="open-loops-say">{item().text}</span>
-              <Place item={item()} name={item().agent.name} />
-            </>}>
-              <span class="open-loops-name">{item().agent.name}</span>
-              <Place item={item()} />
-            </Show>
+        </span>
+        <Show when={!word()} fallback={<span class="open-loops-when open-loops-word" classList={{ unsent: !going() }}>{word()}</span>}>
+          <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>
+            {when() || <span class="open-loops-sr">no date</span>}
           </span>
-          <Show when={!word()} fallback={<span class="open-loops-when open-loops-word" classList={{ unsent: !going() }}>{word()}</span>}>
-            <span class="open-loops-when" classList={{ "open-loops-due": !!item().due }}>
-              {when() || <span class="open-loops-sr">no date</span>}
-            </span>
-          </Show>
         </Show>
       </button>
       </div>
@@ -580,38 +550,6 @@ function ClosedByAgents(props: { state: State; onReopen: (item: ClosedLoop) => v
                 onClick={() => props.onReopen(item())}>Reopen</Button>
             </li>;
           }}</Show>}</For>
-        </ul>
-      </Show>
-    </section>
-  </Show>;
-}
-
-function StillOpen(props: { state: State; agents: Agents; open: boolean; onOpen: (open: boolean) => void }) {
-  const total = () => props.state.quietIds().length;
-  const note = () => {
-    const loops = props.state.quietIds().map((id) => props.state.item(id)!).filter((item) => item.type === "loop");
-    const memory = loops.filter((item) => item.place.kind === "memory").length;
-    const posted = loops.length - memory;
-    const threads = total() - loops.length;
-    return [memory && count(memory, "memory loop"), posted && count(posted, "posted loop"),
-      threads && count(threads, "quiet thread")].filter(Boolean).join(", ");
-  };
-  let section!: HTMLElement;
-  collapse(() => section, () => props.state.collapses("quiet"));
-  return <Show when={total()}>
-    <section ref={section}>
-      <button type="button" class="open-loops-group still" aria-expanded={props.open} onClick={() => {
-        if (props.open) props.state.closeQuiet();
-        props.onOpen(!props.open);
-      }}>
-        <b>Still open</b>
-        <span class="open-loops-count">{total()}</span>
-        <span class="open-loops-note">{note()}</span>
-        <Chevron />
-      </button>
-      <Show when={props.open}>
-        <ul>
-          <For each={props.state.quietIds()}>{(id) => <Row state={props.state} agents={props.agents} section="quiet" id={id} />}</For>
         </ul>
       </Show>
     </section>

@@ -1,7 +1,11 @@
 import { Icon } from "../ui/Icon";
-import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { A } from "@solidjs/router";
+import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { AgentMemory } from "@mage/shared/types";
+import { fetchOpenLoopExchange, setOpenLoopHandled, type OpenLoop } from "../../api/open-loops";
+import { linkLabel } from "../../pages/open-loops/linked";
 import { formatTimestamp } from "../../lib/format";
+import { createSharedLoops } from "./shared-loops";
 import "./styles/durable-side-panel.css";
 
 const groups = [
@@ -12,11 +16,23 @@ const groups = [
 const openGroup = groups.slice(0, 1);
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const shortTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-type Topic = AgentMemory["topics"][number];
+/** A topic of the private memory, or with `loop`, an open loop of a room or a team run. */
+type Topic = AgentMemory["topics"][number] & { loop?: OpenLoop };
 const topicKey = ({ id, title }: Topic) => JSON.stringify([id, title]);
 type Drop = { topic: Topic } & (
   { phase: "confirming" } | { phase: "dropping" | "done" | "collapsing"; index: number }
 );
+
+/** The open row of a room or team run loop: its note and where it is. */
+function LoopNote(props: { loop: OpenLoop }) {
+  const [note, setNote] = createSignal<string>();
+  onMount(() => void fetchOpenLoopExchange(props.loop).then(
+    (exchange) => setNote(exchange.reply?.text ?? ""), () => setNote("The note could not be loaded.")));
+  return <div class="memory-topic-content">
+    <p role={note() === undefined ? "status" : undefined}>{note() ?? "Loading…"}</p>
+    <div class="memory-refs"><A href={props.loop.href}>{linkLabel(props.loop.place)}</A></div>
+  </div>;
+}
 
 export function memoryFraction(gauge?: AgentMemory["gauge"]) {
   return gauge?.ceilingTokens ? Math.max(0, Math.min(1, gauge.inputTokens / gauge.ceilingTokens)) : 0;
@@ -32,7 +48,10 @@ export function MemoryPanel(props: {
   jump(id: string): void;
   openThread(id: string): void;
   dropTopic(id: string, title: string): Promise<void>;
+  /** The agent whose room and team run loops the panel also lists. */
+  loopsOf?: { id: string; gateway?: string };
 }) {
+  const shared = createSharedLoops(() => props.loopsOf, () => props.loading);
   const [expanded, setExpanded] = createSignal<string>();
   const [drop, setDrop] = createSignal<Drop>();
   const [dismissed, setDismissed] = createSignal(new Set<string>());
@@ -51,9 +70,12 @@ export function MemoryPanel(props: {
     return active !== undefined && active.phase !== "confirming";
   };
   const circles = () => Array.from(panel.querySelectorAll<HTMLButtonElement>(".memory-topic-circle"));
-  const openTopics = createMemo(() => props.data?.topics.filter((topic) => topic.kind === "open"
-    && !dismissed().has(topicKey(topic))) ?? []);
-  const openRows = createMemo(() => {
+  const openTopics = createMemo<Topic[]>(() => [
+    ...props.data?.topics.filter((topic) => topic.kind === "open") ?? [],
+    ...shared.loops().map((loop): Topic => ({ id: loop.id, kind: "open", title: loop.text, note: "", refs: [],
+      updatedAt: loop.at ?? null, loop })),
+  ].filter((topic) => !dismissed().has(topicKey(topic))));
+  const openRows = createMemo<Topic[]>(() => {
     const topics = [...openTopics()];
     const active = drop();
     // A refresh can remove the confirmed topic before its feedback finishes.
@@ -82,7 +104,9 @@ export function MemoryPanel(props: {
     const pending = { topic: active.topic, index };
     setDrop({ ...pending, phase: "dropping" });
     try {
-      await props.dropTopic(active.topic.id, active.topic.title);
+      const { id, title, loop } = active.topic;
+      // A room or team run loop closes as on Open loops, for all people who see it.
+      await (loop ? setOpenLoopHandled(loop, true) : props.dropTopic(id, title));
     } catch {
       if (disposed) return;
       batch(() => { setDropError(key); setDrop(undefined); });
@@ -140,6 +164,9 @@ export function MemoryPanel(props: {
       <Show when={props.error}>
         <div class="memory-error" role="status">Memory could not be loaded. <button type="button" onClick={props.retry}>Try again</button></div>
       </Show>
+      <Show when={shared.failed()}>
+        <div class="memory-error" role="status">The loops from rooms and team runs did not load. <button type="button" onClick={shared.reload}>Try again</button></div>
+      </Show>
       <Show when={!props.data && !busy() && props.loading}><p role="status">Loading memory…</p></Show>
       <Show when={props.data}>
         <div class="memory-gauge" classList={{ "memory-full": full() }}>
@@ -153,7 +180,7 @@ export function MemoryPanel(props: {
       </Show>
       <For each={props.data ? groups : busy() ? openGroup : []}>{(group) => {
         const isOpen = group.kind === "open";
-        const rows = createMemo(() => new Map((isOpen ? openRows() : props.data?.topics.filter((topic) => topic.kind === group.kind) ?? [])
+        const rows = createMemo(() => new Map<string, Topic>((isOpen ? openRows() : props.data?.topics.filter((topic) => topic.kind === group.kind) ?? [])
           .map((topic) => [topicKey(topic), topic])));
         const [expandedGroup, setExpandedGroup] = group.kind === "decision" ? [decisions, setDecisions] : [summaries, setSummaries];
         return <div class="memory-group">
@@ -199,6 +226,9 @@ export function MemoryPanel(props: {
                       onClick={() => setExpanded(expanded() === key ? undefined : key)}>
                       <Show when={group.icon}>{(name) => <Icon name={name()} aria-hidden="true" />}</Show>
                       <span title={topic().title}>{topic().title}</span>
+                      <Show when={topic().loop}>{(loop) =>
+                        <span class="memory-topic-place">{loop().place.opens === "room" ? "room" : "team run"}</span>
+                      }</Show>
                       <Show when={!showConfirm() && topic().updatedAt !== null}><time>{shortDate.format(topic().updatedAt!)}</time></Show>
                     </button>
                     <Show when={showConfirm()}>
@@ -213,7 +243,10 @@ export function MemoryPanel(props: {
                       </div>
                     </Show>
                   </div>
-                  <Show when={expanded() === key}>
+                  <Show when={expanded() === key && topic().loop && `${topic().loop!.at}`} keyed>
+                    {(_changed) => <LoopNote loop={topic().loop!} />}
+                  </Show>
+                  <Show when={expanded() === key && !topic().loop}>
                     <div class="memory-topic-content">
                       <p>{topic().note}</p>
                       <Show when={topic().refs[0]}>{(ref) =>

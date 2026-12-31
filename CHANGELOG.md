@@ -25,6 +25,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- Open loops shows only what needs you: waiting questions and loops, new replies, agents at work and **Closed by agents**. The **Still open** group and **Ask for status** are gone. Quiet threads stay open in their agent or room. The Memory panel now also lists the open loops of rooms and team runs, where you can close them. After a **Reopen** of an item with no row, a message says where it is, with a link.
 - A new agent has no preselected model. You pick one on the **New agent** page and in the first agent step of the desktop setup. A saved draft keeps its model. The model list has no `default` field and no **Default** tag.
 - Mage tests a pasted API key with the cheapest paid model of the provider, and tries the next model if that one fails. A reply without text now passes.
 - **⚠ BREAKING** You pick the fast and the strong model of each provider for subagents on the Subagents page. Mage has no built-in picks now. Existing gateways lose their fast and strong labels until someone sets them. There is no migration. The picks are in `extensions.subagents.modelPicks`.

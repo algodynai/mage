@@ -290,6 +290,37 @@ An extension can also save its own per-agent config. It calls `ctx.updateAgentEx
 
 An extension can also set and remove variables in the agent `.env` with `ctx.updateAgentEnv?(agentId, { set, remove })`, for a secret that a config file refers to as `${NAME}`. Names must start with the extension id in upper case plus `_` (`MCP_` for `mcp`). The host writes the `.env` (mode 0600) under the agent lock and signals the env change, so the agent's Durable sandbox containers restart. The hook is absent on older gateways.
 
+## Private threads
+
+An extension can own a private Durable thread for a person.
+
+```ts
+const threadId = await ctx.createPrivateThread!(agentId, owner, { title: "Orchard", hiddenFromSidebar: true });
+await ctx.submitExtensionInput!({ agentId, owner, target: { threadId }, label: "Orchard", requestId: "orchard:1", text: "Start." });
+const page = await ctx.readPrivateThreadHistory!(agentId, owner, threadId, { limit: 50 });
+```
+
+`owner` is the account ID, or `local` on a single-user gateway. Both calls wait for the Durable connection, so do not await them inside `start`.
+
+`createPrivateThread` returns a new thread on each call. Keep the ID. The ID has no `thread:` prefix. The title is the first line, 80 characters at most. It must not be empty. The call rejects when the person cannot use the agent in Durable mode.
+
+`readPrivateThreadHistory` returns the newest messages before `before` (exclusive), oldest first. The default `limit` is 50 and the maximum is 200. When older messages exist, the page has `before`. Pass it to get the next page.
+
+- A message has `id`, `role`, `text` and `timestamp`. A user message has `sender`. Subagent reports are user messages. Events and context that only the model sees are not in the page.
+- `includeToolDetails: true` adds `toolCalls` to assistant messages.
+- An extension reads only the threads that it created. An unknown or deleted thread, a thread of another person or extension, and lost access to the agent all give `Thread not found`.
+- The calling agent does not matter. A tool in a chat with agent A can read a thread of agent B for the same person.
+
+### Hidden threads
+
+With `hiddenFromSidebar: true`, the thread is in none of these: the thread list and tabs, the sidebar activity, automatic Open loops items and the question check, chat search, `session_history` from another conversation, and the read-only list after Durable mode is off. The owner still opens, reads, renames and writes it by ID. The agent cannot close it with `thread_close`. Without the flag, the thread is a normal thread.
+
+A closed or deleted thread sends `submitExtensionInput` to Main. Older gateway releases ignore the hidden flag.
+
+### Know the thread of a run
+
+In a private thread, `context.run.sessionId` in `getSystemPromptContributions` and `getAgentTools`, and `context.sessionId` in a tool's `execute`, are `thread:<threadId>`. In Main the value is `durable-main`. Compare it with the IDs that you stored. The gateway does not filter hooks by owner.
+
 ## Multi-user mode
 
 To turn it on from a single-user gateway, use **Set up** under **Settings → Features → Access**. It writes `extensions.multiUser`, keeps the secrets in `$MAGE_HOME/.env` and needs no restart. In the Mac app, setup with Google also saves `gateway.port`, and the app does not move the gateway to another port. See [multi-user setup](../packages/extensions/multi-user/README.md#set-up-from-settings).

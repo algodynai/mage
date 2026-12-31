@@ -19,7 +19,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
-  type InTurnMode, type ExtensionInput, type ExtensionInputResult, type SubagentReportInput, type SubagentReportResult, type FeedHit,
+  type InTurnMode, type ExtensionInput, type ExtensionInputResult, type PrivateThreadOptions, type PrivateThreadHistory, type PrivateThreadHistoryOptions, type SubagentReportInput, type SubagentReportResult, type FeedHit,
 } from "@mage/shared";
 import { getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
@@ -709,6 +709,41 @@ export class DurableHost {
 
   submitExtensionInput(input: ExtensionInput): Promise<ExtensionInputResult> {
     return this.submitTargetedWebInput(input);
+  }
+
+  async createExtensionThread(extensionId: string, owner: string, { title, hiddenFromSidebar }: PrivateThreadOptions) {
+    const clean = firstLine(title, 80);
+    if (!clean) throw new ThreadError(400, "Thread title is required");
+    const { id } = await this.createOwnedThread(owner, { title: clean, ownerExtension: extensionId, hidden: hiddenFromSidebar });
+    return id;
+  }
+
+  /** The caller need not be this agent: the check is on the owner and on the owner's access to it. */
+  async readExtensionThreadHistory(
+    extensionId: string, owner: string, threadId: string,
+    { limit = 50, before, includeToolDetails }: PrivateThreadHistoryOptions = {},
+  ): Promise<PrivateThreadHistory> {
+    // The bounds of the chat feed route.
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new ThreadError(400, "History limit must be between 1 and 200");
+    const thread = await this.requireThread(owner, threadId);
+    if (thread.ownerExtension !== extensionId) throw new ThreadError(404, "Thread not found");
+    const { items, detail } = await this.historyFeed(await this.threadConversation(thread));
+    const messages = threadMessages(thread, items);
+    const end = before === undefined ? messages.length : messages.findIndex(({ id }) => id === before);
+    if (end < 0) throw new ThreadError(400, "Invalid history cursor");
+    const start = Math.max(0, end - limit);
+    const page = messages.slice(start, end);
+    return {
+      messages: page.map((item) => {
+        const toolCalls = includeToolDetails && item.role === "assistant" ? detail?.(item.id)?.toolCalls : undefined;
+        return {
+          id: item.id, role: item.role, text: item.text, timestamp: item.timestamp,
+          ...(item.role === "user" && { sender: item.sender }),
+          ...(toolCalls?.length && { toolCalls }),
+        };
+      }),
+      ...(start > 0 && { before: page[0]!.id }),
+    };
   }
 
   private async submitTargetedWebInput(
@@ -1775,11 +1810,11 @@ export class DurableHost {
   }
 
   private async createOwnedThread(
-    owner: string, options: { messageId?: string; title?: string; dashboardId?: string }, seed?: string,
+    owner: string, options: { messageId?: string; title?: string; dashboardId?: string; ownerExtension?: string; hidden?: boolean }, seed?: string,
     id: string = randomUUID(),
   ) {
     if (!await this.mayReadFeed(owner, owner)) throw new ThreadError(404, "Agent not found");
-    const { title, dashboardId, messageId } = options;
+    const { title, dashboardId, messageId, ownerExtension, hidden } = options;
     const main = messageId === undefined ? undefined : await this.mainFor(owner);
     const fork = main && messageId !== undefined ? await this.feed.forkPoint(main, messageId) : undefined;
     const forkedAt = fork?.at;
@@ -1789,6 +1824,8 @@ export class DurableHost {
       summary: { preview: threadPreview(fork?.text ?? "") },
       ...(title !== undefined && { title }),
       ...(dashboardId !== undefined && { dashboardId }),
+      ...(ownerExtension !== undefined && { ownerExtension }),
+      ...(hidden && { hidden }),
       ...(forkedAt !== undefined && { forkedAt, forkedFrom: messageId! }),
     };
     let tabOrder = metadata.createdAt;
@@ -1924,6 +1961,11 @@ export class DurableHost {
     return Object.fromEntries(Object.entries(map?.threads ?? {}).filter(([, thread]) => isPrivateThread(thread, owner)));
   }
 
+  /** The threads of `threadsFor` that a list can show. A read by ID and `quiescent` take all of them. */
+  private async listableThreads(owner: string) {
+    return Object.fromEntries(Object.entries(await this.threadsFor(owner)).filter(([, thread]) => !thread.hidden));
+  }
+
   private async describeThread(id: string, thread: ThreadRecord) {
     return describeThread(id, thread, thread.summary ?? (await this.readSummary(thread)).summary);
   }
@@ -1946,7 +1988,7 @@ export class DurableHost {
 
   async listThreads(owner: string) {
     if (!await this.mayReadFeed(owner, owner)) throw new ThreadError(404, "Agent not found");
-    const threads = await this.threadsFor(owner);
+    const threads = await this.listableThreads(owner);
     const built = await Promise.all(Object.entries(threads).filter(([, thread]) => !thread.summary)
       .map(async ([id, thread]) => ({ id, thread, ...await this.readSummary(thread) })));
     if (built.length) await this.saveSummaries(built);
@@ -2020,6 +2062,8 @@ export class DurableHost {
     try {
       if (id === DURABLE_MAIN_SESSION_ID || id === "main") throw new ThreadError(400, "Main cannot be closed");
       const thread = await this.requireThread(owner, id);
+      // No list shows it: a close would send the next wake-up to Main unseen.
+      if (thread.hidden) throw new ThreadError(409, "An extension manages this thread. You cannot close it.");
       const { title } = await this.describeThread(id, thread);
       if (thread.closed) {
         // A close that stopped half way has no note yet. The same steps complete it.
@@ -2992,7 +3036,7 @@ export class DurableHost {
     if (!notify) return;
     const threadId = this.threadIds.get(conversation.id) ?? null;
     const thread = threadId === null ? undefined : (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
-    if (threadId === null ? (await this.mainFor(userId))?.id !== conversation.id : !isPrivateThread(thread, userId)) return;
+    if (threadId === null ? (await this.mainFor(userId))?.id !== conversation.id : !isPrivateThread(thread, userId) || thread.hidden) return;
     notify({
       userId, threadId,
       replyKey: JSON.stringify([this.agent.id, conversation.id, answer]),
@@ -3500,11 +3544,11 @@ export class DurableHost {
     return !busy && await this.deliveries.settledFor(owner);
   }
 
-  /** Main and each open private thread. With `only`, that one conversation, also when it is a closed thread. */
+  /** Main and each open listed thread. With `only`, that one conversation, also when it is a closed or hidden thread. */
   private async conversationActivity(owner: string, only?: string | null) {
     if (!await this.mayReadFeed(owner, owner)) return;
     const main = only ? undefined : await this.mainFor(owner);
-    const threads = only === null ? [] : Object.entries(await this.threadsFor(owner))
+    const threads = only === null ? [] : Object.entries(await (only === undefined ? this.listableThreads(owner) : this.threadsFor(owner)))
       .filter(([id, thread]) => only === undefined ? !thread.closed : id === only);
     const [mainActivity, threadActivities] = await Promise.all([
       this.feed.activity(main),
@@ -3863,6 +3907,8 @@ export class DurableHost {
       read: () => this.historyFeed(main),
     }];
     for (const [id, record] of Object.entries(threads)) {
+      // A hidden thread is readable only from inside it.
+      if (record.hidden && record.conversationId !== caller) continue;
       audience.push({
         ref: threadRef(id),
         current: record.conversationId === caller,
@@ -3930,14 +3976,14 @@ export class DurableHost {
     return { hits: conversation && query.trim() ? feedSearch((await this.feed.read(conversation)).records, query, limit) : [] };
   }
 
-  /** Matches in the Main chat and in each private thread of the owner, open or closed. */
+  /** Matches in the Main chat and in each listed thread of the owner, open or closed. */
   async chatSearch(owner: string, principal: string, query: string, limit: number, signal?: AbortSignal) {
     if (!await this.mayReadFeed(owner, principal) || signal?.aborted) return [];
     const main = await this.mainFor(owner);
     const hits: (FeedHit & { threadId?: string; threadTitle?: string })[] = main
       ? feedSearch((await this.feed.read(main)).records, query, limit) : [];
     if (signal?.aborted) return hits;
-    for (const [threadId, thread] of Object.entries(await this.threadsFor(owner))) {
+    for (const [threadId, thread] of Object.entries(await this.listableThreads(owner))) {
       // The store reads are synchronous under their promises. Give an abort a turn.
       await setImmediate();
       if (signal?.aborted) break;
@@ -3986,7 +4032,7 @@ export class DurableHost {
     return this.projectHistory(conversation, sessionId, view, limit, before, false);
   }
 
-  /** One read-only row for the owner's Main and one per private thread, for the old sidebar. Chats without messages are left out. */
+  /** One read-only row for the owner's Main and one per listed thread, for the old sidebar. Chats without messages are left out. */
   async readOnlyChats(owner: string) {
     const rows: ReadOnlyChat[] = [];
     const add = (sessionId: string, title: string, items: readonly FeedItem[], createdAt?: number) => {
@@ -4000,7 +4046,7 @@ export class DurableHost {
     };
     const main = await this.mainFor(owner);
     if (main) add(DURABLE_MAIN_SESSION_ID, "Durable chat (read-only)", feedItems((await this.feed.read(main)).records));
-    for (const [id, thread] of Object.entries(await this.threadsFor(owner))) {
+    for (const [id, thread] of Object.entries(await this.listableThreads(owner))) {
       const items = feedItems((await this.feed.read(await this.threadConversation(thread))).records);
       add(threadRef(id), `${describeThread(id, thread, summarizeThread(thread, items)).title} (Durable thread, read-only)`, items, thread.createdAt);
     }

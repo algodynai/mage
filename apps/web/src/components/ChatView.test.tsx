@@ -4791,6 +4791,43 @@ describe("ChatView abort handling", () => {
     return { container, post, composer: getByRole(container, "textbox") as HTMLTextAreaElement };
   }
 
+  it("saves no focus for a thread that the thread list does not have", async () => {
+    await seedDurableMode(true);
+    fetchAgentMock.mockImplementation(async (id: string) => ({ id, name: "Orchard", durable: true }));
+    routeState.agentId = "agent-1";
+    // A hidden thread of an extension, opened by its link.
+    routeState.thread = "pears";
+    navigateMock.mockImplementation((path: string) => {
+      routeState.thread = new URL(path, "http://localhost").searchParams.get("thread") ?? undefined;
+      setRouteVersion((version) => version + 1);
+    });
+    const focus: unknown[] = [];
+    let listThreads!: () => void;
+    const listed = new Promise<void>((resolve) => { listThreads = resolve; });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/relay/device-links") return Response.json([]);
+      if (url.endsWith("/threads")) {
+        await listed;
+        return Response.json([{ id: "glaze", title: "Glaze", closed: false, generation: 1, lastActivityAt: 2 }]);
+      }
+      if (url === "/api/me/agent-focus" && init?.method === "PUT") {
+        focus.push(JSON.parse(String(init.body)));
+        return Response.json({ ok: true });
+      }
+      return Response.json(feedWindow([]));
+    });
+    const { container } = renderView();
+    await waitFor(() => expect(getByRole(container, "textbox")).toBeTruthy());
+    expect(focus).toEqual([]);
+    listThreads();
+    await waitFor(() => expect(getByRole(container, "tab", { name: "Glaze" })).toBeTruthy());
+    expect(focus).toEqual([]);
+
+    getByRole(container, "tab", { name: "Glaze" }).click();
+    await waitFor(() => expect(focus).toEqual([{ agentId: "agent-1", thread: "glaze" }]));
+  });
+
   it.each([
     { agentId: "agent-1", gateway: undefined },
     { agentId: "agent-1@studio", gateway: "studio" },

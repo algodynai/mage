@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ChannelInput, ExtensionContext } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { durableStorePath } from "../durable/store-path.js";
+import { bindExtensionContext } from "../extensions/context.js";
 import { MemoryDoc } from "../durable/memory.js";
 import { MainMap } from "../durable/state.js";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
@@ -671,3 +672,41 @@ it("never gives a memory loop to a person who cannot open its conversation", asy
     await gateway.close();
   }
 }, 90_000);
+
+it("lists no reply, run or quiet item for a hidden thread of an extension", async () => {
+  const tool = barrier();
+  let context!: ExtensionContext;
+  const gateway = await startDurableTestGateway({
+    fixture: tool.fixture, startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); },
+  });
+  try {
+    // The first list read sets the baseline.
+    expect(await loops(gateway)).toEqual([]);
+    const shown = await context.createPrivateThread!("pilot", "local", { title: "Nursery" });
+    await ask(gateway, "Count the beds.", "Three beds.", shown);
+    const hidden = await context.createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });
+    await ask(gateway, "Check the pears.", "The pears are ripe.", hidden);
+
+    const items = await vi.waitFor(async () => {
+      const items = await loops(gateway);
+      expect(summary(items)).toEqual([["new", "thread", "Three beds.", "/chat/pilot?thread=" + shown]]);
+      return items;
+    });
+    // Read, both threads are quiet. Only the listed one is an item.
+    await markSeen(gateway, items[0]!);
+    expect(summary(await loops(gateway))).toEqual([["quiet", "thread", "Nursery", "/chat/pilot?thread=" + shown]]);
+
+    gateway.script({ tool: "hold_orchard" }, "The kiln is cold.");
+    expect((await gateway.postMessage("local", "Check the kiln.", { clientSendId: "kiln", sessionId: "thread:" + hidden })).status).toBe(202);
+    await vi.waitFor(async () => expect((await call(gateway, "local", "/api/agents/pilot/feed?thread=" + hidden)).live).not.toBeNull());
+    expect(summary(await loops(gateway))).toEqual([["quiet", "thread", "Nursery", "/chat/pilot?thread=" + shown]]);
+    expect((await call(gateway, "local", "/api/me/agent-activity")).agents.pilot).toMatchObject({ running: false, working: { main: false, threads: [] } });
+    tool.release();
+    await vi.waitFor(async () => expect((await call(gateway, "local", "/api/agents/pilot/feed?thread=" + hidden)).live).toBeNull());
+    await gateway.restart();
+    expect(summary(await loops(gateway))).toEqual([["quiet", "thread", "Nursery", "/chat/pilot?thread=" + shown]]);
+  } finally {
+    tool.release();
+    await gateway.close();
+  }
+}, 40_000);

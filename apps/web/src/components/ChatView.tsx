@@ -410,10 +410,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   onCleanup(() => document.removeEventListener("visibilitychange", updateFocusVisibility));
   createEffect(() => {
     if (!durableMain() || threads.draftActive() || !focusVisible() || impersonationStatus()?.active) return;
-    saveAgentFocus(params.agentId, threadId() ?? null);
-  });
-  createEffect(() => {
-    if (!durableMain() || threads.draftActive() || !focusVisible() || impersonationStatus()?.active) return;
     const current = feed();
     if (current?.status() === "ready" && !current.live()) markAgentRead(params.agentId, current.items(), threadId());
   });
@@ -766,6 +762,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       return { ...current, data: { ...current.data, topics } };
     });
     if (panels.isOpen("memory")) void refreshMemory();
+  });
+  // A thread that the list does not have, as a hidden thread of an extension, leaves the earlier focus.
+  const focusListed = createMemo(() => !threadId() || threads.items().some((thread) => thread.id === threadId()));
+  createEffect(() => {
+    if (!durableMain() || threads.draftActive() || !focusVisible() || impersonationStatus()?.active || !focusListed()) return;
+    saveAgentFocus(params.agentId, threadId() ?? null);
   });
   createEffect(on(() => params.agentId, () => panels.close(), { defer: true }));
   const [suggestions] = createResource(

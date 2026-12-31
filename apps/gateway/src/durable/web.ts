@@ -16,6 +16,7 @@ import { MaintenancePause } from "../durable-mode/maintenance.js";
 import { setOpenLoopHost } from "../durable-mode/open-loop-post.js";
 import { audienceQuestions, Questions } from "../durable-mode/questions.js";
 import { registerDurableDrain } from "../durable-mode/flip.js";
+import { ThreadError } from "./contract.js";
 import { ProducerPins } from "../durable-mode/producer-pins.js";
 import { logError } from "../logging.js";
 import type { OpsMetrics } from "../server/ops-metrics.js";
@@ -225,6 +226,23 @@ export class DurableWeb {
       } finally {
         release();
       }
+    });
+    channels.connectPrivateThreads({
+      createPrivateThread: async (extensionId, agentId, owner, options) => {
+        const release = await ingressFence.enter(owner);
+        try {
+          const agent = await this.backgroundAgent(agentId, owner);
+          if (!agent) throw new ThreadError(404, "Agent not found");
+          return await (await this.host(agent)).createExtensionThread(extensionId, owner, options);
+        } finally {
+          release();
+        }
+      },
+      readPrivateThreadHistory: async (extensionId, agentId, owner, threadId, options) => {
+        const agent = await this.backgroundAgent(agentId, owner);
+        if (!agent) throw new ThreadError(404, "Thread not found");
+        return (await this.host(agent)).readExtensionThreadHistory(extensionId, owner, threadId, options);
+      },
     });
     channels.connectJobTick(async (input) => {
       // A tick runs until its child settles, so its section ends at admission, not here.

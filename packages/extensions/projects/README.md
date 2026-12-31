@@ -30,6 +30,10 @@ In the project's thread, `project` is optional. A rule is one line of at most 50
 
 A sandboxed agent cannot be the lead yet.
 
+## Sidebar
+
+Each active project is one row in the sidebar, with the type "Project". A click opens the chat of the project. The row shows the last message, the unread state and the work, also while only workers run. Rename it (1 to 120 characters) or archive it from the row. An archive keeps the files and the thread. To bring a project back, ask an agent (`project_archive` with `archived: false`). The owner rules above also apply here. A project has no row when you cannot use its lead agent, but `project_list` still shows it.
+
 ## Project Lead
 
 The default lead is the agent `project-lead`, created when Projects is on with the model of an existing agent. It is a normal agent: change its model and connections in its settings. On a multi-user gateway it is Private and needs a superadmin; other admins get access through a team. A deleted Project Lead is not created again: restore it, or choose another lead.

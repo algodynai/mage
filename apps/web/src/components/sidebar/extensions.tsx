@@ -49,7 +49,7 @@ export function extensionSource(props: {
       const item = () => found().item;
       const type = () => found().extension.types.find(({ id }) => id === item().type);
       const target = () => ({ gateway: found().extension.gateway, extension: found().extension.id, type: item().type, id: item().id });
-      const href = () => extensionItemHref(found().extension.id, item().type, item().id, found().extension.gateway);
+      const href = () => extensionItemHref(found().extension.id, item(), found().extension.gateway);
       return {
         key,
         get face() { return { icon: iconName(type()?.icon) }; },

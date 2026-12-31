@@ -124,6 +124,7 @@ function reportActiveWork(options: RuntimeOptions): void {
         id: run.runId,
         label: run.label,
         ...(run.agentId ? { agentId: run.agentId } : {}),
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
         startedAt: run.startedAt,
       }))
   );
@@ -157,7 +158,7 @@ const activePiRuns = new Map<string, {
   /** Resolves when the session takes messages, or with nothing when the run ends first. */
   steer: Promise<PiSteer | undefined>;
 }>();
-const liveRunsById = new Map<string, Omit<LiveSubagentRunSummary, "cli"> & RunScope & { cli?: SubagentRuntimeCli; dataDir: string }>();
+const liveRunsById = new Map<string, Omit<LiveSubagentRunSummary, "cli"> & RunScope & { cli?: SubagentRuntimeCli; sessionId?: string; dataDir: string }>();
 // One cohesive keyed serializer for every mutation. Reservation keys
 // (`start:…`, config paths) and per-run mutation keys (`run:…`) share this
 // single queue implementation so session-ID writes, interrupt, and exit
@@ -1323,6 +1324,7 @@ async function beginAttempt(
     cli: config.cli,
     owner: config.owner ?? "local",
     agentId: config.agentId,
+    sessionId: config.sessionId,
     dataDir: path.resolve(options.dataDir),
     cwd: config.cwd,
     status: "starting",

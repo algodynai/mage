@@ -1,9 +1,14 @@
 import { Hono, type Context } from "hono";
 import { ExtensionSidebarSchema, getUserFacingErrorMessage, isExtensionPageUrl, type Extension, type GatewayConfig } from "@mage/shared";
 import { z } from "zod";
+import { getAgent } from "../config/index.js";
 import { envLimit } from "../config/limits.js";
+import { agentReadState, listSeenAt } from "../durable-mode/agent-read-store.js";
+import { unreadReply } from "../durable-mode/unread.js";
+import type { DurableWeb } from "../durable/web.js";
 import type { SidebarKind } from "../durable-mode/sidebar-arrangement-routes.js";
 import { logError, logWarn } from "../logging.js";
+import { addGatewaySuffix, isSupportedRemoteAgentId } from "../relay/agent-id.js";
 import { linkFingerprint } from "../relay/dashboard-view-snapshots.js";
 import { mayUseLinks } from "../relay/link-trust.js";
 import { fetchRemote, isSafeRemotePath, listTimeoutMs } from "../relay/remote.js";
@@ -20,6 +25,14 @@ const actionSchema = z.union([
   z.object({ ...target, rename: z.string().trim().min(1) }).strict(),
   z.object({ ...target, action: z.string().min(1) }).strict(),
 ]);
+
+/** The gateway adds `reply` to a thread item. A linked gateway sends it, and an extension cannot set it. */
+const AnswerSchema = ExtensionSidebarSchema.extend({
+  items: z.array(ExtensionSidebarSchema.shape.items.element.extend({
+    reply: z.object({ startedAt: z.number(), finishedAt: z.number() }).optional(),
+  })),
+});
+type Item = z.infer<typeof AnswerSchema>["items"][number];
 
 class TooSlow extends Error {}
 
@@ -68,7 +81,7 @@ const itemKey = (...parts: string[]) => ["ext", ...parts.map(encodeURIComponent)
 
 /** One answer of an extension, local or linked, after the checks. */
 function checkAnswer(id: string, name: string, gateway: string, answer: unknown) {
-  const { types, entries = [], items } = ExtensionSidebarSchema.parse(answer);
+  const { types, entries = [], items } = AnswerSchema.parse(answer);
   function drop(reason: string, fields: Record<string, string>) {
     logWarn(`[extensions] "${id}" sidebar: dropped ${reason}`, { extensionId: id, ...(gateway && { gateway }), ...fields });
     return false;
@@ -78,12 +91,25 @@ function checkAnswer(id: string, name: string, gateway: string, answer: unknown)
   const inPages = ({ path }: { path: string }) =>
     (isExtensionPageUrl(path, id) && !/[?#]/.test(path) && (!gateway || (path.length <= 2048 && isSafeRemotePath(path))))
     || drop("a wrong path", { path });
+  const opensOne = (item: Item) => (item.path === undefined) !== (item.thread === undefined)
+    || drop("an item that needs exactly one of path and thread", { id: item.id });
+  /** A linked item of a thread gets the name of its agent here. */
+  function named(item: Item): Item[] {
+    const { thread } = item;
+    if (!thread || !gateway) return [thread ? item : { ...item, reply: undefined }];
+    const agentId = addGatewaySuffix(thread.agentId, gateway);
+    if (isSupportedRemoteAgentId(thread.agentId) && !getAgent(agentId)) return [{ ...item, thread: { ...thread, agentId } }];
+    drop("an item with a wrong agent", { agentId: thread.agentId });
+    return [];
+  }
   const declared = new Set(types.map((type) => type.id));
   const seen = new Set<string>();
   return {
     id, name, status: "ok" as const, types,
     entries: entries.filter(inPages),
-    items: items.filter(inPages)
+    items: items.filter(opensOne)
+      .filter(({ path }) => path === undefined || inPages({ path }))
+      .flatMap(named)
       .filter(({ type }) => declared.has(type) || drop("an item of an unknown type", { type }))
       .map((item) => ({ ...item, key: itemKey(gateway, id, item.type, item.id) }))
       .filter(({ key }) => (!seen.has(key) && !!seen.add(key)) || drop("a repeated item", { key })),
@@ -153,6 +179,7 @@ export function createSidebarExtensions(deps: {
   getConfig(): GatewayConfig;
   getUserId(c: Context): Promise<string | undefined>;
   isMultiUser(): boolean;
+  dataDir: string;
 }): { routes: Hono; kind: SidebarKind } {
   const routes = new Hono();
   /**
@@ -178,9 +205,44 @@ export function createSidebarExtensions(deps: {
     return runtime.getLoadedExtensions().filter((extension) => extension.getSidebar && runtime.isEnabled(extension.id, config));
   }
 
-  async function ask(extension: Extension, userId: string) {
+  const durableWeb = (c: Context) => (c.env as { durableWeb?: DurableWeb } | undefined)?.durableWeb;
+
+  /** Fills in each local item of a thread. An item whose thread the person cannot open is dropped. */
+  async function withThreads(c: Context, extensionId: string, userId: string, items: (Item & { key: string })[]) {
+    if (!items.some(({ thread }) => thread)) return items;
+    const reader = await deps.getUserId(c);
+    const read = await agentReadState(deps.dataDir, reader, undefined, { threads: true });
+    const filled = await Promise.all(items.map(async (item) => {
+      const { thread } = item;
+      if (!thread) return [item];
+      try {
+        const web = durableWeb(c);
+        if (!web) throw new Error("Durable mode is not available");
+        const found = await web.extensionThread(extensionId, thread.agentId, userId, thread.id);
+        const { excerpt, ownExcerpt }: { excerpt?: string; ownExcerpt?: true } = found.lastMessage;
+        const reply = found.finishedReply;
+        return [{
+          ...item,
+          lastMessage: excerpt && `${ownExcerpt ? "You" : thread.role ?? found.agentName}: ${excerpt}`,
+          activityAt: found.lastActivityAt,
+          unread: unreadReply(found, listSeenAt(read, thread.agentId, thread.id)),
+          working: found.working,
+          reply: reply && { startedAt: reply.startedAt, finishedAt: reply.at },
+        }];
+      } catch (error) {
+        logWarn(`[extensions] "${extensionId}" sidebar: dropped an item with a thread that cannot be opened`, {
+          extensionId, id: item.id, reason: thrownBy(error).error.message,
+        });
+        return [];
+      }
+    }));
+    return filled.flat();
+  }
+
+  async function ask(c: Context, extension: Extension, userId: string) {
     try {
-      const answer = await checked(extension, userId);
+      const listed = await checked(extension, userId);
+      const answer = { ...listed, items: await withThreads(c, extension.id, userId, listed.items) };
       remember(userId, extension.id, answer.items.map(({ key }) => key));
       return answer;
     } catch (error) {
@@ -220,7 +282,7 @@ export function createSidebarExtensions(deps: {
     const userId = await person(c);
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
     const [extensions, linked] = await Promise.all([
-      Promise.all(providers().map((extension) => ask(extension, userId))),
+      Promise.all(providers().map((extension) => ask(c, extension, userId))),
       Promise.all(askedLinks(c).map((gateway) => askAndRemember(gateway, userId))),
     ]);
     return c.json({ extensions, ...(linked.length && { linked }) });
@@ -236,7 +298,7 @@ export function createSidebarExtensions(deps: {
     const extension = providers().find((candidate) => candidate.id === extensionId);
     if (!extension?.runSidebarAction) return notFound();
     // Asked again, so that an old row cannot act on an item that the person lost.
-    const answer = await ask(extension, userId);
+    const answer = await ask(c, extension, userId);
     if (answer.status !== "ok") return c.json({ error: `${extension.displayName} did not answer.` }, 502);
     const item = answer.items.find((candidate) => candidate.type === type && candidate.id === id);
     const request = "rename" in body.data ? { rename: body.data.rename } : { action: body.data.action };
@@ -253,6 +315,16 @@ export function createSidebarExtensions(deps: {
       }
       if (!userFacing) logError("Sidebar action failed", error, { extensionId: extension.id });
       return c.json({ error: userFacing ?? "The action failed." }, 502);
+    }
+    // Artifacts and Open loops show the title of the thread. The rename of the item stands when this fails.
+    const renamed = "rename" in request ? request.rename : undefined;
+    if (renamed !== undefined && item?.thread) {
+      const { agentId, id: threadId } = item.thread;
+      await durableWeb(c)?.renameThread(agentId, userId, threadId, renamed).catch((error: unknown) => {
+        logWarn(`[extensions] "${extension.id}" sidebar: could not rename the thread`, {
+          extensionId: extension.id, reason: thrownBy(error).error.message,
+        });
+      });
     }
     return c.json({ ok: true });
   });

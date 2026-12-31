@@ -122,6 +122,15 @@ describe("extension rows", () => {
   });
 });
 
+describe("a row that opens a thread", () => {
+  it("has the address of its chat", async () => {
+    give(pantry([{ type: "jar", id: "talk", key: "ext//pantry/jar/talk", title: "Talk", thread: { agentId: "cook", id: "t-1" } }]));
+    const { row, shown } = await mount();
+    await shown("Talk");
+    expect(row("Talk").getAttribute("href")).toBe("/chat/cook?thread=t-1");
+  });
+});
+
 describe("reading the items", () => {
   it("shows the agents while the read of the items never ends", async () => {
     answer = () => new Promise<Response>(() => {});

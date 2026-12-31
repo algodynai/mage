@@ -1887,7 +1887,13 @@ export const ExtensionSidebarSchema = z.object({
     type: sidebarId,
     id: sidebarId,
     title: z.string(),
-    path: z.string(),
+    /** A page of the extension. An item has exactly one of `path` and `thread`. */
+    path: z.string().optional(),
+    /**
+     * A private thread that the extension made with `createPrivateThread`. The gateway fills in `lastMessage`,
+     * `activityAt`, `unread` and `working`.
+     */
+    thread: z.object({ agentId: z.string(), id: sidebarId, role: z.string().optional() }).optional(),
     lastMessage: z.string().optional(),
     /** Epoch milliseconds. */
     activityAt: z.number().finite().optional(),

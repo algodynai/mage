@@ -1,8 +1,8 @@
 import path from "node:path";
 import type { AgentConfig, Extension, ExtensionAgentTool, ExtensionContext } from "@mage/shared";
 import { z } from "zod";
-import { projectOwner, type RunContext } from "./access.js";
-import { checkNotes, createProjectStore, type Project, type ProjectStore } from "./store.js";
+import { projectAccount, projectOwner, type RunContext } from "./access.js";
+import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
 import { assertLocalMachine, prepareFolder, readRepoUrl } from "./workspace.js";
 
 const LEAD = "project-lead";
@@ -29,7 +29,7 @@ async function threadProject(agent: AgentConfig, owner: string, sessionId: strin
 
 const inputs = {
   project_create: z.object({
-    title: z.string().trim().min(1).max(120),
+    title: z.string().trim().min(1).max(MAX_TITLE),
     folder: z.string().trim().min(1).optional(),
     lead: z.string().trim().min(1).optional(),
     goal: z.string().trim().optional(),
@@ -70,10 +70,12 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
     }
     throw error;
   }
-  return summary(await store.create(
+  const project = await store.create(
     { title: input.title, leadAgentId, threadId, owner, machine, projectDir, repoUrl },
     notes,
-  ));
+  );
+  context.notifySidebarChanged?.(owner);
+  return summary(project);
 }
 
 async function runTool(name: ToolName, args: unknown, owner: string, agent: AgentConfig, sessionId?: string) {
@@ -96,7 +98,9 @@ async function runTool(name: ToolName, args: unknown, owner: string, agent: Agen
   }
   if (name === "project_archive") {
     const input = inputs.project_archive.parse(args);
-    return summary(await store.setArchived(owner, idOf(input.project), input.archived ?? true));
+    const project = await store.setArchived(owner, idOf(input.project), input.archived ?? true);
+    running().context.notifySidebarChanged?.(owner);
+    return summary(project);
   }
   const { action, text } = inputs.project_memory.parse(args);
   if (!own) throw new Error("project_memory works only in the thread of a project.");
@@ -149,6 +153,7 @@ async function promptText(project: Project): Promise<string> {
     "",
     "How to lead:",
     `- Start workers with the subagent tool, mode "async"${project.projectDir ? " and cwd set to the project folder" : ""}. Put each rule that matters into the brief: a worker does not see this text.`,
+    "- Tell each worker in its brief not to push unless the person asked for it.",
     "- Save a new standing rule with project_memory at once. Keep the notes current: goal, state, decisions, open questions.",
     "- Save project facts with project_memory, not in your agent memory (topics_update). Put no Mage file into the project folder.",
     "</project>",
@@ -182,6 +187,31 @@ export const projectsExtension: Extension = {
     store = undefined;
   },
   capabilities: () => [],
+  async getSidebar({ userId }) {
+    const { context, store } = running();
+    const owner = await projectAccount(context.getConfig(), userId);
+    const projects = owner ? (await store.list(owner)).filter((project) => project.status === "active") : [];
+    return {
+      types: [{ id: "project", name: "Project", icon: "square-kanban" }],
+      items: projects.map((project) => ({
+        type: "project",
+        id: project.id,
+        title: project.title,
+        thread: { agentId: project.leadAgentId, id: project.threadId, ...(project.leadAgentId === LEAD && { role: "Lead" }) },
+        canRename: true,
+        actions: [{ id: "archive", name: "Archive", icon: "archive", confirm: `Archive “${project.title}”? You can ask an agent to bring it back.` }],
+      })),
+    };
+  },
+  async runSidebarAction({ userId }, action) {
+    const { context, store } = running();
+    const owner = await projectAccount(context.getConfig(), userId);
+    if (!owner) throw new Error("This person cannot use Projects.");
+    // The owner route would write a note in Main, so the thread stays open.
+    if ("rename" in action) await store.rename(owner, action.id, action.rename);
+    else await store.setArchived(owner, action.id, true);
+    context.notifySidebarChanged?.(owner);
+  },
   async getSystemPromptContributions(agent, hook) {
     if (!hook || optedOut(agent)) return [];
     const sessionId = hook.run?.sessionId;

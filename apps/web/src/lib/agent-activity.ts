@@ -91,11 +91,17 @@ let saveFinishedRead: typeof saveConversationRead;
 /**
  * Mark the displayed conversation read up to its reply, when the feed shows that reply.
  * The agent mark moves only when this conversation owns the agent's newest reply.
+ * A thread with a row of its own is not in the activity: its item gives the times as `reply`.
  */
-export function markAgentRead(id: string, items: readonly FeedItem[], thread?: string) {
+export function markAgentRead(id: string, items: readonly FeedItem[], thread?: string,
+  reply?: { startedAt: number; finishedAt: number }) {
+  const shown = (at: number) => items.some((item) => item.role === "assistant" && item.timestamp === at);
+  if (reply) {
+    if (shown(reply.startedAt)) saveConversationRead?.(id, thread ?? null, reply.finishedAt);
+    return;
+  }
   const entry = agentActivity(id);
   if (!entry) return;
-  const shown = (at: number) => items.some((item) => item.role === "assistant" && item.timestamp === at);
   const replyAt = thread ? entry.replies?.threads[thread] : entry.replies?.main;
   const startedAt = thread ? entry.replyStarts?.threads[thread] : entry.replyStarts?.main;
   if (replyAt && startedAt && shown(startedAt)) saveConversationRead?.(id, thread ?? null, replyAt);

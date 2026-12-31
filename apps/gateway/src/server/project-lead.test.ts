@@ -39,6 +39,9 @@ it("creates project-lead once with the model of an agent and never changes it", 
       model: { provider: "faux", model: "fixture" },
     });
     const yaml = path.join(gateway.home, "agents", "project-lead", "agent.yaml");
+    expect(await fs.readFile(yaml, "utf8")).toContain("hiddenFromSidebar: true\n");
+    // A person who removes the field keeps the row: a later setup does not put it back.
+    await fs.writeFile(yaml, (await fs.readFile(yaml, "utf8")).replace("hiddenFromSidebar: true\n", ""));
     await fs.appendFile(yaml, "description: Mine.\n");
     const changed = await fs.readFile(yaml, "utf8");
     await ensure();

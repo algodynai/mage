@@ -481,7 +481,11 @@ in and replaces your values:
 
 - `lastMessage` and `activityAt` are those of an open thread. The message starts
   with `You: `, or with `role` for a reply.
-- `unread` follows the read marks of the list of open threads.
+- `unread` follows the read marks of the list of open threads. When the person
+  reads the newest finished reply in the chat, Mage clears `unread`. Your
+  extension does nothing.
+- The row is selected while its thread is on screen, and then has no dot. The
+  row of the agent is not selected. A linked gateway shows only in the tooltip.
 - `working` is true while the agent runs in the thread, or an async subagent of
   the thread runs.
 - The browser also gets `reply: { startedAt, finishedAt }` of the newest

@@ -1138,6 +1138,7 @@ api.get("/agents", async (c) => {
         role: a.role,
         canDelete: canDeleteAgent(readAgentOwner(a.workspace)),
         avatar: resolveAvatarForApi(a),
+        ...(a.hiddenFromSidebar ? { hiddenFromSidebar: true } : {}),
         ...(includePrivateMeta ? { model: a.model } : {}),
         sdk: a.sdk ?? "pi",
         runtimeName: a.sdk && !isPiSdk(a.sdk) ? (runtimeNames?.get(a.sdk) ?? a.sdk) : undefined,

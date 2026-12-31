@@ -1,6 +1,8 @@
 import { once } from "node:events";
+import fs from "node:fs/promises";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { Extension, ExtensionSidebar } from "@mage/shared";
@@ -369,6 +371,25 @@ it("qualifies the agent of a linked thread item, and drops one with an agent tha
       { ...row("good", "lead@studio"), key: "ext/studio/garden/bed/good" },
       { ...bed("page", "Page"), key: "ext/studio/garden/bed/page" },
     ]);
+  } finally {
+    studio.close();
+    await gateway.close();
+  }
+}, 20_000);
+
+it("lists hiddenFromSidebar only for an agent that has it, local or linked", async () => {
+  const gateway = await startDurableTestGateway();
+  const studio = await link("studio", (request, response) => request.url === "/api/agents"
+    ? answers([{ id: "iris", name: "Iris", hiddenFromSidebar: true }, { id: "juno", name: "Juno" }])(request, response)
+    : answers({}, 404)(request, response));
+  try {
+    const file = path.join(gateway.home, "agents", "pilot", "agent.yaml");
+    const listed = async () => Object.fromEntries(((await (await gateway.request("local", "/api/agents")).json()) as
+      { id: string; hiddenFromSidebar?: boolean }[]).map((agent) => [agent.id, agent.hiddenFromSidebar ?? "absent"]));
+    expect(await listed()).toEqual({ pilot: "absent", "iris@studio": true, "juno@studio": "absent" });
+    await fs.appendFile(file, "hiddenFromSidebar: true\n");
+    (await import("../config/index.js")).reloadConfig();
+    expect(await listed()).toEqual({ pilot: true, "iris@studio": true, "juno@studio": "absent" });
   } finally {
     studio.close();
     await gateway.close();

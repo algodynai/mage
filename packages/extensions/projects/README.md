@@ -47,7 +47,7 @@ Each active project is one row in the sidebar, with the type "Project". A click 
 
 ## Project Lead
 
-The default lead is the agent `project-lead`, created when Projects is on with the model of an existing agent. It is a normal agent: change its model and connections in its settings. On a multi-user gateway it is Private and needs a superadmin; other admins get access through a team. A deleted Project Lead is not created again: restore it, or choose another lead.
+The default lead is the agent `project-lead`, created when Projects is on with the model of an existing agent. It is a normal agent: change its model and connections in its settings. It has no row in the sidebar, because its file has `hiddenFromSidebar: true`. On a multi-user gateway it is Private and needs a superadmin; other admins get access through a team. A deleted Project Lead is not created again: restore it, or choose another lead.
 
 ## Files
 

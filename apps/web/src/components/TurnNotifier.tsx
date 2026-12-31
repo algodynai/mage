@@ -1,4 +1,5 @@
 import { createEffect, onCleanup } from "solid-js";
+import { noteAgentActivity } from "../lib/extension-items";
 import { useDurableMode } from "../api/durable-mode";
 import { startAgentActivity } from "../lib/agent-activity";
 import { fetchAgentSessions, UnauthenticatedError } from "../api/chat";
@@ -117,6 +118,7 @@ export function TurnNotifier(props: { enabled: boolean }) {
         if (active && event.type === "sidebar_changed") window.dispatchEvent(new Event("sidebar-changed"));
         if (active && (event.type === "agent_activity" || event.type === "room_activity")) {
           activity?.nudge();
+          if (event.type === "agent_activity") noteAgentActivity(event.agentId);
           if (durable()) window.dispatchEvent(new Event("room-activity"));
         }
         if (!active || event.type !== "status" || !event.completion) return;

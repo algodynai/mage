@@ -131,6 +131,7 @@ import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
 import { WarningBox } from "./ui/Notice";
 import { agentActivity, agentExitPhase, mainWorking, markAgentRead } from "../lib/agent-activity";
+import { findThreadItem, watchExtensionItems } from "../lib/extension-items";
 import { registerNova } from "../lib/nova";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { createWebhookAttention } from "../extensions/webhooks/attention";
@@ -411,8 +412,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   createEffect(() => {
     if (!durableMain() || threads.draftActive() || !focusVisible() || impersonationStatus()?.active) return;
     const current = feed();
-    if (current?.status() === "ready" && !current.live()) markAgentRead(params.agentId, current.items(), threadId());
+    if (current?.status() !== "ready" || current.live()) return;
+    const item = findThreadItem(params.agentId, threadId());
+    // A thread item without a finished reply has no mark to save.
+    if (item && !item.reply) return;
+    markAgentRead(params.agentId, current.items(), threadId(), item?.reply);
   });
+  // The sidebar is not on screen on a phone or in zen mode, so an open thread reads the items too.
+  const threadOpen = createMemo(() => !!threadId());
+  createEffect(() => { if (threadOpen()) watchExtensionItems(() => true); });
   const selectedSessionId = () => {
     const thread = threadId();
     return thread ? "thread:" + thread : explicitSessionId();

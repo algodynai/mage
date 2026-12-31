@@ -410,6 +410,8 @@ const AgentConfigBaseSchema = z.object({
   description: z.string().optional(),
   language: z.enum(["en", "fr"]).default("en"),
   avatar: z.string().optional(), // Emoji, image reference, or ribbon choice.
+  // The agent has no row in the sidebar. Every other list still has it.
+  hiddenFromSidebar: z.boolean().optional(),
   // Legacy roles were ignored. Keep invalid values loadable and public text literal.
   role: z.string().optional().catch(undefined).transform((role) =>
     /^\$(?:env|secret):/.test(role?.trimStart() ?? "") ? undefined : role

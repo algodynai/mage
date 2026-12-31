@@ -66,6 +66,8 @@ export type Agent = {
   queueMode?: QueueMode; // Effective gateway mode (defaults to "steer" in Durable and "queue" otherwise).
   durable?: boolean;
   canDelete?: boolean;
+  /** The sidebar has no row for this agent, and it does not light the dot on Chats. */
+  hiddenFromSidebar?: boolean;
   isDefaultProjectManager?: boolean;
   /** Name of the linked remote gateway that hosts this agent. Absent for a local agent. */
   gateway?: string;

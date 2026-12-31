@@ -1,7 +1,7 @@
 import { Icon, type IconName } from "./ui/Icon";
 import { Tooltip } from "./ui/Tooltip";
 import { useLocation, type Location } from "@solidjs/router";
-import { For, Show, Suspense, createUniqueId, lazy, type Accessor } from "solid-js";
+import { For, Show, Suspense, createEffect, createUniqueId, lazy, type Accessor } from "solid-js";
 import { capabilities, configuredPlatformName, isExtensionEnabled } from "../lib/capabilities";
 import { stripBase, withBase } from "../lib/path";
 import { sectionForPath, sectionHome, type SectionId } from "../lib/sections";
@@ -13,6 +13,8 @@ import { useLocalProfile } from "../api/local-profile";
 import { UserAvatar } from "./UserAvatar";
 import { useDurableMode } from "../api/durable-mode";
 import { hasWaitingQuestion } from "../lib/agent-activity";
+import { activityAgentIds } from "../lib/agent-activity";
+import { knownAgents, loadAgents } from "../lib/agent-list";
 import { anyAgentUnread, screenConversation } from "../lib/unread";
 import { anyScheduleAlert } from "../lib/schedule-alerts";
 import { ScheduleAlertDot } from "./ScheduleAlertDot";
@@ -50,6 +52,14 @@ export function NavRail(props: {
     if (!props.showUnread || !durable() || props.peekedSection === "chats") return false;
     return anyAgentUnread(screenConversation(location.pathname, location.search));
   };
+  // The dot needs to know the hidden agents, also while no sidebar has read the list.
+  // Each activity answer with an agent that the list does not have reads the list again.
+  createEffect(() => {
+    const ids = activityAgentIds();
+    if (!props.showUnread || !durable()) return;
+    const known = new Set(knownAgents()?.map((agent) => agent.id));
+    if (!knownAgents() || ids.some((id) => !known.has(id))) void loadAgents().catch(() => {});
+  });
   const scheduleAlertId = createUniqueId();
   const path = () => stripBase(activeLocation().pathname);
   const section = () => sectionForPath(path()).id;

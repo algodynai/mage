@@ -48,6 +48,9 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | POST | `/api/agents/:id/webhooks/:name/rotate` | Replace the webhook's URL secret and return the new URL |
 | WS     | `/ws`                      | Send/subscribe streaming protocol      |
 
+`GET /api/agents` sends `hiddenFromSidebar: true` for an agent that has it in
+its `agent.yaml`, and omits the field for the others.
+
 Exact request/response schemas in `packages/shared` and route source are authoritative.
 
 ### Webhooks
@@ -602,6 +605,9 @@ same time, with `?local=1` and a three-second deadline. Their answers are in
   the request may not use linked gateways, or the request has `local=1`.
 
 A request with `local=1` gets only the extensions of this gateway.
+
+The web app reads the items again on `agent_activity` of an agent that has an
+item with a thread.
 
 **Read the items before the order.** The sidebar arrangement never asks an
 extension. It returns only the `ext/` keys of the last read of the items for this

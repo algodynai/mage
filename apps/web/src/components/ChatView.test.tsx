@@ -16,6 +16,7 @@ import { saveDurableMode } from "../api/durable-mode";
 import { PageNavigationContext } from "../api/core";
 import { setDetailLevel } from "../lib/detail-level";
 import { startAgentActivity } from "../lib/agent-activity";
+import { resetExtensionItemsForTests } from "../lib/extension-items";
 import type { FullHistoryMessage } from "../api/types";
 import type { AskableAgentsResponse, FeedDetail, FeedItem, FeedWindow, McpAppFile, WsFeedMessage } from "@mage/shared/types";
 import type { DeviceAskDetails, WsDeviceApprovalRequest, WsSubagentChangedEvent } from "@mage/shared";
@@ -838,6 +839,44 @@ describe("ChatView abort handling", () => {
     window.dispatchEvent(new StorageEvent("storage", { key: "mage:notify-sound", newValue: "on" }));
     expect(item()?.getAttribute("aria-checked")).toBe("true");
     view.dispose();
+  });
+
+  it.each([
+    { agentId: "agent-1" },
+    { agentId: "agent-1@studio" },
+  ])("saves the read mark of the project thread of $agentId, with the times of its item", async ({ agentId }) => {
+    await seedDurableMode(true);
+    fetchAgentMock.mockResolvedValue({ id: agentId, name: "Orchard", durable: true });
+    routeState.agentId = agentId;
+    routeState.thread = "t-1";
+    let reply = { startedAt: 90, finishedAt: 95 };
+    const marks: unknown[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/me/sidebar-extensions") return Response.json({ extensions: [{ id: "projects", name: "Projects",
+        status: "ok", types: [{ id: "project", name: "Project", icon: "square-kanban" }], entries: [], items: [{
+          type: "project", id: "p", key: "ext//projects/project/p", title: "Plum", unread: true,
+          thread: { agentId, id: "t-1" }, reply,
+        }] }] });
+      if (url === "/api/me/agent-read" && init?.method === "PUT") { marks.push(JSON.parse(String(init.body))); return Response.json({ ok: true }); }
+      if (url === "/api/me/agent-activity") return Response.json({ agents: {} });
+      if (url.endsWith("/threads") || url === "/api/relay/device-links") return Response.json([]);
+      return Response.json(feedWindow([{ id: "m1", role: "assistant", text: "Done", sender: "Lead", timestamp: 100 } as FeedItem]));
+    });
+    const activity = startAgentActivity(() => {});
+    try {
+      const { container } = renderView();
+      await waitFor(() => expect(container.textContent).toContain("Done"));
+      await tick();
+      // The newest reply of the item is not in the feed yet.
+      expect(marks).toEqual([]);
+      reply = { startedAt: 100, finishedAt: 120 };
+      window.dispatchEvent(new Event("sidebar-changed"));
+      await waitFor(() => expect(marks).toEqual([{ agentId, thread: "t-1", seenAt: 120 }]));
+    } finally {
+      activity.stop();
+      resetExtensionItemsForTests();
+    }
   });
 
   it("shows the sidebar's Nova on the toolbar avatar while the agent works", async () => {

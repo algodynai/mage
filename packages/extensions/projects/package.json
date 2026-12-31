@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@mage/extension-multi-user": "workspace:*",
+    "@mage/extension-subagents": "workspace:*",
     "@mage/shared": "workspace:*",
     "zod": "^3.23.8"
   }

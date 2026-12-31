@@ -3,6 +3,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { expect, it, vi } from "vitest";
+import type { ExtensionContext } from "@mage/shared";
+import { bindExtensionContext } from "../extensions/context.js";
+import { fixtureThreadOwner } from "../test-utils/durable-gateway.js";
 import { json, linkedGateways } from "../test-utils/linked-rooms.js";
 
 type Linked = Awaited<ReturnType<typeof linkedGateways>>;
@@ -10,7 +13,7 @@ type Hub = Linked["hub"];
 type Desktop = Linked["desktop"];
 type Loop = { id: string; type: string; status: string; text: string; at: number; href: string; gateway?: string; key?: string;
   agent: { id: string; name: string; avatar?: string };
-  place: { kind: string; opens?: string; room?: { id: string; name: string }; thread?: { id: string; title: string } } };
+  place: { kind: string; opens?: string; room?: { id: string; name: string }; thread?: { id: string; title: string; hidden?: boolean } } };
 
 /** The desktop asks `ridge`, a multi-user gateway, as the account of alice. */
 const relay = "/api/relay/gateways/ridge";
@@ -471,3 +474,35 @@ it("reads a linked list from before the closed items as one with none", async ()
   const { suffixOpenLoops } = await import("../relay/open-loops.js");
   expect(suffixOpenLoops({ items: [], questionCheck: true }, "ridge")).toEqual({ items: [], closed: [], questionCheck: true });
 });
+
+it("shows, answers and handles the question of a hidden thread of a linked gateway", async () => {
+  let context!: ExtensionContext;
+  const { hub, desktop } = await linkedGateways({
+    hubExtensions: [fixtureThreadOwner],
+    startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); },
+  });
+  try {
+    await hubLoops(hub);
+    const owner = hub.accountId("alice");
+    const threadId = await context.createPrivateThread!("pilot", owner, { title: "Orchard", hiddenFromSidebar: true });
+    await context.postThreadQuestion!("pilot", owner, threadId, { key: "gate", question: "Which gate opens?", context: "Two gates." });
+
+    const [question] = await linkedLoops(desktop);
+    expect(question).toMatchObject({
+      text: "Which gate opens?", gateway: "ridge", place: { kind: "thread", thread: { id: threadId, title: "Orchard", hidden: true } },
+    });
+    hub.script("The north gate it is.");
+    await call(desktop.request("/api/agents/pilot%40ridge/messages",
+      write("POST", { message: "The north gate.", sessionId: "thread:" + threadId, clientSendId: "north" })));
+    await vi.waitFor(async () => expect((await context.readPrivateThreadHistory!("pilot", owner, threadId)).messages.map(({ text }) => text))
+      .toEqual(["The north gate.", "The north gate it is."]), { timeout: 10_000 });
+    expect(await call(setHandled(desktop, raw(question!), question!.at, true))).toEqual({ ok: true });
+    expect(await linkedLoops(desktop)).toEqual([]);
+    expect(await context.waitingThreadQuestions!("pilot", owner)).toEqual([]);
+    expect(await call(setHandled(desktop, raw(question!), question!.at, false))).toEqual({ ok: true });
+    expect((await linkedLoops(desktop)).map(({ text }) => text)).toEqual(["Which gate opens?"]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);

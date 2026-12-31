@@ -404,3 +404,50 @@ it("does not let an extension connect itself in place of the gateway", async () 
     await gateway.close();
   }
 }, 20_000);
+
+it("takes a question only for a thread that the extension made for this person, and reaches only its own items", async () => {
+  const { gateway, context } = await startWithExtension({ multiUser: true });
+  try {
+    const alice = gateway.accountId("alice");
+    const bob = gateway.accountId("bob");
+    const thread = await context().createPrivateThread!("pilot", bob, { title: "Orchard", hiddenFromSidebar: true });
+    const own = await (await gateway.request("bob", agentApi + "/threads", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    })).json() as { id: string };
+    const item = { key: "gate", question: "Which gate?", context: "Two gates." };
+    for (const [call, owner, threadId] of [
+      [context("other"), bob, thread], [context(), alice, thread], [context(), bob, own.id], [context(), bob, "unknown"],
+    ] as const) {
+      await expect(call.postThreadQuestion!("pilot", owner, threadId, item)).rejects.toThrow("Thread not found");
+    }
+    // Only the three fields of the item count: nothing in it can name another person.
+    await context().postThreadQuestion!("pilot", bob, thread, { ...item, person: alice } as typeof item);
+    expect(await context().waitingThreadQuestions!("pilot", bob)).toEqual(["gate"]);
+    expect(((await (await gateway.request("alice", "/api/me/open-loops")).json()) as { items: unknown[] }).items).toEqual([]);
+
+    expect(await context("other").waitingThreadQuestions!("pilot", bob)).toEqual([]);
+    expect(await context().waitingThreadQuestions!("pilot", alice)).toEqual([]);
+    await context("other").withdrawThreadQuestion!("pilot", bob, "gate");
+    await context().withdrawThreadQuestion!("pilot", alice, "gate");
+    expect(await context().waitingThreadQuestions!("pilot", bob)).toEqual(["gate"]);
+    await context().withdrawThreadQuestion!("pilot", bob, "gate");
+    await context().withdrawThreadQuestion!("pilot", bob, "gate");
+    expect(await context().waitingThreadQuestions!("pilot", bob)).toEqual([]);
+
+    // With ifWaiting, a post only changes a question that still waits.
+    const change = { ...item, context: "Three gates.", ifWaiting: true };
+    await context().postThreadQuestion!("pilot", bob, thread, change);
+    expect(await context().waitingThreadQuestions!("pilot", bob)).toEqual([]);
+    await context().postThreadQuestion!("pilot", bob, thread, item);
+    const [asked] = ((await (await gateway.request("bob", "/api/me/open-loops")).json()) as { items: { id: string; at: number }[] }).items;
+    await context().postThreadQuestion!("pilot", bob, thread, change);
+    expect(await (await gateway.request("bob", "/api/me/open-loops/exchange?id=" + asked!.id)).text()).toContain("Three gates.");
+    expect((await gateway.request("bob", "/api/me/open-loops/handled", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: asked!.id, at: asked!.at, handled: true }),
+    })).status).toBe(200);
+    await context().postThreadQuestion!("pilot", bob, thread, change);
+    expect(await context().waitingThreadQuestions!("pilot", bob)).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

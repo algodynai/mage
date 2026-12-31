@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { UserFacingError } from "@mage/shared";
+import { z } from "zod";
 
 export type Project = {
   id: string;
@@ -19,6 +20,24 @@ export type Project = {
   createdAt: string;
 };
 export type ProjectMemory = { rules: string[]; notes: string };
+
+export const MAX_NOTE = 500;
+export const MAX_QUESTION = 240;
+const TaskSchema = z.object({
+  /** Short, and not used again in this project. */
+  id: z.string(),
+  title: z.string(),
+  status: z.enum(["todo", "in_progress", "needs_you", "done"]),
+  note: z.string().optional(),
+  question: z.string().optional(),
+  runId: z.string().optional(),
+  prUrl: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Task = z.infer<typeof TaskSchema>;
+/** `next` numbers the next ID, so a removed ID never comes back. */
+const TaskFileSchema = z.object({ next: z.number().int().positive(), tasks: z.array(TaskSchema) });
 export type NewProject = Omit<Project, "id" | "status" | "createdAt">;
 
 const SLUG = /^[a-z0-9-]+$/;
@@ -69,6 +88,7 @@ export function createProjectStore(dir: string) {
   const registry = path.join(dir, "registry.json");
   const rulesFile = (id: string) => path.join(dir, id, "preferences.md");
   const notesFile = (id: string) => path.join(dir, id, "notes.md");
+  const tasksFile = (id: string) => path.join(dir, id, "tasks.json");
 
   const all = async () => JSON.parse(await readText(registry) ?? "[]") as Project[];
   /** The records whose ID can name a folder. An edited ID such as `../x` must not leave the data folder. */
@@ -96,6 +116,18 @@ export function createProjectStore(dir: string) {
     };
   }
 
+  async function taskFile(owner: string, id: string): Promise<z.infer<typeof TaskFileSchema>> {
+    await get(owner, id);
+    const text = await readText(tasksFile(id));
+    if (text === undefined) return { next: 1, tasks: [] };
+    try {
+      return TaskFileSchema.parse(JSON.parse(text));
+    } catch {
+      // No cause and no path: the person can lack the right to see a server path.
+      throw new Error("The file tasks.json of this project is broken. Ask an admin to repair it.");
+    }
+  }
+
   function changeRules(owner: string, id: string, change: (rules: string[]) => string[]) {
     return write(async () => {
       const current = await memory(owner, id);
@@ -111,6 +143,20 @@ export function createProjectStore(dir: string) {
     /** The records of all owners, only to keep a new folder apart from the folders that they name. */
     folders: async () => (await all()).map(({ owner, projectDir, folderMade }) => ({ owner, projectDir, folderMade })),
     list: async (owner: string) => (await usable()).filter((project) => project.owner === owner),
+    tasks: async (owner: string, id: string) => (await taskFile(owner, id)).tasks,
+    /** One change of the task list. `saved` runs after the save and before the next write of this store. */
+    changeTasks: <T>(
+      owner: string, id: string,
+      change: (tasks: Task[], newId: () => string) => Promise<{ tasks: Task[]; result: T }>,
+      saved?: (result: T) => Promise<void>,
+    ) => write(async () => {
+      const { tasks, ...file } = await taskFile(owner, id);
+      let next = file.next;
+      const changed = await change(tasks, () => `t${next++}`);
+      await replaceFile(tasksFile(id), `${JSON.stringify({ next, tasks: changed.tasks }, null, 2)}\n`);
+      await saved?.(changed.result);
+      return changed.result;
+    }),
     create: (input: NewProject, notes = "") => write(async () => {
       checkNotes(notes);
       const slug = input.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "") || "project";
@@ -139,9 +185,11 @@ export function createProjectStore(dir: string) {
       await save([...projects, project]);
       return project;
     }),
-    setArchived: (owner: string, id: string, archived: boolean) => write(async () => {
+    /** `saved` runs before the next write of this store. */
+    setArchived: (owner: string, id: string, archived: boolean, saved?: (project: Project) => Promise<void>) => write(async () => {
       const project: Project = { ...await get(owner, id), status: archived ? "archived" : "active" };
       await save((await all()).map((item) => item.id === id && item.owner === owner ? project : item));
+      await saved?.(project);
       return project;
     }),
     rename: (owner: string, id: string, name: string) => write(async () => {

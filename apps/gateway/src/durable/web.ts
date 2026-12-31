@@ -10,6 +10,7 @@ import { channelWorkspace, type AgentConfig, type ChannelAddress, type ChannelAd
 import { CONFIG_DIR, getAgent, loadConfig } from "../config/index.js";
 import type { GatewayExtensionContext } from "../extensions/context.js";
 import { requireActorExecution, type ExtensionRuntime } from "../extensions/runtime.js";
+import { postThreadQuestion, waitingThreadQuestions, withdrawThreadQuestion } from "../durable-mode/open-loop-post.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { ingressFence } from "../durable-mode/fence.js";
 import { agentRunDatabase, backupHome, roomDatabase, snapshotAgents, snapshotDatabase } from "../durable-mode/backup.js";
@@ -21,7 +22,7 @@ import { ThreadError } from "./contract.js";
 import { ProducerPins } from "../durable-mode/producer-pins.js";
 import { logError } from "../logging.js";
 import type { OpsMetrics } from "../server/ops-metrics.js";
-import type { DurableHostOptions } from "./host.js";
+import type { DurableHostOptions, LoopThread } from "./host.js";
 import { localUserName } from "../local-user/profile.js";
 import { LinkedAgentRuns } from "./linked-agent-runs.js";
 import { RoomMentions } from "../rooms/mentions.js";
@@ -244,6 +245,25 @@ export class DurableWeb {
         if (!agent) throw new ThreadError(404, "Thread not found");
         return (await this.host(agent)).readExtensionThreadHistory(extensionId, owner, threadId, options);
       },
+      postThreadQuestion: async (extensionId, agentId, owner, threadId, item) => {
+        const release = await ingressFence.enter(owner);
+        try {
+          // Refuses a thread that this extension did not make for this person.
+          await this.extensionThread(extensionId, agentId, owner, threadId);
+          await postThreadQuestion(extensionId, getAgent(agentId)!, owner, threadId, item);
+        } finally {
+          release();
+        }
+      },
+      withdrawThreadQuestion: async (extensionId, agentId, owner, key) => {
+        const release = await ingressFence.enter(owner);
+        try {
+          await withdrawThreadQuestion(extensionId, agentId, owner, key);
+        } finally {
+          release();
+        }
+      },
+      waitingThreadQuestions,
     });
     channels.connectJobTick(async (input) => {
       // A tick runs until its child settles, so its section ends at admission, not here.
@@ -641,7 +661,7 @@ export class DurableWeb {
 
   async loopThreadTitles(agent: AgentConfig, owner: string) {
     const host = await this.listedHost(agent);
-    return host ? host.loopThreadTitles(owner) : new Map<string, string>();
+    return host ? host.loopThreadTitles(owner) : new Map<string, LoopThread>();
   }
 
   async loopMemory(agent: AgentConfig, owner: string, roomIds: readonly string[]) {

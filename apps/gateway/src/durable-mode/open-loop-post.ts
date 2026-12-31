@@ -9,7 +9,7 @@ import { CONFIG_DIR, getAgent, loadConfig } from "../config/index.js";
 import { requireActorExecution } from "../extensions/runtime.js";
 import { canUseRooms, roomPerson } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
-import { posted, postQuestion, readStoredQuestions, withdrawQuestion, type JobAlert, type Question, type QuestionPlace } from "./question-store.js";
+import { posted, postQuestion, readQuestions, readStoredQuestions, removeQuestions, withdrawQuestion, type JobAlert, type Question, type QuestionPlace } from "./question-store.js";
 import type { Questions } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
@@ -124,7 +124,7 @@ function chatPlace({ agent, config, chatOwnerId, chatRef }: PostingRun, userId: 
 
 const account = (userId: string) => userId === "local" ? undefined : userId;
 
-export async function postOpenLoop(run: PostingRun, args: unknown, job?: JobAlert) {
+export async function postOpenLoop(run: PostingRun, args: unknown, job?: JobAlert, ifWaiting?: boolean) {
   const parsed = postBody.safeParse(args);
   if (!parsed.success) throw refuse(invalid(parsed.error));
   const { person: named, ...post } = parsed.data;
@@ -133,7 +133,7 @@ export async function postOpenLoop(run: PostingRun, args: unknown, job?: JobAler
   await assertMayGet(run, userId);
   const where = chatPlace(run, userId);
   const now = where?.[0] === "r" ? host!.rooms!.clock() : Date.now();
-  const created = await postQuestion(CONFIG_DIR, account(userId), { ...post, agentId: run.agent.id, agentName: run.agent.name }, where, now, job);
+  const created = await postQuestion(CONFIG_DIR, account(userId), { ...post, agentId: run.agent.id, agentName: run.agent.name }, where, now, job, ifWaiting);
   host?.questions.changed(run.agent.id, userId);
   return { person: { id: userId, name: roomPerson(userId).name }, status: created ? "new" : "updated" };
 }
@@ -171,6 +171,34 @@ export async function withdrawOpenLoop(run: PostingRun, args: unknown) {
   if (!await withdrawQuestion(CONFIG_DIR, account(userId), matches, { reason, ...(answered && { answered }) })) throw missing();
   host?.questions.changed(run.agent.id, userId);
   return { status: "withdrawn" };
+}
+
+/** The host names the extension in the key, so an extension reaches only its own items. */
+const extensionKey = (extensionId: string, itemKey: string) => `ext:${extensionId}:${itemKey}`;
+
+/** The question of a private thread of an extension, for the owner of the thread. The caller checks the thread. */
+export async function postThreadQuestion(
+  extensionId: string, agent: AgentConfig, owner: string, threadId: string,
+  item: { key: string; question: string; context: string; ifWaiting?: boolean },
+) {
+  await postOpenLoop(
+    { agent, config: loadConfig(), userId: owner, chatOwnerId: owner, chatRef: "thread:" + threadId },
+    // Only these three fields: another one, such as `person`, would reach the post.
+    { key: extensionKey(extensionId, item.key), question: item.question, context: item.context },
+    undefined, item.ifWaiting === true,
+  );
+}
+
+/** The record goes, also a handled one: no Undo brings a withdrawn question back. */
+export async function withdrawThreadQuestion(extensionId: string, agentId: string, owner: string, itemKey: string) {
+  const matches = (item: Question) => posted(item, agentId, extensionKey(extensionId, itemKey), false);
+  if (await removeQuestions(CONFIG_DIR, account(owner), matches)) host?.questions.changed(agentId, owner);
+}
+
+export async function waitingThreadQuestions(extensionId: string, agentId: string, owner: string) {
+  const prefix = extensionKey(extensionId, "");
+  return (await readQuestions(CONFIG_DIR, account(owner))).flatMap((item) =>
+    item.agentId === agentId && item.count === undefined && item.key?.startsWith(prefix) ? [item.key.slice(prefix.length)] : []);
 }
 
 /** Sets who a memory loop waits for. Only a run with a person can do it. */

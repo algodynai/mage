@@ -2132,6 +2132,17 @@ export interface ExtensionContext {
   createPrivateThread?(agentId: string, owner: string, options: PrivateThreadOptions): Promise<string>;
   /** Reads one page of a thread that this extension created. It waits for the Durable connection. */
   readPrivateThreadHistory?(agentId: string, owner: string, threadId: string, options?: PrivateThreadHistoryOptions): Promise<PrivateThreadHistory>;
+  /**
+   * Puts one question of a thread that this extension created for `owner` into the person's Open loops, or updates
+   * the item of the same key. A handled item opens again. It has the access checks of a post.
+   * With `ifWaiting`, it only changes a question that still waits.
+   */
+  postThreadQuestion?(agentId: string, owner: string, threadId: string,
+    item: { key: string; question: string; context: string; ifWaiting?: boolean }): Promise<void>;
+  /** Takes the question of this key away. A missing or handled item is no error. */
+  withdrawThreadQuestion?(agentId: string, owner: string, key: string): Promise<void>;
+  /** The keys of this extension that still wait for the person. */
+  waitingThreadQuestions?(agentId: string, owner: string): Promise<string[]>;
   /** Run one scheduled tick in its owner's Durable child when eligible. */
   runJobTick?(input: JobTickInput): Promise<JobTickResult>;
   registerUserNotifier(id: string, notifier: UserNotifier): () => void;

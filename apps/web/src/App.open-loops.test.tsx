@@ -618,6 +618,27 @@ it.each([
   expect(document.activeElement).toBe(back);
 });
 
+it("marks a question of a hidden thread as handled, never closes the thread, and undoes that", async () => {
+  // A hidden thread is in no thread list.
+  const hidden = { ...ask(1), place: { kind: "thread", thread: { id: "th_hidden", title: "Orchard", hidden: true } } };
+  const other = { ...ask(2), place: hidden.place };
+  items = [hidden, other];
+  closing([]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  const links = page.getByRole("link", { name: "Open thread" }).parentElement!;
+  expect(within(links).queryByRole("button", { name: "Close thread" })).toBeNull();
+  fireEvent.click(within(links).getByRole("button", { name: "Mark handled" }));
+  await gone(page, /Question 1\?/);
+  await waitFor(() => expect(status(page).textContent).toBe("Marked handled"));
+  // Only this question: the other one of the thread stays.
+  expect(page.getByRole("button", { name: "Mark handled: Question 2?" })).toBeTruthy();
+  expect(changes()).toEqual([handledBody(hidden, true)]);
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(changes().at(-1)).toEqual(handledBody(hidden, false)));
+  expect(await page.findByRole("button", { name: /^Orla.*Question 1\?|^Question 1\?|^OrlaOrchard/ })).toBeTruthy();
+});
+
 it.each([
   ["a private thread", thread, "/api/agents/orla/threads"],
   ["a room thread", roomReply, "/api/rooms/orchard/threads"],

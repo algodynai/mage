@@ -312,6 +312,21 @@ const page = await ctx.readPrivateThreadHistory!(agentId, owner, threadId, { lim
 - An extension reads only the threads that it created. An unknown or deleted thread, a thread of another person or extension, and lost access to the agent all give `Thread not found`.
 - The calling agent does not matter. A tool in a chat with agent A can read a thread of agent B for the same person.
 
+### Questions of a private thread
+
+```ts
+await ctx.postThreadQuestion!(agentId, owner, threadId, { key: "gate", question: "Which gate?", context: "Two gates." });
+const keys = await ctx.waitingThreadQuestions!(agentId, owner); // ["gate"]
+await ctx.withdrawThreadQuestion!(agentId, owner, "gate");
+```
+
+- `postThreadQuestion` puts one item into the Open loops of the person. The same `key` updates the item, and opens a handled one again. With `ifWaiting: true`, it only changes a question that still waits. It accepts only a thread that your extension created for this person, and it has the access checks of a post.
+- The gateway puts the extension ID into the item key. An extension reaches only its own items. The agent of the item can withdraw it with its Open loops tools, and the question is then closed.
+- `withdrawThreadQuestion` takes the item away, also a handled one, so no **Undo** brings it back. It adds no **Closed by agents** record. A missing or handled item is no error.
+- `waitingThreadQuestions` gives the keys of your extension that still wait for the person.
+
+The three methods are optional. An older gateway does not have them.
+
 ### Decide if a thread may run
 
 ```ts

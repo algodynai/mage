@@ -3,6 +3,7 @@ import type { AgentConfig, Extension, ExtensionAgentTool, ExtensionContext } fro
 import { z } from "zod";
 import { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectOwner, projectSettings, type RunContext } from "./access.js";
 import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
+import { runTaskTool, shownText, TaskInputSchema, taskList, withdrawProjectQuestions } from "./tasks.js";
 import { assertLocalMachine, checkFolder, makeProjectFolder, prepareFolder, prepareProjectsFolder, readRepoUrl, type MadeFolder } from "./workspace.js";
 
 export { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectSettings, type Level } from "./access.js";
@@ -26,6 +27,21 @@ function running() {
   return { context, store };
 }
 
+const taskHost = () => {
+  const { context } = running();
+  const { logger, postThreadQuestion, withdrawThreadQuestion, waitingThreadQuestions } = context;
+  return { dataDir: context.getDataDir(), logger, postThreadQuestion, withdrawThreadQuestion, waitingThreadQuestions };
+};
+
+/** An archived project asks nothing. The archive stays also when Open loops fails. */
+async function archive(owner: string, id: string, archived: boolean) {
+  return running().store.setArchived(owner, id, archived, async (project) => {
+    if (!archived) return;
+    await withdrawProjectQuestions(taskHost(), running().store, project).catch((error: unknown) => {
+      running().context.logger.warn(`[projects] Cannot withdraw the questions: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  });
+}
 const optedOut = (agent: AgentConfig) => agent.extensions?.projects?.enabled === false;
 const chatLink = (project: Project) => `/chat/${project.leadAgentId}?thread=${project.threadId}`;
 /** A person who cannot choose a folder gets no server path. */
@@ -52,6 +68,7 @@ const inputs = {
   project_list: z.object({ includeArchived: z.boolean().optional() }).strict(),
   project_get: z.object({ project: z.string().optional() }).strict(),
   project_archive: z.object({ project: z.string().optional(), archived: z.boolean().optional() }).strict(),
+  project_task: TaskInputSchema,
   project_memory: z.object({ action: z.enum(["add_rule", "remove_rule", "set_notes"]), text: z.string() }).strict(),
 };
 type ToolName = keyof typeof inputs;
@@ -169,13 +186,21 @@ async function runTool(name: ToolName, args: unknown, owner: string, agent: Agen
   }
   if (name === "project_get") {
     const id = idOf(inputs.project_get.parse(args).project);
-    return { ...summary(await store.get(owner, id), chooses), ...await store.memory(owner, id) };
+    const project = await store.get(owner, id);
+    // A broken task list leaves the rest of the project readable.
+    const tasks = await taskList(taskHost(), store, project, chooses).catch((error: Error) => ({ tasksError: shownText(error.message, chooses) }));
+    return { ...summary(project, chooses), ...await store.memory(owner, id), ...tasks };
   }
   if (name === "project_archive") {
     const input = inputs.project_archive.parse(args);
-    const project = await store.setArchived(owner, idOf(input.project), input.archived ?? true);
+    const project = await archive(owner, idOf(input.project), input.archived ?? true);
     running().context.notifySidebarChanged?.(owner);
     return summary(project, chooses);
+  }
+  if (name === "project_task") {
+    const input = inputs.project_task.parse(args);
+    if (!own) throw new Error("project_task works only in the thread of a project.");
+    return runTaskTool(taskHost(), store, own, input, chooses, () => running().context.notifySidebarChanged?.(owner));
   }
   const { action, text } = inputs.project_memory.parse(args);
   if (!own) throw new Error("project_memory works only in the thread of a project.");
@@ -200,11 +225,27 @@ const tools: Array<{ name: ToolName; description: string; properties: Record<str
     required: ["title"],
   },
   { name: "project_list", description: "List this person's projects.", properties: { includeArchived: flag } },
-  { name: "project_get", description: "Read one project: its record, rules, notes and chat link.", properties: { project: text } },
+  { name: "project_get", description: "Read one project: its record, rules, notes, tasks and chat link.", properties: { project: text } },
   {
     name: "project_archive",
     description: "Archive a project, or make it active again with archived: false. Files and thread stay.",
     properties: { project: text, archived: flag },
+  },
+  {
+    name: "project_task",
+    description: "Keep the task list of this project. add needs title. update and remove need task, the ID. " +
+      "An empty note, runId or prUrl clears the field. list gives the open tasks and the newest done tasks.",
+    properties: {
+      action: { type: "string", enum: ["add", "update", "remove", "list"] },
+      task: { ...text, description: "The ID of the task." },
+      title: { ...text, description: "At most 120 characters." },
+      status: { type: "string", enum: ["todo", "in_progress", "needs_you", "done"], description: "Default for add: todo." },
+      note: { ...text, description: "What comes next, or the result. At most 500 characters." },
+      question: { ...text, description: "Only with needs_you: the one question for the person. At most 240 characters." },
+      runId: { ...text, description: "The runId of a worker that you started in this thread." },
+      prUrl: { ...text, description: "http or https." },
+    },
+    required: ["action"],
   },
   {
     name: "project_memory",
@@ -232,6 +273,12 @@ async function promptText(project: Project, sandboxed: boolean): Promise<string>
     "- Tell each worker in its brief not to push unless the person asked for it.",
     "- Save a new standing rule with project_memory at once. Keep the notes current: goal, state, decisions, open questions.",
     "- Save project facts with project_memory, not in your agent memory (topics_update). Put no Mage file into the project folder.",
+    "- Put each piece of work on the task list before you start it. Link the run ID after you start a worker.",
+    "- When a worker report comes, update its task. For a failed or stopped worker, write in the note what comes next.",
+    "- For each question that waits for the person, set a task to needs_you with the question, also when you ask it in the chat. " +
+      "Add a task when none fits. Do not use open_loops_post here.",
+    "- When the person answers, update the task first.",
+    "- project_task with action list gives the current list.",
     "</project>",
   ].join("\n");
 }
@@ -285,7 +332,7 @@ export const projectsExtension: Extension = {
     if (!owner) throw new Error("This person cannot use Projects.");
     // The owner route would write a note in Main, so the thread stays open.
     if ("rename" in action) await store.rename(owner, action.id, action.rename);
-    else await store.setArchived(owner, action.id, true);
+    else await archive(owner, action.id, true);
     context.notifySidebarChanged?.(owner);
   },
   // The switch of one agent does not count here: it takes the tools away, not the thread.
@@ -325,7 +372,7 @@ export const projectsExtension: Extension = {
     });
     const offersFolder = await canChooseFolder(hook.config, hook.userId);
     return tools
-      .filter(({ name }) => name !== "project_memory" || own)
+      .filter(({ name }) => own || (name !== "project_memory" && name !== "project_task"))
       .map(({ name, description, properties, required }): ExtensionAgentTool => ({
         name,
         description,

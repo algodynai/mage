@@ -80,7 +80,7 @@ import { credentialConnectHost } from "../credentials/connect.js";
 import { recordSettingsChange } from "../audit/store.js";
 import { notifySidebarChanged } from "./sidebar.js";
 import { updateAgentEnv, updateAgentExtensionConfig } from "./agent-config-writer.js";
-import { assertOutsideExtensionMutation } from "./registry.js";
+import { afterExtensionMutation, assertOutsideExtensionMutation } from "./registry.js";
 import { isSingleUserWebhookMode, runWebhookAdmin, WebhookAdminError } from "../webhooks/admin.js";
 import { reloadAfterExtensionWrite } from "./reload.js";
 import { getLoadedExtensions } from "./registry.js";
@@ -109,6 +109,7 @@ export function bindExtensionContext(
   const writeConfig = context.updateAgentExtensionConfig;
   const writeEnv = context.updateAgentEnv;
   const manageWebhooks = context.manageAgentWebhooks;
+  const ensureLead = context.ensureProjectLead;
   const envPrefix = `${extensionId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_`;
   return {
     ...context,
@@ -120,6 +121,7 @@ export function bindExtensionContext(
       return writeConfig(agentId, targetId, patch);
     }),
     manageAgentWebhooks: extensionId === "webhooks" ? manageWebhooks : undefined,
+    ensureProjectLead: extensionId === "projects" ? ensureLead : undefined,
     resolveRoomReportTarget: extensionId === "subagents" ? context.resolveRoomReportTarget : undefined,
     preparePiSubagent: extensionId === "subagents" ? context.preparePiSubagent : undefined,
     listPiSubagentModels: extensionId === "subagents" ? context.listPiSubagentModels : undefined,
@@ -379,6 +381,13 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
     },
     preparePiSubagent,
     listPiSubagentModels,
+    ensureProjectLead: async (input) => {
+      // Waits for the gateway, as createPrivateThread does.
+      await privateThreads;
+      // A hot reload starts extensions under the extension lock, where a config reload throws.
+      return afterExtensionMutation(async () =>
+        (await import("../agent-management/project-lead.js")).ensureProjectLead(input));
+    },
     manageAgentWebhooks: async (agentId, actor, request) => {
       assertOutsideExtensionMutation();
       const agent = getAgent(agentId);

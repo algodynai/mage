@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "pnpm --filter @mage/shared --filter @mage/extension-human-chat --filter @mage/extension-irc --filter @mage/extension-heartbeat --filter @mage/extension-scheduler --filter @mage/extension-langfuse --filter @mage/extension-multi-user --filter @mage/extension-discord --filter @mage/extension-slack --filter @mage/extension-telegram --filter @mage/extension-mattermost --filter @mage/extension-webhooks --filter @mage/extension-subagents --filter @mage/extension-orchestrator --filter @mage/gateway --filter @mage/agent-runner build",
+    "build": "pnpm --filter @mage/shared --filter @mage/extension-human-chat --filter @mage/extension-irc --filter @mage/extension-heartbeat --filter @mage/extension-scheduler --filter @mage/extension-langfuse --filter @mage/extension-multi-user --filter @mage/extension-discord --filter @mage/extension-slack --filter @mage/extension-telegram --filter @mage/extension-mattermost --filter @mage/extension-webhooks --filter @mage/extension-subagents --filter @mage/extension-projects --filter @mage/extension-orchestrator --filter @mage/gateway --filter @mage/agent-runner build",
     "build:web": "pnpm --filter @mage/web build",
     "dev": "pnpm exec tsx scripts/dev.ts",
     "dev:gateway": "pnpm --filter @mage/shared exec tsc --watch --preserveWatchOutput & NODE_OPTIONS='--conditions=development' MAGE_WEB_DEV=1 pnpm --filter @mage/gateway exec tsx watch --include '../../packages/shared/dist/**/*' src/cli/index.ts gateway",

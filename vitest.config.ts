@@ -44,6 +44,7 @@ export default defineConfig({
       { find: /^@mage\/extension-multi-user\/runtime-state$/, replacement: extSrc("multi-user", "runtime-state.ts") },
       { find: "@mage/extension-multi-user", replacement: extSrc("multi-user") },
       { find: "@mage/extension-subagents", replacement: extSrc("subagents") },
+      { find: "@mage/extension-projects", replacement: extSrc("projects") },
     ],
   },
   test: {

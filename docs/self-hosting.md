@@ -163,6 +163,7 @@ Back up:
 - scheduler outputs and board content roots
 - `uploads/`, the attachment copies of sandboxed agents with external workspaces
 - `auth.db` when multi-user mode is enabled
+- `$MAGE_HOME/extensions/projects/` when Projects is on: the Durable backup does not include it
 
 Agent data is in `<workspace>/data`. A backup of `$MAGE_HOME` alone does not include the data of an external agent, so back up its workspace too. The Durable backup did not include `data` before, and does not include it now. A sandboxed agent can read and write `<workspace>/data`, also when the workspace is read-only. On the first start after the upgrade, Mage moves the old data and upload folders of sandboxed external agents. See [Data and upload folders](data-layout.md#data-and-upload-folders).
 

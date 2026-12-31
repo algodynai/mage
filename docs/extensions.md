@@ -33,6 +33,7 @@ Some messaging transports retain supported per-agent compatibility config. Webho
 | `mattermost`   | Mattermost channel/thread/DM transport     | [Messaging channels](channels.md#mattermost) / [package README](../packages/extensions/mattermost/README.md) |
 | `multiUser`    | Better Auth, teams, agent forks, isolation | [package README](../packages/extensions/multi-user/README.md)                               |
 | `orchestrator` | Tracker-backed autonomous workers          | [package README](../packages/extensions/orchestrator/README.md)                             |
+| `projects`     | Projects with a lead agent in its own thread | [package README](../packages/extensions/projects/README.md)                                 |
 | `scheduler`    | Cron, scripts, delivery                    | [Scheduling](scheduling.md) / [package README](../packages/extensions/scheduler/README.md)  |
 | `slack`        | Slack Socket Mode transport                | [package README](../packages/extensions/slack/README.md)                                    |
 | `subagents`    | Project-agnostic CLI runs                  | [package README](../packages/extensions/subagents/README.md)                                |
@@ -310,6 +311,10 @@ const page = await ctx.readPrivateThreadHistory!(agentId, owner, threadId, { lim
 - `includeToolDetails: true` adds `toolCalls` to assistant messages.
 - An extension reads only the threads that it created. An unknown or deleted thread, a thread of another person or extension, and lost access to the agent all give `Thread not found`.
 - The calling agent does not matter. A tool in a chat with agent A can read a thread of agent B for the same person.
+
+## Project Lead setup
+
+`ctx.ensureProjectLead?({ agentId? })` makes sure that the agent `project-lead` exists, and returns `project-lead`. It changes nothing when the agent exists. `agentId` is the preferred agent to copy the model from. It is bound to the `projects` extension only. It waits until the gateway is up and until a running extension operation ends, so do not await it inside `start`. It rejects when the agent was deleted (it is in the trash), when the ID is not free, when the discovery rules refuse the folder, and on a multi-user gateway with no superadmin.
 
 ### Hidden threads
 

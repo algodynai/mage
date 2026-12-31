@@ -1977,6 +1977,12 @@ export interface ExtensionContext {
     actor: WebhookToolActor,
     request: WebhookAdminRequest
   ): Promise<unknown>;
+  /**
+   * Make sure that the agent `project-lead` exists, and return its ID. `agentId` is the preferred
+   * source of its model. It waits until the gateway is up: an extension must not await it in
+   * `start`. Bound to the `projects` extension only.
+   */
+  ensureProjectLead?(input?: { agentId?: string }): Promise<string>;
   audit?: { record(entry: SettingsAuditEntry): void };
   credentialConnect?: import("./credential-connect.js").CredentialConnectHost;
   // Host-owned encrypted credentials, available to external extensions.

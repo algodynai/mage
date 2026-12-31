@@ -841,7 +841,9 @@ Callers read through the existing scoped history readers.
 
 Capability discovery is a factory meta-extension that is always loaded alongside task lifecycle tools. It reads the current built-in/external registry and agent `mcp.json` files on each dead-end lookup; it never resolves extension secrets while listing tools. Its self-enable path reuses the agent extension config writer and live extension reload.
 
-The gateway ignores retired Board, Projects, and Threadit blocks before environment resolution in `resolveStartupConfig`, for startup and reload. The web app registers a removal notice for old bookmarks.
+The gateway ignores retired Board and Threadit blocks before environment resolution in `resolveStartupConfig`, for startup and reload. The web app registers a removal notice for old bookmarks, also for `/projects`.
+
+Projects (`packages/extensions/projects`, loaded only for `extensions.projects.enabled: true`): `store.ts` is the only code for `$MAGE_HOME/extensions/projects/` (each read and change takes the owner), `workspace.ts` the only code that touches a project folder, `access.ts` gives the owner from the verified run context (Main and private threads; admins only on multi-user), and `index.ts` has the tools and the thread prompt. `agent-management/project-lead.ts` creates the `project-lead` agent behind `ctx.ensureProjectLead`. See the [package README](../packages/extensions/projects/README.md).
 
 ## Subagents and tracker orchestration
 

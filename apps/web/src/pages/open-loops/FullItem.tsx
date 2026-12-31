@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { OpenLoop } from "../../api/open-loops";
 import { Icon } from "../../components/ui/Icon";
 import type { createAgents } from "./agents";
@@ -55,7 +55,8 @@ export function FullItem(props: {
   });
 
   // Another item starts at the top of its text, and Back takes the focus from all but a step button.
-  createEffect(on(() => item().id, () => {
+  // The memo runs this only when the ID changes, not at each new version of the same item.
+  createEffect(on(createMemo(() => item().id), () => {
     scroller.scrollTop = 0;
     if (!document.activeElement?.matches(".open-loops-step:enabled")) backButton.focus({ preventScroll: true });
   }, { defer: true }));

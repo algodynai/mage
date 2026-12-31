@@ -1898,6 +1898,21 @@ it("opens an item full screen at phone width, with its head, exchange and links,
   expect(document.activeElement).toBe(first);
 });
 
+it("keeps the focus in the full-screen reply box while I type and when the list is read again", async () => {
+  atPhone();
+  items = [main, roomReply];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  box().focus();
+  type(box(), "G");
+  expect(document.activeElement).toBe(box());
+  items = [{ ...main, text: "Thirteen crates." }, roomReply];
+  listRead();
+  await waitFor(() => expect(page.getByRole("dialog", { name: "Thirteen crates." })).toBeTruthy());
+  expect(document.activeElement).toBe(box());
+});
+
 it("goes through one section with Previous and Next, keeps the read reply and the unsent text", async () => {
   atPhone();
   items = [main, roomReply, quiet];

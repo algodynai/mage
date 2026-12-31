@@ -36,6 +36,11 @@ const models = [
 const response = (body: unknown, status = 200) => Response.json(body, { status });
 const heading = (name: string) => findByRole(root, "heading", { name });
 const button = (name: string, scope: HTMLElement = root) => findByRole(scope, "button", { name });
+const pickOwnedModel = async () => {
+  fireEvent.click(await findByRole(root, "button", { name: /^Model:/ }));
+  fireEvent.click(getByRole(root, "option", { name: /Owned/ }));
+  await button("Model: Owned, OpenAI · API key");
+};
 const click = async (name: string, scope?: HTMLElement) => {
   const control = await button(name, scope) as HTMLButtonElement;
   await waitFor(() => expect(control.disabled).toBe(false));
@@ -284,6 +289,7 @@ it("filters providers and returns focus after Escape or a keyboard choice", asyn
 
 it("shows device tabs and selects a Pi CLI runtime model in onboarding", async () => {
   boot("/setup?step=agent");
+  await pickOwnedModel();
   await click("Model: Owned, OpenAI · API key");
   const search = getByRole(root, "combobox", { name: "Search models" });
   expect(document.activeElement).toBe(search);
@@ -304,6 +310,7 @@ it("shows the crafting screen until a failed create returns", async () => {
   await modelScreen();
   await click("Continue");
   fireEvent.input(await findByRole(root, "textbox", { name: "Name" }), { target: { value: "Test Agent" } });
+  await pickOwnedModel();
   await click("Create agent");
   const screen = await findByRole(root, "dialog", { name: "Agent creation" });
   expect(within(screen).getByRole("status").textContent).toContain("Crafting Test Agent");
@@ -330,6 +337,7 @@ it("retries creation from the Try again in the create error", async () => {
   await modelScreen();
   await click("Continue");
   await heading("Create your first agent.");
+  await pickOwnedModel();
   await click("Create agent");
   const alert = await findByRole(root, "alert");
   expect(alert.textContent).toBe("Could not create the agent. Try again");
@@ -374,7 +382,7 @@ it.each([undefined, true])("retries creation with gateway ribbon support %s", as
   await click("Inbox helper");
   expect(name.value).toBe(original);
   expect((getByRole(root, "textbox", { name: "Purpose" }) as HTMLInputElement).value).toBe("Sort my inbox and draft my replies.");
-  expect(await button("Model: Owned, OpenAI · API key")).toBeTruthy();
+  await pickOwnedModel();
   await click("Create agent");
   expect((await findByRole(root, "alert")).textContent).toBe("Remove the $env: or $secret: prefix. Try again");
   await click("Retry");
@@ -391,6 +399,13 @@ function holdReply() {
   return { pending, reply };
 }
 
+it("restores the model of a saved first agent draft", async () => {
+  const draft = { requestId: "e00d31de-0bcf-4835-9478-d067b8f57e93", name: "Saved agent", purpose: "", avatar: null, model: { provider: "openai", model: "owned", source: "owned" } };
+  sessionStorage.setItem("mage:desktop-setup-draft", JSON.stringify(draft));
+  boot("/setup?step=agent");
+  expect(await button("Model: Owned, OpenAI · API key")).toBeTruthy();
+});
+
 it("retries the same submission after a reload with no models", async () => {
   const lost = holdReply();
   const drafts: Record<string, unknown>[] = [];
@@ -406,6 +421,7 @@ it("retries the same submission after a reload with no models", async () => {
   await click("Continue");
   const name = await findByRole(root, "textbox", { name: "Name" });
   fireEvent.input(name, { target: { value: "Saved agent" } });
+  await pickOwnedModel();
   await click("Create agent");
   await waitFor(() => expect(drafts).toHaveLength(1));
   dispose?.();
@@ -617,6 +633,7 @@ it("opens the original chat after create succeeds but the setup exit save fails"
   boot("/setup");
   await modelScreen();
   await click("Continue");
+  await pickOwnedModel();
   await click("Create agent");
   await button("Retry");
   expect(location.pathname).toBe("/setup");
@@ -736,6 +753,7 @@ it("starts again, saves new chat IDs, and sends one greeting after a reload befo
   await modelScreen();
   await click("Continue");
   GreetingSocket.openSends = false;
+  await pickOwnedModel();
   await click("Create agent");
   await waitFor(() => expect(location.pathname).toBe("/chat/alpha"));
   expect(firstChat).not.toEqual(oldChat);
@@ -1031,6 +1049,7 @@ it.each([true, false])("shows the empty list action only in desktop mode (%s)", 
     await click("Create agent");
     await heading("Create your first agent.");
     await waitFor(() => expect(new URLSearchParams(location.search).get("return")).toBe("/agents"));
+    await pickOwnedModel();
     await click("Create agent");
     await waitFor(() => expect(location.pathname).toBe("/chat/alpha"));
     expect(new URLSearchParams(location.search).get("session")).toBe(firstChat?.sessionId);
@@ -1063,26 +1082,24 @@ it.each(["//elsewhere.test/", "/\\elsewhere.test/", "https://elsewhere.test/", "
   expect(location.pathname).toBe("/setup");
 });
 
-it.each([false, true])("defaults to a Device runtime row ahead of an environment key, and to an owned model ahead of both: owned present %s", async (hasOwned) => {
+// ALG-1264 "Testing Decisions": no model is preselected.
+it("opens the first agent with no model, and keeps Create disabled until one is picked", async () => {
   const submitted: unknown[] = [];
-  const runtime = { ...models[2], provider: "codex", model: "cedar-cli", name: "Cedar CLI", source: "codex", runtime: "codex" };
   overrides = (path, method, body) => {
-    if (path === "/api/model-access/models") return response({ models: [models[1], runtime, ...(hasOwned ? [models[3]] : [])] });
     if (path === "/api/agents" && method === "POST") {
       submitted.push(body.model);
       return response({ error: "fixture_stop", message: "Fixture stopped after submission." }, 400);
     }
   };
-
   boot("/setup");
   await modelScreen();
   await click("Continue");
   await heading("Create your first agent.");
+  expect((await findByRole(root, "button", { name: /^Model:/ })).textContent).toContain("Select a model");
+  expect((await button("Create agent") as HTMLButtonElement).disabled).toBe(true);
+  await pickOwnedModel();
   await click("Create agent");
-  await waitFor(() => expect(submitted).toEqual([
-    hasOwned ? { provider: "openai", model: "owned", source: "owned" }
-      : { provider: "codex", model: "cedar-cli", source: "codex", runtime: "codex" },
-  ]));
+  await waitFor(() => expect(submitted).toEqual([{ provider: "openai", model: "owned", source: "owned" }]));
 });
 
 it.each([

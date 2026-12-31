@@ -1,11 +1,11 @@
 import path from "node:path";
 import { platformName } from "@mage/shared/branding";
-import { defaultModel, freeModel, modelReadiness, pickerModel } from "./model-picker.js";
+import { freeModel, modelReadiness, paidModels, pickerModel } from "./model-picker.js";
 import { Hono } from "hono";
 import { z } from "zod";
 import { ModelSourceSchema, type ModelSource } from "@mage/shared";
 import { isAnthropicOAuthToken } from "./literal-key.js";
-import { checkLiteralModelKey, completeModelOnce, createModelAuth, credentialedModels, isLiteralKey, isSafeModelAccessError, readModelConfig } from "./model-auth.js";
+import { checkLiteralModelKey, completeModelOnce, createModelAuth, credentialedModels, isLiteralKey, isSafeModelAccessError, readModelConfig, type KeyCheck } from "./model-auth.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { getLoadedConfig, loadConfig } from "../config/index.js";
 import { CatalogOperationError, installFromCatalog } from "../extensions/release-catalog.js";
@@ -42,7 +42,6 @@ type PickerRow = {
   source: ModelSource;
   credentialType: "oauth" | "api_key";
   ready: boolean;
-  default: boolean;
   free: boolean;
   native?: true;
   runtime?: string;
@@ -67,11 +66,10 @@ async function readDeviceRuntimeModels({ runtime }: LoadedAgentRuntime, source: 
       logWarn("Device runtime returned no models", { runtime: runtime.id });
       return [];
     }
-    const preferred = models.find(({ id }) => id === "default") ?? models[0];
     const tab = source === "cli" ? { runtimeName: runtime.displayName } : {};
     return models.map((model) => ({
       provider: runtime.id, model: model.id, name: model.label ?? model.id, source, runtime: runtime.id,
-      ready: false, free: false, credentialType: "oauth" as const, default: model === preferred, ...tab,
+      ready: false, free: false, credentialType: "oauth" as const, ...tab,
     }));
   } catch {
     logWarn("Could not list Device runtime models", { runtime: runtime.id });
@@ -167,7 +165,7 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
       return [{ ...entry, name: provider.name, ...(hint && { keyHint: hint }) }];
     });
     const apiKeyProviders = runtime.getProviders()
-      .filter((provider) => !API_KEY_LOGIN_REQUIRES_MORE_INPUT.has(provider.id) && provider.auth.apiKey?.login && defaultModel(runtime.getModels(provider.id)))
+      .filter((provider) => !API_KEY_LOGIN_REQUIRES_MORE_INPUT.has(provider.id) && provider.auth.apiKey?.login && paidModels(runtime.getModels(provider.id)).length > 0)
       .map(({ id, name }) => ({ id, name }));
     return c.json({ cliRuntimes: await readCliRuntimeStatuses(await hidden.ids()), owned, oauthProviders: Object.keys(OAUTH_HOSTS), apiKeyProviders, attempts: attempts.openAttempts() });
   });
@@ -218,11 +216,20 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
     try {
       const config = await readModelConfig(home);
       const { runtime } = await getAuth();
-      const model = defaultModel(runtime.getModels(provider));
-      if (!model || !runtime.getProvider(provider)?.auth.apiKey?.login) return c.json({ error: "unknown_provider" }, 404);
+      // Five tries: the three cheapest Fireworks entries are spot routers.
+      const candidates = paidModels(runtime.getModels(provider)).slice(0, 5);
+      if (!candidates.length || !runtime.getProvider(provider)?.auth.apiKey?.login) return c.json({ error: "unknown_provider" }, 404);
       if (!checkOnly && !replace && (await runtime.listCredentials()).some((entry) => entry.providerId === provider)) return c.json({ error: "replacement_required", provider }, 409);
-      const checked = await checkKey(provider, key, model.id, home, { config });
-      if (checked !== true) return c.json({ error: "key_check_failed", message: checked === "custom_headers" ? `${platformName(getLoadedConfig()?.branding)} cannot check this key because the model config adds custom headers.` : "The API key check failed." }, 422);
+      let checked: KeyCheck = "model_failed";
+      let model = candidates[0]!;
+      // One limit for all the tries together.
+      const signal = AbortSignal.timeout(20_000);
+      for (const candidate of candidates) {
+        model = candidate;
+        checked = await checkKey(provider, key, model.id, home, { config }, signal);
+        if (checked !== "model_failed" || signal.aborted) break;
+      }
+      if (checked !== "valid") return c.json({ error: "key_check_failed", message: checked === "custom_headers" ? `${platformName(getLoadedConfig()?.branding)} cannot check this key because the model config adds custom headers.` : "The API key check failed." }, 422);
       if (!checkOnly) await runtime.login(provider, "api_key", {
         prompt: async (prompt) => {
           if (prompt.type !== "secret") throw new Error("The model access request failed.");
@@ -272,14 +279,12 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
     return c.json(await status());
   });
   const modelsFor = async (runtime: Awaited<ReturnType<typeof getAuth>>["runtime"], onlyProvider?: string) =>
-    (await credentialedModels(runtime, { provider: onlyProvider })).flatMap(({ provider, source, credentialType, models, native }) => {
-      const preferred = defaultModel(models)?.id;
-      return models.map((model) => ({
+    (await credentialedModels(runtime, { provider: onlyProvider })).flatMap(({ provider, source, credentialType, models, native }) =>
+      models.map((model) => ({
         provider, model: model.id, name: model.name, source, credentialType,
-        ready: modelReadiness.isReady(source, provider, model.id), default: model.id === preferred, free: freeModel(model),
+        ready: modelReadiness.isReady(source, provider, model.id), free: freeModel(model),
         ...(native && { native }),
-      }));
-    });
+      })));
   /** Pickers read cached CLI rows. A write passes `fresh` with the runtime ids it validates. */
   /** `singleUserOnly`: the caller may see the CLI runtimes that a multi-user gateway otherwise leaves out. The cache never holds per-user rows: this filters before it. */
   const listModels = async (options: { fresh?: Iterable<string>; singleUserOnly?: boolean } = {}): Promise<PickerRow[]> => {

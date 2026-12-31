@@ -44,24 +44,25 @@ it.each([
   await expect(createInstructionWriter(getAuth)({ name: "Fixture", model })).resolves.toEqual(expected);
 });
 
-it("lists a default without calling the model and marks it ready after a successful check", async () => {
+it("lists a model without calling it and marks it ready after a successful check", async () => {
   await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "fake-picker-key" } }));
   const call = vi.fn(async () => successfulCall());
   vi.stubGlobal("fetch", call);
   const { createModelAccess } = await import("./model-access.js");
   const { routes } = createModelAccess(home);
   const list = async () => (await (await routes.request("/models")).json()).models;
-  expect(await list()).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "openai", model: "gpt-6-luna", ready: false, default: true })]));
+  expect(await list()).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "openai", model: "gpt-6-luna", ready: false })]));
   expect(call).not.toHaveBeenCalled();
   const res = await routes.request("/models/check", { method: "POST", body: '{"provider":"openai","model":"gpt-6-luna"}' });
   expect(await res.json()).toMatchObject({ ready: true });
-  expect(await list()).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "openai", model: "gpt-6-luna", ready: true, default: true })]));
+  expect(await list()).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "openai", model: "gpt-6-luna", ready: true })]));
+  expect((await list()).filter((row: object) => "default" in row)).toEqual([]);
   expect(call).toHaveBeenCalledTimes(1);
   expect((await routes.request("/openai", { method: "DELETE" })).status).toBe(204);
   expect(await list()).toEqual([]);
 });
 
-it("does not set a default or probe an API key for a free-only catalog", async () => {
+it("does not offer or probe an API key for a free-only catalog", async () => {
   await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "fake-picker-key" } }));
   const { createModelAccess } = await import("./model-access.js");
   const { createModelAuth } = await import("./model-auth.js");
@@ -72,10 +73,10 @@ it("does not set a default or probe an API key for a free-only catalog", async (
   vi.spyOn(auth.runtime, "getModels").mockImplementation((provider) => provider === "openai" ? [free] : read(provider));
   const available = auth.runtime.getAvailable.bind(auth.runtime);
   vi.spyOn(auth.runtime, "getAvailable").mockImplementation(async (provider) => provider === "openai" ? [free] : available(provider));
-  const checkKey = vi.fn(async () => true as const);
+  const checkKey = vi.fn(async () => "valid" as const);
   const { routes } = createModelAccess(home, { createAuth: async () => auth, checkKey });
   expect(await (await routes.request("/models")).json()).toEqual({ models: [
-    expect.objectContaining({ provider: "openai", model: free.id, default: false, free: true, ready: false }),
+    expect.objectContaining({ provider: "openai", model: free.id, free: true, ready: false }),
   ] });
   const status = await (await routes.request("/")).json();
   expect(status.apiKeyProviders).not.toContainEqual(expect.objectContaining({ id: "openai" }));
@@ -106,14 +107,14 @@ function providerStream(events: Array<{ type?: string; [key: string]: unknown }>
   return new Response(events.map((event) => `${event.type ? `event: ${event.type}\n` : ""}data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
 }
 
-it("lists a separate default row for the stored key and environment key of the same provider", async () => {
+it("lists a separate row for the stored key and environment key of the same provider", async () => {
   vi.stubEnv("OPENAI_API_KEY", "fake-environment-key");
   await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "fake-owned-key" } }));
   const { createModelAccess } = await import("./model-access.js");
   const { models } = await (await createModelAccess(home).routes.request("/models")).json();
   expect(models.filter((row: { provider: string; model: string }) => row.provider === "openai" && row.model === "gpt-6-luna")).toEqual([
-    expect.objectContaining({ source: "owned", credentialType: "api_key", default: true, ready: false }),
-    expect.objectContaining({ source: "environment", credentialType: "api_key", default: true, ready: false }),
+    expect.objectContaining({ source: "owned", credentialType: "api_key", ready: false }),
+    expect.objectContaining({ source: "environment", credentialType: "api_key", ready: false }),
   ]);
 });
 
@@ -215,7 +216,7 @@ it("does not treat the Bedrock ambient credential sentinel as a separate API key
   const { routes, getAuth } = createModelAccess(home);
   const bedrock = async () => (await (await routes.request("/models")).json()).models.filter((row: { provider: string }) => row.provider === "amazon-bedrock");
   expect(await bedrock()).toContainEqual(expect.objectContaining({ source: "environment", native: true }));
-  const choice = (await bedrock()).find((row: { default: boolean }) => row.default);
+  const choice = (await bedrock()).find((row: { model: string }) => row.model.includes("claude"));
   const { runtime, requireModelAuth } = await getAuth(choice);
   const model = runtime.getModel(choice.provider, choice.model)!;
   await expect(requireModelAuth(model)).resolves.toBeUndefined();
@@ -296,7 +297,7 @@ it("lists only the Copilot models that the owned account can use", async () => {
   expect(response.status).toBe(200);
   const body = await response.json() as { models: Array<{ provider: string }> };
   expect(body.models.filter((model) => model.provider === "github-copilot")).toEqual([
-    expect.objectContaining({ model: allowed, source: "owned", default: true, ready: false }),
+    expect.objectContaining({ model: allowed, source: "owned", ready: false }),
   ]);
   expect(call).not.toHaveBeenCalled();
 });
@@ -316,7 +317,7 @@ it("does not send a submitted key when the model config is invalid", async () =>
 
 it.each([
   { level: "provider", config: { headers: { "x-goog-api-key": "fake-configured-key" } } },
-  { level: "model", config: { modelOverrides: { "gemini-2.5-flash": { headers: { "x-test-label": "test" } } } } },
+  { level: "model", config: { modelOverrides: { "gemini-2.5-flash-lite": { headers: { "x-test-label": "test" } } } } },
 ])("refuses a custom header on the $level without a request or save", async ({ config }) => {
   await fs.writeFile(path.join(home, "models.json"), JSON.stringify({ providers: { google: config } }));
   const call = vi.fn(async () => successfulCall());
@@ -360,10 +361,10 @@ it.each([
   });
   if (provider === "cloudflare-ai-gateway") {
     const { createModelAuth, checkLiteralModelKey } = await import("./model-auth.js");
-    const { defaultModel } = await import("./model-picker.js");
+    const { pickerModel } = await import("./model-picker.js");
     const { runtime } = await createModelAuth({ home });
-    const model = defaultModel(runtime.getModels(provider));
-    expect(await checkLiteralModelKey(provider, "fake-submitted-key", model!.id, home)).toBe(true);
+    const model = runtime.getModels(provider).find(pickerModel);
+    expect(await checkLiteralModelKey(provider, "fake-submitted-key", model!.id, home)).toBe("valid");
   } else {
     const { createModelAccess } = await import("./model-access.js");
     const { routes } = createModelAccess(home);
@@ -441,4 +442,121 @@ it("lists and accepts only providers that need no input other than the key", asy
   }
   expect(call).not.toHaveBeenCalled();
   expect(await (await routes.request("/")).json()).toMatchObject({ owned: [] });
+});
+
+/** Adds fixture models that cost less than every catalog model, so the expected order does not depend on the catalog. */
+async function fixtureModels(provider: string, prices: Array<[id: string, input: number, output: number]>, extra: Record<string, unknown> = {}) {
+  await fs.writeFile(path.join(home, "models.json"), JSON.stringify({ providers: { [provider]: {
+    models: prices.map(([id, input, output]) => ({ id, cost: { input, output, cacheRead: 0, cacheWrite: 0 } })), ...extra,
+  } } }));
+}
+
+async function checkKeyWith(provider: string, reply: (model: string, call: number) => Response) {
+  const tried: string[] = [];
+  vi.stubGlobal("fetch", async (input: string | Request | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const model = /\/models\/([^:/]+):/.exec(request.url)?.[1] ?? (await request.json() as { model: string }).model;
+    tried.push(model);
+    return reply(model, tried.length);
+  });
+  const { createModelAccess } = await import("./model-access.js");
+  const response = await createModelAccess(home).routes.request("/api-key", {
+    method: "POST", body: JSON.stringify({ provider, key: "fake-submitted-key", checkOnly: true }),
+  });
+  return { status: response.status, body: await response.json(), tried };
+}
+
+it("tests a key with the cheapest paid model, by input plus output price", async () => {
+  await fixtureModels("openai", [["fixture-cheap-input", 0.000001, 0.01], ["fixture-cheapest", 0.000004, 0.000004], ["fixture:free", 0, 0]]);
+  const result = await checkKeyWith("openai", () => successfulCall());
+  expect(result).toMatchObject({ status: 200, body: { model: "fixture-cheapest", ready: true }, tried: ["fixture-cheapest"] });
+});
+
+const providerError = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const five: Array<[string, number, number]> = [1, 2, 3, 4, 5, 6].map((n) => [`fixture-${n}`, n / 1_000_000, 0]);
+
+it("tries the next cheapest model when a model fails, and reports the one that passed", async () => {
+  await fixtureModels("openai", five);
+  const result = await checkKeyWith("openai", (model) => model === "fixture-1" ? providerError(404, { error: { message: "The model does not exist." } }) : successfulCall());
+  expect(result).toMatchObject({ status: 200, body: { model: "fixture-2", ready: true }, tried: ["fixture-1", "fixture-2"] });
+});
+
+it("accepts a reply that has no text", async () => {
+  await fixtureModels("openai", five);
+  const result = await checkKeyWith("openai", () => successfulCall("", "incomplete"));
+  expect(result).toMatchObject({ status: 200, body: { model: "fixture-1", ready: true }, tried: ["fixture-1"] });
+});
+
+const rejected = { error: "key_check_failed", message: "The API key check failed." };
+
+it("stops at once when the provider answers 401", async () => {
+  await fixtureModels("openai", five);
+  const result = await checkKeyWith("openai", () => providerError(401, { error: { message: "Unauthorized" } }));
+  expect(result).toEqual({ status: 422, body: rejected, tried: ["fixture-1"] });
+});
+
+it.each([
+  { provider: "google", status: 400, error: { error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } } },
+  { provider: "xai", status: 400, error: { code: "Client specified an invalid argument", error: "Incorrect API key provided: fa***ey. You can obtain an API key from https://console.x.ai." } },
+  { provider: "openai", status: 403, error: { error: { message: "This API key is not allowed to make this request." } } },
+])("stops at once when $provider answers $status and names the API key", async ({ provider, status, error }) => {
+  const log = [vi.spyOn(console, "log"), vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
+  const result = await checkKeyWith(provider, () => providerError(status, error));
+  expect(result.body).toEqual(rejected);
+  expect(result.tried).toHaveLength(1);
+  expect(log.flatMap((spy) => spy.mock.calls).join()).not.toMatch(/API key not valid|Incorrect API key|not allowed to make/);
+  vi.restoreAllMocks();
+});
+
+it.each([400, 403])("tries the next model after a %i that does not name the API key", async (status) => {
+  await fixtureModels("openai", five);
+  const result = await checkKeyWith("openai", (model) => model === "fixture-1" ? providerError(status, { error: { message: "This model is not available." } }) : successfulCall());
+  expect(result).toMatchObject({ status: 200, tried: ["fixture-1", "fixture-2"] });
+});
+
+it("gives up after 5 models", async () => {
+  await fixtureModels("openai", five);
+  const result = await checkKeyWith("openai", () => providerError(404, { error: { message: "The model does not exist." } }));
+  expect(result).toEqual({ status: 422, body: rejected, tried: ["fixture-1", "fixture-2", "fixture-3", "fixture-4", "fixture-5"] });
+});
+
+it("stops all the tries at one 20-second limit", async () => {
+  await fixtureModels("openai", five);
+  // Each timeout gets its own controller: ending only the first one must also stop the later try.
+  const limits: AbortController[] = [];
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => (limits.push(new AbortController()), limits.at(-1)!.signal));
+  const tried: string[] = [];
+  vi.stubGlobal("fetch", async (input: string | Request | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    tried.push((await request.json() as { model: string }).model);
+    if (tried.length === 1) return providerError(404, { error: { message: "The model does not exist." } });
+    // This provider never answers.
+    return new Promise<Response>((_resolve, reject) => {
+      request.signal.addEventListener("abort", () => reject(request.signal.reason));
+      limits[0]!.abort(new DOMException("The test limit ended.", "TimeoutError"));
+    });
+  });
+  const { createModelAccess } = await import("./model-access.js");
+  const response = await createModelAccess(home).routes.request("/api-key", { method: "POST", body: JSON.stringify({ provider: "openai", key: "fake-submitted-key", checkOnly: true }) });
+  expect(await response.json()).toEqual(rejected);
+  expect(tried).toEqual(["fixture-1", "fixture-2"]);
+  timeout.mockRestore();
+});
+
+it("keeps the catalog order for equal prices", async () => {
+  await fixtureModels("openai", [["fixture-z", 0.000002, 0.000001], ["fixture-a", 0.000001, 0.000002]]);
+  const result = await checkKeyWith("openai", () => successfulCall());
+  expect(result.tried).toEqual(["fixture-z"]);
+});
+
+it("saves the key and marks ready the model that passed", async () => {
+  await fixtureModels("openai", five);
+  vi.stubGlobal("fetch", async (input: string | Request | URL, init?: RequestInit) =>
+    (await new Request(input, init).json() as { model: string }).model === "fixture-1" ? providerError(404, { error: { message: "The model does not exist." } }) : successfulCall());
+  const { createModelAccess } = await import("./model-access.js");
+  const { routes } = createModelAccess(home);
+  const saved = await routes.request("/api-key", { method: "POST", body: JSON.stringify({ provider: "openai", key: "fake-submitted-key" }) });
+  expect(await saved.json()).toEqual({ provider: "openai", model: "fixture-2", ready: true, saved: true });
+  const { models } = await (await routes.request("/models")).json() as { models: Array<{ model: string; ready: boolean }> };
+  expect(models.filter((row) => row.ready).map((row) => row.model)).toEqual(["fixture-2"]);
 });

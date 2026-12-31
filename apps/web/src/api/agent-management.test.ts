@@ -5,7 +5,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("gives each CLI's model rows the icon the gateway sends once per runtime", async () => {
   const icon = "data:image/svg+xml;base64,PHN2Zy8+";
-  const row = { provider: "grok", source: "cli", runtime: "grok", runtimeName: "Grok CLI", credentialType: "oauth", default: false, ready: false, free: false };
+  const row = { provider: "grok", source: "cli", runtime: "grok", runtimeName: "Grok CLI", credentialType: "oauth", ready: false, free: false };
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
     models: [
       { ...row, model: "orchid", name: "Orchid" },

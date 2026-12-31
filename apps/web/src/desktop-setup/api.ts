@@ -25,7 +25,7 @@ export const readSetup = () => request<DesktopSetupState>("desktop-setup");
 export type SetupUpdate = Partial<DesktopSetupState> & { retryOf?: string };
 export const saveSetup = (body: SetupUpdate) => request<DesktopSetupState>("desktop-setup", "PUT", body);
 
-export type Model = { provider: string; model: string; name: string; source: ModelSource; runtime?: string; runtimeName?: string; runtimeIcon?: string; credentialType: "oauth" | "api_key"; native?: true; default: boolean; ready: boolean; free: boolean };
+export type Model = { provider: string; model: string; name: string; source: ModelSource; runtime?: string; runtimeName?: string; runtimeIcon?: string; credentialType: "oauth" | "api_key"; native?: true; ready: boolean; free: boolean };
 export type Attempt = { provider: string; handle: string; state: "waiting-browser" | "waiting-code" | "done" | "failed" | "cancelled"; message?: string };
 export type CliRuntime = { id: string; name: string; detected: boolean; installed: boolean; enabled: boolean; version?: string };
 export type Access = { owned: { providerId: string; type: string; name: string; keyHint?: string }[]; cliRuntimes: CliRuntime[]; attempts: Attempt[]; apiKeyProviders: { id: string; name: string }[] };
@@ -61,11 +61,5 @@ export function resolveModelChoice(models: Model[], choice: { provider?: string;
       : authMode === "oauth" ? row.credentialType === "oauth" : true));
     if (match) return match;
   }
-}
-const defaultRank = (source: string) => source === "owned" ? 0 : source === "environment" ? 2 : 1;
-/** The row the gateway flags as default: owned before other sources before environment, then list order. */
-export function defaultModel(models: Model[]): Model | undefined {
-  return models.filter((model) => model.default)
-    .sort((a, b) => defaultRank(a.source) - defaultRank(b.source) || models.indexOf(a) - models.indexOf(b))[0];
 }
 export const errorText = (error: unknown) => error instanceof SetupError ? error.message : "The request failed. Try again.";

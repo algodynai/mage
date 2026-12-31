@@ -21,8 +21,6 @@ export function ModelField(props: {
   fallback?: boolean;
   fieldTrigger?: boolean;
   inlineSummary?: boolean;
-  /** Tag the gateway's default row "Default", in the trigger and the list. */
-  defaultModel?: Model;
   authMode?: Agent["authMode"];
   disabled?: boolean;
   loading?: boolean;
@@ -41,7 +39,7 @@ export function ModelField(props: {
   };
   return <ManagedModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={selected()} unavailable={unavailable()} disabled={props.disabled === true}
     loading={props.loading} loadError={props.loadError} unavailableDetail={props.unavailableDetail} nameIsLabel={props.nameIsLabel} fallback={props.fallback} fieldTrigger={props.fieldTrigger} inlineSummary={props.inlineSummary}
-    defaultKey={props.defaultModel && modelKey(props.defaultModel)} local={props.local} onAccessChanged={props.onAccessChanged}
+    local={props.local} onAccessChanged={props.onAccessChanged}
     onSelect={(key) => { const model = index().get(key); if (model) props.onChange(modelChoiceOf(model)); }} />;
 }
 

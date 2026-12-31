@@ -226,6 +226,7 @@ it("submits and retries with the same UUID on plain HTTP", async () => {
 
 // ALG-1088 Testing Decisions (Groom GO on the issue) approve the New agent page seam: the rendered page against a stubbed gateway.
 type Row = { provider: string; model: string; name: string; source: string; runtime?: string; credentialType: string; ready: boolean; default?: boolean };
+// An older linked gateway still flags a default row.
 const heron: Row = { provider: "anthropic", model: "heron", name: "Heron", source: "owned", runtime: "claude-cli", credentialType: "api_key", ready: true, default: true };
 const linden: Row = { provider: "openai", model: "linden", name: "Linden", source: "owned", credentialType: "api_key", ready: true };
 const byRole = (role: string, name: string | RegExp) => getByRole(document.body, role, { name });
@@ -270,19 +271,28 @@ function mountPage() {
 const modelTrigger = () => byRole("button", /^Model:/) as HTMLButtonElement;
 const modelReady = () => waitFor(() => expect(modelTrigger().disabled).toBe(false));
 
-it("preselects the gateway's default model and creates with it without opening the picker", async () => {
+const pickOption = (name: RegExp) => {
+  fireEvent.click(modelTrigger());
+  fireEvent.click(byRole("option", name));
+};
+const createButton = () => byRole("button", "Create agent") as HTMLButtonElement;
+
+// ALG-1264 "Testing Decisions": no model is preselected.
+it("opens with no model, and keeps Create disabled until one is picked", async () => {
   const created = stubGateways();
   mountPage();
   await modelReady();
-  expect(modelTrigger().textContent).toContain("Heron");
-  expect(within(modelTrigger()).getByText("Default")).toBeTruthy();
+  expect(modelTrigger().textContent).toContain("Select a model");
   fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
-  fireEvent.click(byRole("button", "Create agent"));
+  expect(createButton().disabled).toBe(true);
+  pickOption(/Heron/);
+  expect(createButton().disabled).toBe(false);
+  fireEvent.click(createButton());
   await waitFor(() => expect(created).toHaveLength(1));
   expect(created[0].body.model).toStrictEqual({ provider: "anthropic", model: "heron", source: "owned", runtime: "claude-cli" });
 });
 
-it("leaves a form holding only the preselected model without asking, and asks once a model is picked", async () => {
+it("leaves an untouched form without asking, and asks once a model is picked", async () => {
   stubGateways();
   mountPage();
   await modelReady();
@@ -293,27 +303,25 @@ it("leaves a form holding only the preselected model without asking, and asks on
 
   mountPage();
   await modelReady();
-  fireEvent.click(modelTrigger());
-  fireEvent.click(byRole("option", /Linden/));
-  expect(within(modelTrigger()).queryByText("Default")).toBeNull();
+  pickOption(/Linden/);
   fireEvent.keyDown(window, { key: "Escape" });
   expect(byRole("alertdialog", "Discard this new agent?")).toBeTruthy();
   expect(location.pathname).toBe("/agents/new");
 });
 
-it("selects the new gateway's default when a switch drops the earlier model", async () => {
-  const finch: Row = { provider: "google", model: "finch", name: "Finch", source: "owned", credentialType: "api_key", ready: true, default: true };
-  stubGateways({ linked: ["Mac-Studio"], models: (gateway) => gateway ? [finch] : [heron, linden] });
+it("keeps a picked model on a gateway that has it, and empties the field on one that does not", async () => {
+  const finch: Row = { provider: "google", model: "finch", name: "Finch", source: "owned", credentialType: "api_key", ready: true };
+  stubGateways({ linked: ["Mac-Studio", "Orchard"], models: (gateway) => gateway === "Orchard" ? [finch] : [heron, linden] });
   mountPage();
   await modelReady();
-  fireEvent.click(modelTrigger());
-  fireEvent.click(byRole("option", /Linden/));
-  expect(modelTrigger().textContent).toContain("Linden");
+  pickOption(/Linden/);
   fireEvent.click(byRole("radio", "Mac-Studio"));
-  await waitFor(() => expect(modelTrigger().textContent).toContain("Finch"));
-  expect(within(modelTrigger()).getByText("Default")).toBeTruthy();
-  fireEvent.click(byRole("radio", "This computer"));
-  await waitFor(() => expect(modelTrigger().textContent).toContain("Heron"));
+  await modelReady();
+  expect(modelTrigger().textContent).toContain("Linden");
+  fireEvent.click(byRole("radio", "Orchard"));
+  await waitFor(() => expect(modelTrigger().textContent).toContain("Select a model"));
+  await modelReady();
+  expect(createButton().disabled).toBe(true);
 });
 
 it.each([
@@ -344,7 +352,7 @@ it.each([
   await waitFor(() => expect(queryByRole(document.body, "alert")).toBeNull());
   expect(reads.length).toBe(before + 1);
   await modelReady();
-  expect(modelTrigger().textContent).toContain("Heron");
+  expect(modelTrigger().textContent).toContain("Select a model");
 });
 
 it.each([
@@ -444,6 +452,7 @@ it("sends a shuffled face, and asks before an in-app link drops the draft", asyn
   expect(location.pathname).toBe("/agents/new");
   fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
   fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
+  pickOption(/Linden/);
   fireEvent.click(byRole("button", "Create agent"));
   await waitFor(() => expect(created).toHaveLength(1));
   expect(ribbonAvatarSchema.safeParse(created[0].body.avatar).success).toBe(true);
@@ -461,6 +470,7 @@ it("highlights the avatar row while an image is dragged over it, and creates wit
   expect(within(row).queryByText("Drop image")).toBeNull();
   expect(within(row).getByRole("button", { name: "Remove image" })).toBeTruthy();
   fireEvent.input(byRole("textbox", "Name"), { target: { value: "Nora" } });
+  pickOption(/Linden/);
   fireEvent.click(byRole("button", "Create agent"));
   await waitFor(() => expect(created).toHaveLength(1));
   expect(created[0].image).toBe(image);

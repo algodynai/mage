@@ -190,7 +190,7 @@ it("lists and checks free models and creates an agent only with an eligible sour
   const pick = (id: string) => ({ provider: "openai", model: id });
   const check = (id: string) => request("/api/model-access/models/check", json(pick(id)));
   const models = async () => (await (await request("/api/model-access/models")).json()).models;
-  expect(await models()).toEqual(expect.arrayContaining(marked.map((id) => expect.objectContaining({ ...pick(id), source: "owned", default: false, free: true }))));
+  expect(await models()).toEqual(expect.arrayContaining(marked.map((id) => expect.objectContaining({ ...pick(id), source: "owned", free: true }))));
   expect(await models()).not.toEqual(expect.arrayContaining([expect.objectContaining(pick(unmarked))]));
   expect((await check(unmarked)).status).toBe(404);
   expect(await (await create({ ...body(), model: pick(unmarked) })).json()).toMatchObject({ error: "unavailable_model" });

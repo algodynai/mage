@@ -9,7 +9,7 @@ import { TextField } from "../components/ui/Field";
 import { Icon } from "../components/ui/Icon";
 import { avatarForGateway, UnsupportedRibbonAvatar, type ModelChoice } from "../api/agent-management";
 import { capabilities } from "../lib/capabilities";
-import { defaultModel, errorText, modelKey, request, resolveModelChoice, type Model } from "./api";
+import { errorText, modelKey, request, resolveModelChoice, type Model } from "./api";
 
 const names = ["Jarvis", "Samantha", "MageBot", "AI Chief of Staff"];
 const randomName = () => names[Math.floor(Math.random() * names.length)];
@@ -44,13 +44,15 @@ export function FirstAgent(props: { models: Model[]; onCreated: (id: string, ses
   const [customizing, setCustomizing] = createSignal(false);
   const [createdId, setCreatedId] = createSignal<string>();
   const previewId = () => createdId() ?? agentIdFromName(name());
-  const initialModel = saved ? resolveModelChoice(props.models, saved.model) : defaultModel(props.models);
-  const [selected, setSelected] = createSignal(initialModel ? modelKey(initialModel) : "");
+  const [picked, setPicked] = createSignal<string>();
   const [creating, setCreating] = createSignal<Draft>();
   const [doneAt, setDoneAt] = createSignal<number>();
   const [error, setError] = createSignal("");
   const [retry, setRetry] = createSignal<Draft | undefined>(saved);
-  const model = createMemo(() => props.models.find((row) => modelKey(row) === selected()));
+  // A saved draft can mount before the model list arrives.
+  const model = createMemo(() => picked() === undefined
+    ? saved && resolveModelChoice(props.models, saved.model)
+    : props.models.find((row) => modelKey(row) === picked()));
   let disposed = false;
   onCleanup(() => { disposed = true; });
   const change = () => { setRetry(undefined); setError(""); };
@@ -109,7 +111,7 @@ export function FirstAgent(props: { models: Model[]; onCreated: (id: string, ses
           }</For></div>
         </div>
         <ManagedModelPicker local models={props.models} selected={model()} unavailable={retry()?.model} disabled={!!creating()} onAccessChanged={props.onAccessChanged}
-          onSelect={(value) => { change(); setSelected(value); }} />
+          onSelect={(value) => { change(); setPicked(value); }} />
       </div>
     </div>
     <Show when={error()}>

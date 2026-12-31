@@ -125,6 +125,8 @@ export async function createModelAuth(options: {
   refreshOnCreate?: boolean;
   env?: Record<string, string>;
   submitted?: { provider: string; key: string };
+  /** Gets each provider error before its safe text replaces it. Never send or log the raw text. */
+  onProviderError?: (status: number | undefined, message: string) => void;
 } = {}) {
   const { ModelRuntime, readStoredCredential } = await import("@earendil-works/pi-coding-agent");
   const { getEnvApiKey } = await import("@earendil-works/pi-ai/compat");
@@ -301,7 +303,9 @@ export async function createModelAuth(options: {
       const clean = { ...message };
       delete clean.diagnostics;
       if (clean.stopReason === "error" || clean.errorMessage !== undefined) {
-        clean.errorMessage = safeProviderError(reportedProviderStatus(status, message.diagnostics), clean.errorMessage);
+        const reported = reportedProviderStatus(status, message.diagnostics);
+        options.onProviderError?.(reported, clean.errorMessage ?? "");
+        clean.errorMessage = safeProviderError(reported, clean.errorMessage);
       }
       return clean;
     }
@@ -388,17 +392,32 @@ function hasCustomHeaders(raw: string, provider: string, model: string): boolean
   return headers.some((value) => value && Object.keys(value).length > 0);
 }
 
-export async function checkLiteralModelKey(provider: string, key: string, modelId: string, home = CONFIG_DIR, snapshot?: { config: string | undefined }): Promise<boolean | "custom_headers"> {
-  if (!isLiteralKey(key)) return false;
+function keyRejected(status: number | undefined, message: string): boolean {
+  // Some SDKs give no response status on an error: their message then starts with it.
+  const code = status ?? Number(/^(\d{3})\b|error \((\d{3})\)/.exec(message)?.slice(1).find(Boolean));
+  return code === 401 || ((code === 400 || code === 403) && /api[\s_-]?key/i.test(message));
+}
+
+/** `key_rejected` stops the key test. `model_failed` says nothing about the key: another model can pass. */
+export type KeyCheck = "valid" | "key_rejected" | "model_failed" | "custom_headers";
+
+export async function checkLiteralModelKey(provider: string, key: string, modelId: string, home = CONFIG_DIR, snapshot?: { config: string | undefined }, signal?: AbortSignal): Promise<KeyCheck> {
+  if (!isLiteralKey(key)) return "key_rejected";
+  let rejected = false;
   try {
     const config = snapshot ? snapshot.config : await readModelConfig(home);
-    const { runtime } = await createModelAuth({ home, submitted: { provider, key } });
-    if (runtime.getError() || config !== await readModelConfig(home)) return false;
+    const { runtime } = await createModelAuth({
+      home, submitted: { provider, key },
+      onProviderError: (status, message) => { rejected ||= keyRejected(status, message); },
+    });
+    if (runtime.getError() || config !== await readModelConfig(home)) return "key_rejected";
     if (config !== undefined && hasCustomHeaders(config, provider, modelId)) return "custom_headers";
     const model = runtime.getModel(provider, modelId);
-    if (!model || !runtime.getProvider(provider)?.auth.apiKey) return false;
-    return Boolean((await completeModelOnce(runtime, model, "Reply with OK.", undefined, 16)).trim());
+    if (!model || !runtime.getProvider(provider)?.auth.apiKey) return "model_failed";
+    // A reply without text is valid: a reasoning model can use all the tokens before it writes.
+    await completeModelOnce(runtime, model, "Reply with OK.", signal, 16);
+    return "valid";
   } catch {
-    return false;
+    return rejected ? "key_rejected" : "model_failed";
   }
 }

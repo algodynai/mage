@@ -35,7 +35,7 @@ export function ManagedModelPicker(props: Omit<ComponentProps<typeof ModelPicker
   return <>
     <ModelPicker label={props.label} invalid={props.invalid} describedBy={props.describedBy} preferBelow={props.preferBelow} models={props.models} selected={props.selected} unavailable={props.unavailable} disabled={props.disabled}
       loading={props.loading} loadError={props.loadError} unavailableDetail={props.unavailableDetail} nameIsLabel={props.nameIsLabel} fallback={props.fallback} fieldTrigger={props.fieldTrigger} inlineSummary={props.inlineSummary}
-      defaultKey={props.defaultKey} onSelect={props.onSelect} access={actions()} />
+      onSelect={props.onSelect} access={actions()} />
     <Show when={localAccess() && screen()} keyed>{(mode) => <Portal>
       <AccessDialog addKey={mode === "key"} onClose={() => { setScreen(undefined); refreshInBackground(); }}
         onDetachedActionSettled={refreshInBackground} />

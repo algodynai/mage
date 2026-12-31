@@ -1,17 +1,5 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 
-const preferred: Readonly<Record<string, readonly string[]>> = {
-  "openai-codex": ["gpt-6-astra", "gpt-5.6-sol"],
-  anthropic: ["claude-haiku-5-5", "claude-haiku-4-5"],
-  openai: ["gpt-6-luna"],
-  google: ["gemini-2.5-flash"],
-  openrouter: ["anthropic/claude-haiku-5.5"],
-  opencode: ["deepseek-v4.1-flash"],
-  "opencode-go": ["deepseek-v4.1-flash"],
-  zai: ["glm-5.3-flash"],
-  deepseek: ["deepseek-flash"],
-};
-
 export function freeModel(model: Model<Api>): boolean {
   return /[:-]free$/i.test(model.id);
 }
@@ -20,11 +8,11 @@ export function pickerModel(model: Model<Api>): boolean {
   return freeModel(model) || (model.id.toLowerCase() !== "free" && Object.values(model.cost).some((cost) => typeof cost === "number" && cost > 0));
 }
 
-export function defaultModel(models: readonly Model<Api>[]) {
-  const candidates = models.filter((model) => !freeModel(model) && pickerModel(model));
-  const provider = candidates[0]?.provider;
-  const ids = provider && Object.hasOwn(preferred, provider) ? preferred[provider] : [];
-  return ids.map((id) => candidates.find((model) => model.id === id)).find(Boolean) ?? candidates[0];
+const price = (model: Model<Api>) => model.cost.input + model.cost.output;
+
+/** The paid models of a provider, cheapest first by catalog input plus output price. Equal prices keep the catalog order. */
+export function paidModels(models: readonly Model<Api>[]): Model<Api>[] {
+  return models.filter((model) => !freeModel(model) && pickerModel(model)).sort((a, b) => price(a) - price(b));
 }
 
 export function createModelReadiness() {

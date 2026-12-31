@@ -7,7 +7,7 @@ import { AgentSettingsPanel } from "./AgentSettingsPanel";
 
 it("uses the shared picker and saves only the fallback provider and model", async () => {
   const model = { provider: "anthropic", model: "claude-haiku-5-5" };
-  const row = { ...model, name: "Claude Haiku 5.5", credentialType: "oauth", default: true, free: false, ready: false } as const;
+  const row = { ...model, name: "Claude Haiku 5.5", credentialType: "oauth", free: false, ready: false } as const;
   // A fallback model cannot be a CLI runtime, so the CLI's row is in the list but its tab is not.
   const models: Model[] = [{ ...row, provider: "claude-code", model: "willow", name: "Willow CLI", source: "claude-code", runtime: "claude-code" }, { ...row, source: "owned" }];
   const authMode = "oauth";
@@ -68,7 +68,7 @@ it("uses the shared picker and saves only the fallback provider and model", asyn
 
 it("preserves a choice saved without a source until the user picks a source for the same model", async () => {
   const model = { provider: "anthropic", model: "claude-haiku-5-5" };
-  const row = { ...model, name: "Claude Haiku 5.5", credentialType: "oauth", default: true, free: false, ready: false };
+  const row = { ...model, name: "Claude Haiku 5.5", credentialType: "oauth", free: false, ready: false };
   const patches: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     if (path === "/api/agent-management/models") return Response.json({ models: [{ ...row, source: "owned" }] });
@@ -103,7 +103,7 @@ it("preserves a choice saved without a source until the user picks a source for 
 
 it("shows a saved removed-login choice as Unavailable and lets it be re-picked from the CLI while clearing the fallback", async () => {
   const identity = { provider: "opencode", model: "marigold", source: "opencode" } as const;
-  const runtime: Model = { provider: "opencode", model: "marigold", name: "Marigold CLI", source: "opencode", runtime: "opencode", credentialType: "oauth", default: true, ready: false, free: false };
+  const runtime: Model = { provider: "opencode", model: "marigold", name: "Marigold CLI", source: "opencode", runtime: "opencode", credentialType: "oauth", ready: false, free: false };
   const owned: Model = { ...runtime, provider: "orchid", model: "tulip", source: "owned", runtime: undefined, name: "Tulip", credentialType: "api_key" };
   const patches: unknown[] = [];
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
@@ -153,7 +153,7 @@ it.each([
   { settings: ["codemode"], note: "Code mode only applies on Mage’s built-in runtime. It’s kept and comes back when you pick a Mage model." },
   { settings: ["codemode", "modelRouting"], note: "Code mode and model routing only apply on Mage’s built-in runtime. They’re kept and come back when you pick a Mage model." },
 ])("explains the paused settings $settings only for CLI models", async ({ settings, note }) => {
-  const cli: Model = { provider: "opencode", model: "marigold", name: "Marigold CLI", source: "opencode", runtime: "opencode", credentialType: "oauth", default: true, ready: true, free: false };
+  const cli: Model = { provider: "opencode", model: "marigold", name: "Marigold CLI", source: "opencode", runtime: "opencode", credentialType: "oauth", ready: true, free: false };
   const owned: Model = { ...cli, provider: "orchid", model: "tulip", source: "owned", runtime: undefined, name: "Tulip", credentialType: "api_key" };
   vi.stubGlobal("fetch", async (path: string) => {
     if (path === "/api/agent-management/models") return Response.json({ models: [cli, owned] });

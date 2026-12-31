@@ -23,6 +23,7 @@ const sectionRoutes: Array<[RegExp, string]> = [
   [/^\/settings\/general$/, "Account settings"],
   [/^\/settings\/(?:admin\/)?features$/, "Features"],
   [/^\/settings\/(?:admin\/)?agent-conversations$/, "Agent Conversations"],
+  [/^\/settings\/admin\/projects$/, "Projects"],
   [/^\/login$/, "Sign in"],
 ];
 

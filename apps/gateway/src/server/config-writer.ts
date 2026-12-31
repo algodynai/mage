@@ -19,6 +19,7 @@ export type RawConfig = {
   extensions?: {
     multiUser?: Record<string, unknown>;
     subagents?: Settings;
+    projects?: Record<string, unknown>;
     scheduler?: { enabled?: boolean };
     orchestrator?: { enabled?: boolean; projects?: string[]; concurrency?: { global?: number } };
     langfuse?: Record<string, unknown>;

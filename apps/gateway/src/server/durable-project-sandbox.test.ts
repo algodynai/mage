@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -5,6 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { ExtensionContext } from "@mage/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
@@ -23,7 +25,7 @@ vi.mock("../agents/container.js", async (original) => ({
   cleanupOrphanContainers: vi.fn(),
 }));
 
-type User = "local" | "alice";
+type User = "local" | "alice" | "bob" | "carol" | "dave";
 const boxed = "sandbox: { enabled: true, durable: true, workspaceWritable: true }";
 const roots: string[] = [];
 afterEach(async () => {
@@ -38,7 +40,9 @@ async function outside() {
 }
 
 /** A gateway whose agent "pilot" runs in a sandbox, with the real Projects and Subagents extensions. */
-async function startGateway({ multiUser = false, dropReports = false, leadYaml = boxed, additionalAgents }: {
+async function startGateway({ multiUser = false, dropReports = false, leadYaml = boxed, additionalAgents, agentFolders = [] }: {
+  /** Agent folders outside the gateway home. */
+  agentFolders?: string[];
   multiUser?: boolean;
   /** No run of the lead follows an async worker. */
   dropReports?: boolean;
@@ -57,7 +61,7 @@ async function startGateway({ multiUser = false, dropReports = false, leadYaml =
     multiUser,
     additionalAgents,
     extraYaml: "toolDeferral: { enabled: false }\n" + leadYaml,
-    extraConfig: { agents: "$MAGE_HOME/agents/*", extensions: {
+    extraConfig: { agents: ["$MAGE_HOME/agents/*", ...agentFolders], extensions: {
       ...(multiUser && { multiUser: {
         enabled: true, autoApprove: true, emailAndPassword: { enabled: true },
         sessionSecret: "fixture-session-secret-for-durable-tests",
@@ -491,3 +495,361 @@ it("lets no other conversation of the lead steer or resume a worker of a project
     await worker.close();
   }
 }, 60_000);
+
+// ALG-1268: the main seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+// The first account is the superadmin (alice). The others are members.
+type Settled = Awaited<ReturnType<typeof startGateway>>;
+const put = (gateway: Settled, body: object, user: User = "alice") => gateway.request(user, "/api/admin/projects", {
+  method: "PUT", headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" }, body: JSON.stringify(body),
+});
+const settings = async (gateway: Settled) => (await gateway.request("alice", "/api/admin/projects")).json() as Promise<Record<string, string>>;
+const configFile = (gateway: Settled) => fs.readFile(path.join(gateway.home, "mage.json"), "utf8");
+
+it("lets only a superadmin set who uses Projects and where the folders go, and records it", async () => {
+  const elsewhere = await outside();
+  await fs.mkdir(path.join(elsewhere, "grug"));
+  await fs.writeFile(path.join(elsewhere, "grug", "agent.yaml"),
+    "id: grug\nname: Grug\nmodel: { provider: faux, model: fixture }\n");
+  const gateway = await startGateway({ multiUser: true, agentFolders: [path.join(elsewhere, "grug")] });
+  try {
+    expect(await settings(gateway)).toEqual({ use: "admin", chooseFolder: "admin" });
+    const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+    getMultiUserRuntime()!.db.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(gateway.accountId("carol"));
+    for (const user of ["bob", "carol"] as const) {
+      expect((await gateway.request(user, "/api/admin/projects")).status).toBe(403);
+      expect((await put(gateway, { use: "anyone" }, user)).status).toBe(403);
+    }
+
+    const root = await outside();
+    await fs.writeFile(path.join(root, "file"), "");
+    const before = await configFile(gateway);
+    const bad: string[] = [gateway.home, path.join(gateway.home, "inside"), path.dirname(gateway.home), path.join(elsewhere, "grug", "work")];
+    for (const [index, target] of [gateway.home, path.join(gateway.home, "agents"), path.dirname(gateway.home)].entries()) {
+      await fs.symlink(target, path.join(root, "alias" + index));
+      bad.push(path.join(root, "alias" + index));
+    }
+    for (const folder of bad) {
+      const response = await put(gateway, { use: "anyone", projectsFolder: folder });
+      expect(response.status, folder).toBe(400);
+      expect(await response.json()).toEqual({ error: expect.stringContaining("overlaps the data of Mage or the workspace of an agent") });
+    }
+    for (const [folder, message] of [
+      ["projects", "absolute path or start with ~/"],
+      [path.join(root, "file"), "is a file"],
+      [path.join(root, "file", "below"), "cannot create the folder"],
+    ] as const) {
+      const response = await put(gateway, { projectsFolder: folder });
+      expect(response.status, folder).toBe(400);
+      expect(await response.json()).toEqual({ error: expect.stringContaining(message) });
+    }
+    for (const body of [{}, { use: "everyone" }, { enabled: false }]) expect((await put(gateway, body)).status).toBe(400);
+    expect(await configFile(gateway)).toBe(before);
+    expect(await exists(path.join(gateway.home, "inside"))).toBe(false);
+    expect(await exists(path.join(elsewhere, "grug", "work"))).toBe(false);
+
+    await fs.symlink(root, path.join(elsewhere, "link"));
+    const saved = await put(gateway, { use: "anyone", projectsFolder: path.join(elsewhere, "link", "projects") });
+    expect(saved.status, await saved.clone().text()).toBe(200);
+    const folder = path.join(root, "projects");
+    expect(await saved.json()).toEqual({ use: "anyone", chooseFolder: "admin", projectsFolder: folder, projectsFolderShort: folder });
+    expect((await fs.stat(folder)).isDirectory()).toBe(true);
+    expect(await settings(gateway)).toMatchObject({ use: "anyone", projectsFolder: folder });
+    const audit = JSON.stringify(await (await gateway.request("alice", "/api/audit/settings")).json());
+    expect(audit).toContain("projects.update");
+    expect(audit).toContain(folder);
+
+    vi.stubEnv("HOME", root);
+    expect(await (await put(gateway, { projectsFolder: "~/mine" })).json())
+      .toMatchObject({ projectsFolder: path.join(root, "mine"), projectsFolderShort: "~/mine" });
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+/** A multi-user gateway where alice saved the given Projects settings. */
+async function open(change: Record<string, string>, options: Parameters<typeof startGateway>[0] = {}) {
+  const root = await outside();
+  const gateway = await startGateway({ multiUser: true, ...options });
+  const projects = path.join(root, "projects");
+  expect((await put(gateway, { use: "anyone", projectsFolder: projects, ...change })).status).toBe(200);
+  const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+  const update = (column: "name" | "role", value: string, user: User) =>
+    getMultiUserRuntime()!.db.prepare(`UPDATE user SET ${column} = ? WHERE id = ?`).run(value, gateway.accountId(user));
+  update("name", "Maria", "bob");
+  update("name", "Maria", "carol");
+  await gateway.setDurableMode("carol", true);
+  const create = async (user: User, title: string, folder?: string) => {
+    const project = await gateway.createProject(title, folder, user);
+    return { ...project, user, chat: { user, sessionId: project.sessionId } };
+  };
+  return { gateway, root, projects, update, create };
+}
+
+type Stored = { id: string; projectDir?: string; folderMade?: boolean };
+const folderOf = async (home: string, id: string) => (await records(home) as Stored[]).find((record) => record.id === id)!.projectDir!;
+
+it("gives a member who creates a project by title its own folder, and keeps each project apart", async () => {
+  const reads: string[] = [];
+  const worker = await startWorkerModel((_call, index) => {
+    if (index === 0) return { tool: "bash", args: { command: "printf worker > worker.txt" } };
+    if (index <= reads.length) return { tool: "read", args: { path: reads[index - 1]! } };
+    return "Planted.";
+  });
+  const { gateway, projects, update, create } = await open({});
+  try {
+    await worker.configure(gateway.home);
+    // A former admin chose a folder below the folder that the name of carol would give.
+    update("role", "admin", "dave");
+    await gateway.setDurableMode("dave", true);
+    const chosen = await create("dave", "Old", path.join(projects, "maria", "old"));
+    update("role", "user", "dave");
+
+    const first = await create("bob", "Pricing page!");
+    const second = await create("bob", "Pricing page!");
+    const other = await create("carol", "Pricing page");
+    expect(await folderOf(gateway.home, first.id)).toBe(path.join(projects, "maria-2", "pricing-page"));
+    expect(await folderOf(gateway.home, second.id)).toBe(path.join(projects, "maria-2", "pricing-page-2"));
+    expect(await folderOf(gateway.home, other.id)).toBe(path.join(projects, "maria-3", "pricing-page"));
+    expect((await records(gateway.home) as Stored[]).map((record) => record.folderMade)).toEqual([undefined, true, true, true]);
+    update("name", "Maria", "dave");
+    const former = await create("dave", "New");
+    expect(await folderOf(gateway.home, former.id)).toBe(path.join(projects, "maria-4", "new"));
+
+    for (const [tool, args, chat] of [
+      ["project_list", {}, { user: "bob" }],
+      ["project_get", {}, first.chat],
+      ["project_archive", { project: second.id }, { user: "bob" }],
+      ["project_get", { project: chosen.id }, { user: "dave" }],
+      ["project_get", { project: other.id }, { user: "bob" }],
+    ] as const) {
+      const result = await gateway.call(tool, args, chat);
+      expect(result.text, tool).not.toContain(path.dirname(projects));
+      expect(result.text, tool).not.toContain(gateway.home);
+    }
+    const write = await gateway.call("write", { path: "lead.txt", content: "lead" }, first.chat);
+    expect(write.isError, write.text).toBe(false);
+    await gateway.call("write", { path: "secret.txt", content: "kumquat-second" }, second.chat);
+    await gateway.call("write", { path: "secret.txt", content: "kumquat-carol" }, other.chat);
+    const hidden = ["maria-2/pricing-page-2", "maria-3/pricing-page"].map((folder) => path.join(projects, folder, "secret.txt"));
+    expect(await Promise.all(hidden.map((file) => fs.readFile(file, "utf8")))).toEqual(["kumquat-second", "kumquat-carol"]);
+    reads.push("/project/lead.txt", ...hidden, "/project/secret.txt", "/project/../pricing-page-2/secret.txt");
+    expect((await gateway.call("subagent", startWorker, first.chat)).text).toContain("Planted.");
+    expect((await fs.readdir(path.join(projects, "maria-2", "pricing-page"))).sort()).toEqual(["lead.txt", "worker.txt"]);
+    // The last message of each later request of the worker is the result of its read.
+    const [own, ...others] = worker.calls.slice(2).map((call) => JSON.stringify(call.messages.at(-1)));
+    expect(own).toContain("lead");
+    expect(others).toHaveLength(4);
+    for (const result of others) expect(result).toMatch(/no such file/i);
+    expect(JSON.stringify(worker.calls)).not.toContain("kumquat");
+    for (const folder of ["maria-2/pricing-page-2", "maria-3/pricing-page"]) {
+      const read = await gateway.call("read", { path: path.join(projects, folder, "secret.txt") }, first.chat);
+      expect(read, folder).toMatchObject({ isError: true });
+    }
+    expect((await gateway.call("read", { path: "/project/secret.txt" }, first.chat)).isError).toBe(true);
+  } finally {
+    await gateway.close();
+    await worker.close();
+  }
+}, 120_000);
+
+it("refuses a member a folder, a lead and a missing Projects folder before anything is created", async () => {
+  const { gateway, root, projects } = await open({}, { additionalAgents: [
+    { id: "bare", model: { provider: "faux", model: "fixture" }, extraYaml: "toolDeferral: { enabled: false }" },
+    { id: "hidden", model: { provider: "faux", model: "fixture" }, extraYaml: boxed },
+  ] });
+  try {
+    const member = { user: "bob" } as const;
+    expect((await gateway.request("alice", "/api/admin/forks/hidden/visibility", {
+      method: "PATCH", headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" }, body: JSON.stringify({ public: false }),
+    })).status).toBeLessThan(300);
+    await fs.symlink(root, path.join(projects, "link"));
+    for (const folder of [path.join(root, "own"), `${projects}/x/../../own`, path.join(projects, "link", "own"), path.join(projects, "mine")]) {
+      const result = await gateway.call("project_create", { title: "Orchard", lead: "pilot", folder }, member);
+      // The gateway refuses the input that the tool does not offer, whatever its value is.
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining("folder: unknown field") });
+    }
+    for (const [args, message] of [
+      [{}, 'The agent "project-lead" has no sandbox'],
+      [{ lead: "hidden" }, 'You cannot use the agent "hidden" as lead'],
+      [{ lead: "bare" }, "sandbox.enabled and sandbox.durable: true"],
+    ] as const) {
+      const result = await gateway.call("project_create", { title: "Orchard", ...args }, member);
+      expect(result).toMatchObject({ isError: true, text: expect.stringContaining(message) });
+    }
+    // A folder that a person wrote into mage.json by hand is checked again, and the error has no path.
+    const edit = async (projectsFolder?: string) => {
+      const file = path.join(gateway.home, "mage.json");
+      const config = JSON.parse(await fs.readFile(file, "utf8")) as { extensions: { projects: { projectsFolder?: string } } };
+      config.extensions.projects.projectsFolder = projectsFolder;
+      await fs.writeFile(file, JSON.stringify(config));
+      (await import("../config/index.js")).reloadConfig();
+    };
+    await edit(path.join(gateway.home, "inside"));
+    const unsafe = await gateway.call("project_create", { title: "Orchard", lead: "pilot" }, member);
+    expect(unsafe).toMatchObject({ isError: true, text: expect.stringContaining("Ask a superadmin") });
+    expect(unsafe.text).not.toContain(gateway.home);
+    await edit(undefined);
+    const none = await gateway.call("project_create", { title: "Orchard", lead: "pilot" }, member);
+    expect(none).toMatchObject({ isError: true, text: expect.stringContaining("Ask a superadmin to set the Projects folder") });
+
+    expect(await fs.readdir(projects)).toEqual(["link"]);
+    expect(await exists(path.join(root, "own"))).toBe(false);
+    expect(await exists(path.join(gateway.home, "inside"))).toBe(false);
+    expect(await records(gateway.home)).toEqual([]);
+    expect(gateway.threads).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+const rows = async (gateway: Settled, user: User) => {
+  const body = await (await gateway.request(user, "/api/me/sidebar-extensions")).json() as { extensions: { id: string; items: { id: string }[] }[] };
+  return (body.extensions.find((extension) => extension.id === "projects")?.items ?? []).map((item) => item.id);
+};
+let refusals = 0;
+const refused = async (gateway: Settled, chat: { user: User; sessionId: string }) => {
+  const response = await gateway.send(chat.user, "Go.", { sessionId: chat.sessionId, clientSendId: "refused-" + ++refusals });
+  return { status: response.status, body: await response.json() as { error: string } };
+};
+
+it("stops the lead and its worker at their next call when a member loses Projects during a run", async () => {
+  const started: Settled[] = [];
+  const worker = await startWorkerModel(async (_call, index) => {
+    if (index === 0) expect((await put(started[0]!, { use: "admin" })).status).toBe(200);
+    return index === 0 ? { tool: "bash", args: { command: "printf late > late.txt" } } : "Planted.";
+  });
+  const opened = await open({});
+  const { gateway, projects, create } = opened;
+  started.push(gateway);
+  try {
+    await worker.configure(gateway.home);
+    const project = await create("bob", "Orchard");
+    const folder = path.join(projects, "maria", "orchard");
+    const socket = await gateway.socket("bob");
+    socket.send({ type: "subscribeStatus" });
+    await socket.flush();
+    gateway.script({ tool: "subagent", id: "plant", args: startWorker }, "Done.");
+    expect((await gateway.send("bob", "Go.", { sessionId: project.sessionId, clientSendId: "plant" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await refused(gateway, project.chat)).toMatchObject({ status: 403 }), { timeout: 10_000 });
+    // The save of the setting tells each sidebar to read again.
+    await vi.waitFor(() => expect(socket.events.map((event) => event.type)).toContain("sidebar_changed"));
+    expect(await exists(path.join(folder, "late.txt"))).toBe(false);
+    expect(await refused(gateway, project.chat)).toEqual({ status: 403, body: { error: "You cannot use Projects now. Ask an admin for access." } });
+    expect(await rows(gateway, "bob")).toEqual([]);
+    gateway.script("Noted.");
+    expect((await gateway.send("bob", "Status?", { clientSendId: "main" })).status).toBe(202);
+    await gateway.waitForIdle("bob");
+    expect(gateway.offeredTools(-1).filter((name) => name.startsWith("project_"))).toEqual([]);
+    expect(await exists(folder)).toBe(true);
+    expect(await records(gateway.home)).toHaveLength(1);
+
+    expect((await put(gateway, { use: "anyone" })).status).toBe(200);
+    expect(await rows(gateway, "bob")).toEqual([project.id]);
+    const write = await gateway.call("write", { path: "again.txt", content: "again" }, project.chat);
+    expect(write.isError, write.text).toBe(false);
+
+    // The same change during a run of the lead: the tool call of its next answer is refused.
+    const containers = gateway.sandbox.containers.length;
+    const calls = gateway.callCount();
+    gateway.script(async () => {
+      expect((await put(gateway, { use: "admin" })).status).toBe(200);
+      return { tool: "bash", args: { command: "printf quince > quince.txt" } };
+    }, "A model request after the change.");
+    expect((await gateway.send("bob", "Again.", { sessionId: project.sessionId, clientSendId: "lead-use" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await (await gateway.request("bob",
+      "/api/agents/pilot/feed?thread=" + project.threadId)).json() as { live?: unknown }).live).toBeFalsy());
+    expect((await fs.readdir(folder)).sort()).toEqual(["again.txt"]);
+    expect(gateway.sandbox.containers).toHaveLength(containers);
+    expect(gateway.callCount()).toBe(calls + 1);
+  } finally {
+    await gateway.close();
+    await worker.close();
+  }
+}, 120_000);
+
+it("stops a project in a chosen folder, and continues one that Mage made, when an admin becomes a member", async () => {
+  const { gateway, root, update, create } = await open({});
+  try {
+    const made = await create("bob", "Made");
+    update("role", "admin", "bob");
+    const chosen = await create("bob", "Chosen", path.join(root, "repo"));
+    update("role", "user", "bob");
+    const refusal = { status: 403, body: { error: "You cannot use the folder of this project now. Ask a superadmin for access." } };
+    expect(await refused(gateway, chosen.chat)).toEqual(refusal);
+    const write = await gateway.call("write", { path: "made.txt", content: "made" }, made.chat);
+    expect(write.isError, write.text).toBe(false);
+    expect(await rows(gateway, "bob")).toHaveLength(2);
+    // A lead without a sandbox can read the whole server.
+    await gateway.configure("fixture", "toolDeferral: { enabled: false }");
+    expect(await refused(gateway, made.chat)).toEqual(refusal);
+    update("role", "admin", "bob");
+    expect((await gateway.send("bob", "Go.", { sessionId: chosen.sessionId, clientSendId: "back" })).status).toBe(202);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+/** A folder with a git repo that has one file and a remote, as a repo of a person. */
+async function repository(root: string) {
+  const folder = path.join(root, "repo");
+  await fs.mkdir(folder);
+  const git = (...args: string[]) => promisify(execFile)("git", ["-C", folder, ...args]);
+  await git("init", "--quiet");
+  await git("remote", "add", "origin", "https://example.com/orchard.git");
+  await fs.writeFile(path.join(folder, "README.md"), "Six quinces.\n");
+  return folder;
+}
+
+it("lets a person with the folder permission use an existing repo, with and without a sandboxed lead", async () => {
+  const { gateway, root, update, create } = await open({}, { additionalAgents: [
+    { id: "bare", model: { provider: "faux", model: "fixture" }, extraYaml: "toolDeferral: { enabled: false }" },
+  ] });
+  try {
+    update("role", "admin", "bob");
+    const folder = await repository(root);
+    const boxedProject = await create("bob", "Boxed", folder);
+    expect(boxedProject).toMatchObject({ projectDir: folder, repoUrl: "https://example.com/orchard.git" });
+    expect((await gateway.call("read", { path: "README.md" }, boxedProject.chat)).text).toContain("Six quinces.");
+
+    const made = await gateway.call("project_create", { title: "Bare", lead: "bare", folder }, { user: "bob" });
+    expect(made.isError, made.text).toBe(false);
+    const bare = JSON.parse(made.text) as { threadId: string };
+    expect(bare).toMatchObject({ leadAgentId: "bare", projectDir: folder, repoUrl: "https://example.com/orchard.git" });
+    gateway.script({ tool: "read", id: "bare-read", args: { path: path.join(folder, "README.md") } }, "Done.");
+    expect((await gateway.request("bob", "/api/agents/bare/messages", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" },
+      body: JSON.stringify({ message: "Read it.", sessionId: "thread:" + bare.threadId, clientSendId: "bare" }),
+    })).status).toBe(202);
+    const result = () => gateway.requests.at(-1)?.messages.find((item) => item.role === "toolResult" && item.toolCallId === "bare-read");
+    await vi.waitFor(() => expect(result()).toMatchObject({ isError: false, content: [{ text: expect.stringContaining("Six quinces.") }] }));
+    expect(gateway.prompt(-1)).toContain("Folder: " + folder);
+    expect(await fs.readdir(path.join(root, "projects"))).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+it("works as before on a single-user gateway that has the three keys", async () => {
+  const gateway = await startGateway();
+  try {
+    const root = await outside();
+    const file = path.join(gateway.home, "mage.json");
+    const config = JSON.parse(await fs.readFile(file, "utf8")) as { extensions: { projects: object } };
+    Object.assign(config.extensions.projects, { use: "off", chooseFolder: "off", projectsFolder: path.join(root, "projects") });
+    await fs.writeFile(file, JSON.stringify(config));
+    const { reloadConfig, loadConfig } = await import("../config/index.js");
+    reloadConfig();
+    expect(loadConfig().extensions?.projects).toMatchObject({ use: "off", chooseFolder: "off" });
+
+    const folder = await repository(root);
+    const chosen = await gateway.createProject("Orchard", folder);
+    expect(chosen.projectDir).toBe(folder);
+    expect((await gateway.call("read", { path: "README.md" }, { sessionId: chosen.sessionId })).text).toContain("Six quinces.");
+    const bare = await gateway.createProject("Shed");
+    expect(bare.projectDir).toBeUndefined();
+    expect((await gateway.call("project_list", {})).text).toContain(folder);
+    expect(await exists(path.join(root, "projects"))).toBe(false);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);

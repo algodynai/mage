@@ -1,26 +1,18 @@
 import { Icon } from "../../components/ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
 import "./AgentManagement.css";
-import { Show, createSignal, createUniqueId } from "solid-js";
-import { saveCliRuntimes, saveManagementMode, WarningRequired, type ManagementMode, type ManagementModeSetting } from "../../api/agent-management";
+import { Show, createUniqueId } from "solid-js";
+import { saveCliRuntimes, saveManagementMode, WarningRequired, type ManagementMode } from "../../api/agent-management";
 import { SubagentsSettings } from "../../components/SubagentsSettings";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Notice } from "../../components/ui/Notice";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Skeleton } from "../../components/ui/Skeleton";
-import { SettingRow, SettingsPage, SettingsSection } from "../../components/settings";
+import { PermissionRow, permissionRank, type PermissionConfirmation, type PermissionLevel, SettingsPage, SettingsSection } from "../../components/settings";
 import { createCachedRead } from "../../lib/cached-read";
 import { cliRuntimesQuery, managementModeQuery } from "../../lib/page-reads";
 import type { GatewayName } from "../../api/gateway";
 import { useRequester } from "../../lib/requester";
 import { AdminGatewayVisit, useAdminGateway } from "./AdminGatewayVisit";
-
-const choices = [
-  { value: "off", label: "Off" },
-  { value: "superadmin", label: "Superadmins" },
-  { value: "admin", label: "Admins" },
-  { value: "anyone", label: "Anyone" },
-] as const;
 
 const agentLevelLines: Record<ManagementMode, string> = {
   off: "Nobody can create or edit agents in the app.",
@@ -41,7 +33,6 @@ const cliAudiences = {
   admin: { who: "admins and superadmins", allow: "Allow admins and superadmins" },
   anyone: { who: "every approved user", allow: "Allow everyone" },
 };
-const rank: Record<ManagementMode, number> = { off: 0, superadmin: 1, admin: 2, anyone: 3 };
 
 function CliAccessDialog(props: {
   level: Exclude<ManagementMode, "off">;
@@ -61,74 +52,14 @@ function CliAccessDialog(props: {
   </ConfirmDialog>;
 }
 
-function PermissionRow(props: {
-  title: string;
-  description: string;
-  levelLines: Record<ManagementMode, string>;
-  configKey: string;
-  setting: ManagementModeSetting;
-  cliGatewayLabel?: string;
-  save(level: ManagementMode, warningAccepted?: boolean): Promise<void>;
-}) {
-  const id = createUniqueId();
-  const [saving, setSaving] = createSignal<ManagementMode>();
-  const [confirming, setConfirming] = createSignal<Exclude<ManagementMode, "off">>();
-  const [failed, setFailed] = createSignal(false);
-  const selected = () => saving() ?? props.setting.mode;
-
-  function pick(level: ManagementMode) {
-    if (saving() || confirming() || props.setting.locked) return;
-    setFailed(false);
-    if (level === props.setting.mode) return;
-    if (props.cliGatewayLabel && level !== "off" && rank[level] > rank[props.setting.mode]) {
-      setConfirming(level);
-    } else {
-      void save(level);
-    }
-  }
-
-  async function save(level: ManagementMode, warningAccepted?: boolean) {
-    setSaving(level);
-    try {
-      await props.save(level, warningAccepted);
-    } catch (error) {
-      if (props.cliGatewayLabel && level !== "off" && error instanceof WarningRequired) {
-        setConfirming(level);
-      } else {
-        setFailed(true);
-      }
-    } finally {
-      setSaving(undefined);
-    }
-  }
-
-  return <>
-    <SettingRow top
-      label={<span id={`${id}-title`}>{props.title}</span>}
-      help={<span id={`${id}-description`}>{props.description}</span>}
-      below={<>
-        <p class="permission-level" id={`${id}-level`} aria-live="polite">{props.levelLines[selected()]}</p>
-        <Show when={props.setting.locked}>
-          <p class="permission-lock" id={`${id}-lock`}>
-            <Icon name="lock" aria-hidden="true" />
-            <span>Set in <code>mage.json</code>. Remove <code>{props.configKey}</code> there to change it here.</span>
-          </p>
-        </Show>
-        <Show when={failed()}>
-          <p class="permission-error" role="alert"><Icon name="circle-alert" aria-hidden="true" />Couldn't save. Try again.</p>
-        </Show>
-      </>}>
-      <SegmentedControl aria-labelledby={`${id}-title`}
-        aria-describedby={`${id}-description ${id}-level${props.setting.locked ? ` ${id}-lock` : ""}`}
-        options={choices} value={selected()} onChange={pick} locked={props.setting.locked} busy={saving()} />
-    </SettingRow>
-    <Show when={props.cliGatewayLabel}>{(place) =>
-      <Show when={confirming()} keyed>{(level) =>
-        <CliAccessDialog level={level} place={place()} onCancel={() => setConfirming(undefined)}
-          onConfirm={() => { setConfirming(undefined); void save(level, true); }} />
-      }</Show>
-    }</Show>
-  </>;
+/** Widening who can use the server's CLIs asks first, and so does a gateway that requires the accepted warning. */
+function cliConfirmation(place: string): PermissionConfirmation {
+  return {
+    needed: (level, current) => level !== "off" && permissionRank[level] > permissionRank[current],
+    isRequired: (error, level) => level !== "off" && error instanceof WarningRequired,
+    dialog: (level, onConfirm, onCancel) =>
+      <CliAccessDialog level={level as Exclude<PermissionLevel, "off">} place={place} onConfirm={onConfirm} onCancel={onCancel} />,
+  };
 }
 
 export default function AgentManagement() {
@@ -156,7 +87,7 @@ function ManagementSettings(props: { gateway: GatewayName; subagents: boolean })
       </Show>
       <Show when={setting.data()}>
         {(current) => <PermissionRow title="Who can create and edit agents" description={`Applies to the Agents page and agent settings on ${place()}.`}
-          levelLines={agentLevelLines} configKey="agentManagement" setting={current()}
+          levelLine={(level) => agentLevelLines[level]} configKey="agentManagement" value={current().mode} locked={current().locked}
           save={async (level) => { const saved = await saveManagementMode(level, props.gateway); setting.mutate(() => saved); }} />}
       </Show>
       <Show when={cli.error()}>
@@ -165,7 +96,8 @@ function ManagementSettings(props: { gateway: GatewayName; subagents: boolean })
       <Show when={cli.data()}>
         {(current) => <PermissionRow title="Who can use the server's CLIs"
           description={`Agents can run on coding CLIs installed on ${place()}, such as Claude Code or Codex, with full access and no sandbox. Also sets who sees the usage rings.`}
-          levelLines={cliLevelLines} configKey="cliRuntimes.multiUser" setting={current()} cliGatewayLabel={place()}
+          levelLine={(level) => cliLevelLines[level]} configKey="cliRuntimes.multiUser" value={current().mode} locked={current().locked}
+          confirmation={cliConfirmation(place())}
           save={async (level, warningAccepted) => { const saved = await saveCliRuntimes(level, props.gateway, warningAccepted); cli.mutate(() => saved); }} />}
       </Show>
     </SettingsSection>

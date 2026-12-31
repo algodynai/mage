@@ -22,6 +22,7 @@ const linkedItems: SettingsItem[] = [
   { page: "mcp-servers", label: "MCP servers", icon: "plug" },
   { page: "skills", label: "Skills", icon: "book-open" },
 ];
+const projects: SettingsItem = { page: "projects", label: "Projects", icon: "folder-kanban" };
 const agentConversations: SettingsItem = { page: "agent-conversations", label: "Agent Conversations", icon: "bot-message-square" };
 const quota: SettingsItem = { page: "quota", label: "Quota", icon: "gauge" };
 
@@ -36,7 +37,7 @@ export const configurationItems: SettingsItem[] = [
 ];
 const configurationPages = new Set(configurationItems.map((item) => item.page));
 
-const switchedPages: Record<string, string> = { "agent-conversations": "agentConversations", subagents: "subagents" };
+const switchedPages: Record<string, string> = { "agent-conversations": "agentConversations", subagents: "subagents", projects: "projects" };
 
 /** A feature that is off has no settings page. `enabled` reads the capabilities of the gateway of the page. */
 export function isPageOff(page: string, enabled: (extension: string) => boolean) {
@@ -67,9 +68,10 @@ export function adminItems(requester?: Requester): SettingsItem[] {
   if (role === "Single-user") return [...linkedItems, ...quotaItems];
   if (role === "Admin") return [users, teams];
   const conversations = isPageOff(agentConversations.page, requester!.isExtensionEnabled) ? [] : [agentConversations];
+  const projectItems = isPageOff(projects.page, requester!.isExtensionEnabled) ? [] : [projects];
   // Only a linked gateway has the Updates page.
   const updateItems = requester?.gateway !== undefined && requester.gatewayUpdate ? [updates] : [];
-  return [...updateItems, users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...conversations, ...quotaItems];
+  return [...updateItems, users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...projectItems, ...conversations, ...quotaItems];
 }
 
 export { adminGatewayFromSearch };

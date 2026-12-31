@@ -140,6 +140,13 @@ The public key and the server are saved in `mage.json`. A new secret key is save
   - Runs that already work finish, report back and can be stopped. Past conversations stay readable.
 - `GET /api/capabilities` lists `agentConversations` in `extensions` only while the feature is on.
 
+### Projects settings
+
+For a superadmin of a multi-user gateway with the `projects` extension on. Others get 403. A single-user gateway, or one with the extension off, answers 404.
+
+- `GET /api/admin/projects` returns `{ use, chooseFolder, projectsFolder?, projectsFolderShort? }`. The short form uses `~` for the home folder.
+- `PUT /api/admin/projects` takes one or more of `use`, `chooseFolder` and `projectsFolder`, and returns the same shape. Mage checks the folder, creates it when it is missing and saves its real path. A folder that it cannot use gives 400 `{ error }` with a message for the person. The change is in the settings audit (`projects.update`).
+
 ### Subagent settings
 
 - `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, editablePicks, clis }`. `builtin` has a row `{ provider, fast?, strong? }` for each provider with a credential and a model, and for each provider with a saved pick. A pick is `{ model, name }`. A pick that is not in the model list also has `missing: true`, and its `name` is the model ID. `editablePicks: true` says that the gateway can save picks. The hop limit is on the [Agent Conversations](#agent-conversations-settings) routes.

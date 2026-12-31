@@ -1,0 +1,53 @@
+/* The Projects folder block, from the Settings view of the folder-picker mockup. */
+.projects-folder-choose {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.projects-folder-choose:hover { background: var(--hover); }
+.projects-folder-choose:active { background: var(--selected); }
+.projects-folder-choose:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.projects-folder-choose .lucide { flex: none; width: 16px; height: 16px; color: var(--ink-muted); }
+.projects-folder-choose .lucide-chevron-right { margin-left: auto; }
+
+.projects-folder-note {
+  max-width: 60ch;
+  margin: 10px 0 0;
+  color: var(--ink-muted);
+  font: 400 13px/18px var(--font);
+}
+.projects-folder-note--warning { display: flex; gap: 8px; color: var(--ink); }
+.projects-folder-note--warning .lucide { flex: none; width: 16px; height: 16px; margin-top: 1px; color: var(--warning); }
+
+.projects-folder-chosen { min-height: 56px; }
+.projects-folder-names { flex: 1; min-width: 0; }
+.projects-folder-name, .projects-folder-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projects-folder-name { font-weight: 500; }
+.projects-folder-path { color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.projects-folder-change { flex: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
+.projects-folder-example { color: var(--ink); overflow-wrap: anywhere; }
+
+.projects-folder-form { display: flex; flex-direction: column; gap: 6px; }
+.projects-folder-form label { font: 500 13px/18px var(--font); }
+.projects-folder-form .setting-input { width: 100%; }
+.projects-folder-form p { margin: 0; color: var(--danger); font: 400 13px/18px var(--font); }
+
+/* Phone: the taller full-width controls and the vertical spacing of the mockup. */
+@media (max-width: 768px) {
+  .settings-page:has(.projects-folder-choose) .setting-row--top .ui-segmented button { height: 40px; }
+  .settings-page:has(.projects-folder-choose) .settings-back { min-height: 44px; margin: -4px 0 0 -8px; }
+  .settings-page:has(.projects-folder-choose) .ui-page-header { margin-bottom: 24px; }
+  .settings-page:has(.projects-folder-choose) .setting-row--top { row-gap: 12px; }
+  .settings-page:has(.projects-folder-choose) .settings-section-help { margin-bottom: 12px; }
+}

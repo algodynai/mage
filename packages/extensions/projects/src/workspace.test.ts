@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { prepareFolder, readRepoUrl } from "./workspace.js";
+import { makeProjectFolder, prepareFolder, readRepoUrl } from "./workspace.js";
 
 let root: string;
 beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), "mage-projects-ws-")); });
@@ -38,4 +38,38 @@ it("reads the origin address without credentials, and nothing without git", asyn
     origin(url!);
     expect(await readRepoUrl("local", root)).toBe(expected);
   }
+});
+
+it("makes <user>/<project> folders, and never takes a folder that exists or that a record names", async () => {
+  const projects = await fs.realpath(root);
+  const at = (...parts: string[]) => path.join(projects, ...parts);
+  const records: { owner: string; projectDir: string; folderMade?: boolean }[] = [];
+  const make = async (owner: string, user: string, project: string) => {
+    const folder = await makeProjectFolder(projects, { user, project }, owner, records);
+    records.push({ owner, projectDir: folder.dir, folderMade: true });
+    return folder;
+  };
+  await fs.mkdir(at("maria"));
+  expect((await make("one", "María", "Pricing page")).dir).toBe(at("maria-2", "pricing-page"));
+  // The user folder of the earlier projects stays, also after a change of the name of the person.
+  expect((await make("one", "Maria Silva", "Pricing page")).dir).toBe(at("maria-2", "pricing-page-2"));
+  // A removed project folder that a record still names is not used again.
+  await fs.rmdir(at("maria-2", "pricing-page"));
+  expect((await make("one", "Maria", "Pricing page")).dir).toBe(at("maria-2", "pricing-page-3"));
+  // A removed user folder that another person then got by name is not shared.
+  await fs.rm(at("maria-2"), { recursive: true });
+  expect((await make("two", "Maria", "Kiln")).dir).toBe(at("maria-3", "kiln"));
+  expect((await make("one", "Maria", "Kiln")).dir).toBe(at("maria-2", "kiln"));
+  expect((await make("three", "!!", "??")).dir).toBe(at("user", "project"));
+});
+
+it("removes the new folders of a create that failed, and keeps the earlier ones", async () => {
+  const projects = await fs.realpath(root);
+  const first = await makeProjectFolder(projects, { user: "maria", project: "Kiln" }, "one", []);
+  const records = [{ owner: "one", projectDir: first.dir, folderMade: true }];
+  const second = await makeProjectFolder(projects, { user: "maria", project: "Shed" }, "one", records);
+  await second.remove();
+  expect(await fs.readdir(path.join(projects, "maria"))).toEqual(["kiln"]);
+  await first.remove();
+  expect(await fs.readdir(projects)).toEqual([]);
 });

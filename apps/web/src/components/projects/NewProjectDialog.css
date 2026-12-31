@@ -10,6 +10,7 @@
 .new-project-dialog .ui-modal__body { padding: 20px 24px 0; }
 .new-project-dialog .ui-modal__footer { padding: 20px 24px 24px; }
 .new-project-dialog .ui-button { height: 36px; border: 0; }
+.new-project-dialog .ui-modal__footer .ui-button { padding-inline: 14px; }
 .new-project-dialog .ui-button--secondary { background: var(--field); }
 .new-project-dialog .ui-button--secondary:hover:not(:disabled) { background: var(--selected); }
 .new-project-dialog .ui-button--primary { background: var(--ink); color: var(--on-ink); }

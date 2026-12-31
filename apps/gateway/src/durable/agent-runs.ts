@@ -5,7 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { activityLiveLabel, stepLabel, type ActivityStep } from "@mage/shared/activity-summary";
 import type { ToolLabelTemplates } from "@mage/shared/tool-labels";
-import { isPiSdk, type AgentConversationTimeline, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace, type AgentRunFile, type AgentRunDetail } from "@mage/shared";
+import { DURABLE_MAIN_SESSION_ID, isPiSdk, type AgentConversationTimeline, type AgentConfig, type GatewayConfig, type AgentConversationSource, type AgentReport, type RoomRunTrace, type AgentRunFile, type AgentRunDetail } from "@mage/shared";
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import { envLimit } from "../config/limits.js";
 import { getAgent, loadConfig } from "../config/index.js";
@@ -328,6 +328,8 @@ export interface AgentRunTargetHost {
   runAgentMessage(input: { sessionKey: string; owner: string; callerAgentId: string; name: string; text: string; requestId: string }):
     Promise<{ settled: Promise<AgentChildOutcome>; firstEntry?: number }>;
   stopAgentSession(sessionKey: string): Promise<void>;
+  /** The conversation files session that takes the reply files for the thread `ref`. Throws when the thread is refused. */
+  replyFilesSession(ref: string): Promise<string>;
   /**
    * Adds a message to the session of an agent run. `idle`: the run waits after its turn, so the message starts one.
    * Undefined: there is no live turn that could take it.
@@ -1988,11 +1990,26 @@ export class AgentRunsService {
         ? `${run.callerGateway} must be updated to receive files. Nothing was sent.` : undefined,
       attach: async (file: RunFile) => {
         // A caller on this gateway gets its copy now. A linked caller asks for the file later.
-        const [copy] = run.callerPeer ? [file]
-          : await deliverRunFiles([file], { agentId: run.callerAgentId, userId: userId === "local" ? undefined : userId });
+        const [copy] = run.callerPeer ? [file] : await this.deliverReplyFiles(run.id, [file]);
         this.addReplyFile(run.id, copy!);
       },
     };
+  }
+
+  /**
+   * Gives the asking agent its copies of reply files, in the folder of the conversation that asked.
+   * Throws when that conversation is a thread that is refused now.
+   */
+  async deliverReplyFiles(runId: string, files: readonly RunFile[]): Promise<RunFile[]> {
+    const run = this.store.getRun(runId)!;
+    const conversation = this.store.getConversation(run.conversationId)!;
+    const userId = conversation.actingUser;
+    const ref = (run.turnKey ? this.store.group(run.turnKey)?.callerRef : undefined) ??
+      (run.parentRunId ? undefined : conversation.originConversation);
+    const session = ref?.startsWith("thread:")
+      ? await (await this.opts.hostFor(run.callerAgentId)).replyFilesSession(ref)
+      : DURABLE_MAIN_SESSION_ID;
+    return deliverRunFiles(files, { agentId: run.callerAgentId, userId: userId === "local" ? undefined : userId }, session);
   }
 
   /** A stopped run of a linked gateway brings no reply files: removes the ones that arrived. */

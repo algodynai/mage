@@ -273,7 +273,14 @@ and buffers up to 64 MiB of binary responses per container.
 | Linked room and its threads | `/workspace/files`. Read project files using `room_file_read` |
 | Shared channel or team run | `/workspace/files` for that audience |
 
-Every container has the agent workspace at `/workspace`, its `data` folder
+The thread of a [project](../packages/extensions/projects/README.md#a-lead-in-a-sandbox)
+is the exception. Its container has the project folder at `/project`, conversation
+files of this thread only at `/workspace/files`, `/shared`, the CA file and the
+custom mounts outside `/workspace` and `/project`. It has no workspace, no
+`/workspace/data` and no `/users/<id>`. Do not put project folders inside
+`sandbox.sharedDir` or a custom mount: each project could then read them.
+
+Every other container has the agent workspace at `/workspace`, its `data` folder
 writable at `/workspace/data` and any operator-configured shared or custom binds. When
 `workspaceWritable` is enabled, the gateway snapshots existing agent and MCP config files into read-only mounts
 at container launch. The gateway masks its Durable store, legacy uploads of an

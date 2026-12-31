@@ -72,7 +72,9 @@ export const preparePiSubagent: PreparePiSubagent = async ({ agentId, provider, 
   if (reasoningEffort && !thinkingLevel) throw new Error(`Unknown reasoning effort: ${reasoningEffort}`);
 
   const inherited = parentTools ? { scope: parentTools, tools: await parentTools.list() } : undefined;
-  return async ({ cwd, sessionFile, prompt, signal, onEvent, onSteerable }) => {
+  return async ({ cwd: hostCwd, sessionFile, prompt, signal, onEvent, onSteerable }) => {
+    // The system prompt of a sandboxed worker names the folder that its tools work in, not a host path.
+    const cwd = workspace?.sandboxed ? workspace.cwd ?? "/workspace" : hostCwd;
     const {
       createAgentSession, createBashToolDefinition, defineTool, DefaultResourceLoader, SessionManager, SettingsManager,
     } = await import("@earendil-works/pi-coding-agent");
@@ -90,7 +92,7 @@ export const preparePiSubagent: PreparePiSubagent = async ({ agentId, provider, 
     await resourceLoader.reload();
     signal.throwIfAborted();
     const names = new Set(["read", "bash", "edit", "write"]);
-    const customTools = sandboxEnvironment ? sandboxSubagentTools(sandboxEnvironment, signal) : [defineTool(createBashToolDefinition(cwd, {
+    const customTools = sandboxEnvironment ? sandboxSubagentTools(sandboxEnvironment, signal, cwd) : [defineTool(createBashToolDefinition(cwd, {
       spawnHook: (context) => {
         const env = { ...context.env, ...durableShellEnv(agent, loadConfig()) };
         for (const key of Object.keys(env)) {

@@ -532,13 +532,14 @@ async function executeSubagent(args: unknown, context: ExtensionAgentToolContext
     ? context.userId ?? `service:${sessionId}`
     : "local";
   const scope = { owner, agentId: context.agent.id };
+  const isolatedSession = context.subagent?.isolated ? sessionId : undefined;
   if (request.action === "list") {
     const runs = await listSubagentRuns(options, { scope, status: request.status });
     return { items: runs.map(({ id, label, runtime, cli, provider, model, status, startedAt, finishedAt }) =>
       ({ id, label, runtime, cli, provider, model, status, startedAt, finishedAt })) };
   }
   if (request.action === "steer") {
-    return steerSubagentRun(options, request.runId, { ...scope, message: request.message });
+    return steerSubagentRun(options, request.runId, { ...scope, message: request.message, isolatedSession });
   }
   if (request.action !== "start" && request.action !== "resume") {
     const run = await getSubagentRun(options, request.runId, scope);
@@ -568,7 +569,7 @@ async function executeSubagent(args: unknown, context: ExtensionAgentToolContext
       }
       if (existing?.cli) throw new Error("inheritTools works with Pi-SDK targets only.");
     }
-    const run = await resumeSubagentRun({ ...options, parentTools: parentTools() }, request.runId, { owner, native, reportBack, prompt: request.prompt });
+    const run = await resumeSubagentRun({ ...options, parentTools: parentTools() }, request.runId, { owner, native, reportBack, prompt: request.prompt, isolatedSession });
     return request.mode === "async" ? { runId: run.id, label: run.label, status: run.status }
       : awaitSubagentResult(options, run, context.signal);
   }
@@ -586,7 +587,7 @@ async function executeSubagent(args: unknown, context: ExtensionAgentToolContext
   if (sandboxed && profile.runtime !== "pi-sdk") {
     throw new Error(`Profile ${profileName} runs a host CLI and is not available to sandboxed agents. Use a Pi-SDK profile or a provider/model.`);
   }
-  if (sandboxed && request.cwd !== undefined) throw new Error("Sandboxed subagents work in /workspace and do not accept cwd.");
+  if (sandboxed && request.cwd !== undefined) throw new Error(`Sandboxed subagents work in ${context.subagent?.cwd ?? "/workspace"} and do not accept cwd.`);
   if (request.inheritTools && profile.runtime !== "pi-sdk") throw new Error("inheritTools works with Pi-SDK targets only.");
   const target = profile.runtime === "pi-sdk"
     ? { runtime: "pi-sdk" as const, provider: profile.provider, model: profile.model, reasoningEffort: profile.reasoningEffort ?? profile.thinking }
@@ -602,6 +603,7 @@ async function executeSubagent(args: unknown, context: ExtensionAgentToolContext
     ...native,
     owner,
     reportBack,
+    isolatedSession,
   }).catch(async (error: unknown) => {
     if (!("provider" in request) || context.signal?.aborted || !(error instanceof Error) ||
       !error.message.startsWith("Model not found: ")) throw error;

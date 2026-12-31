@@ -46,8 +46,8 @@ async function fixture(agentId: string, yaml = "") {
   const pool = new DurableSandboxPool(home, agentId, launch);
   pools.push(pool);
   const config = GatewayConfigSchema.parse({ version: 3, agents: [agent] });
-  const environment = (id = 1 as ConversationId) => pool.environment(id, agent, config, {
-    conversationFiles: join(home, "conversation-files", agentId, String(id)),
+  const environment = (id = 1 as ConversationId, project?: { folder?: string }) => pool.environment(id, agent, config, {
+    conversationFiles: join(home, "conversation-files", agentId, String(id)), project,
   });
   return { workspace, environment, launch, close };
 }
@@ -184,4 +184,63 @@ it("closes the outer sandbox when an inner agent appears, and keeps the old inne
   expect(outer.close).toHaveBeenCalledWith(second.id);
   expect(outer.launch.mock.lastCall?.[0]).toContain(mask("inner/durable"));
   expect(outer.launch.mock.lastCall?.[0]).toContain(mask("moved/inner/durable"));
+});
+
+it("replaces a project container when another agent gets a workspace in the project folder", async () => {
+  const folder = realpathSync.native(await mkdtemp(join(tmpdir(), "sandbox-project-")));
+  const serverPath = fileURLToPath(new URL("../../../../../container/agent-runner/src/env-server.ts", import.meta.url));
+  const { serveExecutionEnv }: { serveExecutionEnv(env: ExecutionEnv, input: Readable, output: Writable): Promise<void> } =
+    await import(serverPath);
+  const pool = new DurableSandboxPool(home, "pilot", () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const done = serveExecutionEnv(new NodeExecutionEnv({ cwd: home }), input, output);
+    return { input, output, async close() { input.end(); await done; output.end(); } };
+  });
+  pools.push(pool);
+  const agent = (id: string, workspace: string) => AgentConfigSchema.parse({
+    id, name: id, workspace, model: { provider: "openai", model: "fixture" }, sandbox: { enabled: true, durable: true },
+  });
+  try {
+    await mkdir(join(home, "agents", "pilot"), { recursive: true });
+    const pilot = agent("pilot", join(home, "agents", "pilot"));
+    const environment = (other: string) => pool.environment(1 as ConversationId, pilot,
+      GatewayConfigSchema.parse({ version: 3, agents: [pilot, agent("grug", other)] }),
+      { conversationFiles: join(home, "conversation-files", "thread"), project: { folder } });
+    const first = environment(join(home, "agents", "grug"));
+    await run(first);
+    const second = environment(join(folder, "grug"));
+    expect(second).not.toBe(first);
+    await expect(second.exec("true", undefined, BACKGROUND_CONTEXT)).resolves.toMatchObject({
+      ok: false, error: { message: expect.stringContaining("overlaps the data of Mage") },
+    });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+it("replaces the container for a new project scope and starts it in the folder of the project", async () => {
+  const pilot = await fixture("pilot");
+  const folder = realpathSync.native(await mkdtemp(join(tmpdir(), "sandbox-project-")));
+  const workdir = (call: number) => {
+    const args = pilot.launch.mock.calls[call]![0];
+    return args[args.indexOf("--workdir") + 1];
+  };
+  try {
+    const main = pilot.environment();
+    await run(main);
+    expect([main.cwd, workdir(0)]).toEqual(["/workspace", "/workspace"]);
+
+    const project = pilot.environment(1 as ConversationId, { folder });
+    await run(project);
+    expect([project.cwd, workdir(1)]).toEqual(["/project", "/project"]);
+    await vi.waitFor(() => expect(pilot.close).toHaveBeenCalledTimes(1));
+    expect(pilot.environment(1 as ConversationId, { folder })).toBe(project);
+
+    const bare = pilot.environment(1 as ConversationId, {});
+    await run(bare);
+    expect([bare.cwd, workdir(2)]).toEqual(["/workspace/files", "/workspace/files"]);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });

@@ -457,11 +457,12 @@ export class DurableHost {
       if (!host) throw new Error("Durable host is not open.");
       return host.runMemoryKeeper(id, args);
     });
-    const conversationContainer = (id: ConversationId, { agent, config, principal, roomProject }: Awaited<ReturnType<ReturnType<typeof createDurableTools>["authority"]>>) =>
+    const conversationContainer = (id: ConversationId, { agent, config, principal, roomProject, project }: Awaited<ReturnType<ReturnType<typeof createDurableTools>["authority"]>>) =>
       containerPool.environment(id, agent, config, {
         conversationFiles: principal.conversationFiles.hostPath,
         userId: principal.userId,
         roomFiles: roomProject?.filesPath,
+        project,
       });
     const tools = createDurableTools(agent.id, runtime, registry, (id) => owners.get(id),
       (id) => host?.sessionRef(id) ?? DURABLE_MAIN_SESSION_ID,
@@ -1939,7 +1940,7 @@ export class DurableHost {
       throw new ThreadScopeRefused(`This thread belongs to the extension "${id}", which is off.`);
     }
     try {
-      await extension.getPrivateThreadScope?.(getAgent(this.agent.id) ?? this.agent, { owner, threadId });
+      return await extension.getPrivateThreadScope?.(getAgent(this.agent.id) ?? this.agent, { owner, threadId });
     } catch (error) {
       throw new ThreadScopeRefused(error instanceof Error ? error.message : String(error));
     }
@@ -1948,7 +1949,22 @@ export class DurableHost {
   private async checkConversationScope(id: ConversationId) {
     const threadId = this.threadIds.get(id);
     if (threadId === undefined) return;
-    await this.checkThreadScope(threadId, (await this.harness.snapshot(ThreadMap, context))?.threads[threadId]);
+    return this.checkThreadScope(threadId, (await this.harness.snapshot(ThreadMap, context))?.threads[threadId]);
+  }
+
+  /**
+   * The conversation files that take the reply files of a run that the thread `ref` asked for.
+   * Throws `ThreadScopeRefused` when the thread is refused.
+   */
+  async replyFilesSession(ref: string) {
+    const threadId = ref.slice("thread:".length);
+    const thread = (await this.harness.snapshot(ThreadMap, context))?.threads[threadId];
+    // Nobody can ask an extension about its deleted thread, so the files must not move to another folder.
+    if (!thread || (thread.ownerExtension && !isPrivateThread(thread, thread.owner))) {
+      throw new ThreadScopeRefused("The thread that asked no longer exists.");
+    }
+    const scope = await this.checkThreadScope(threadId, thread);
+    return scope?.sandbox && (getAgent(this.agent.id) ?? this.agent).sandbox?.enabled ? ref : DURABLE_MAIN_SESSION_ID;
   }
 
   private async threadMayRun(id: ConversationId) {

@@ -101,6 +101,11 @@
       "import": "./dist/node/script.js",
       "types": "./dist/node/script.d.ts"
     },
+    "./node/project-folder": {
+      "development": "./src/node/project-folder.ts",
+      "import": "./dist/node/project-folder.js",
+      "types": "./dist/node/project-folder.d.ts"
+    },
     "./node/sanitize-session": {
       "development": "./src/node/sanitize-session.ts",
       "import": "./dist/node/sanitize-session.js",

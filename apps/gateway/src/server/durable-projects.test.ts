@@ -101,7 +101,7 @@ it("creates a project from Main, and its thread has the rules, also after a rest
     const created = await call(gateway, "project_create", { title: "Orchard", folder, goal: "Grow periwinkles." });
     expect(created.isError, created.text).toBe(false);
     const project = created.json();
-    expect(project).toMatchObject({ leadAgentId: "project-lead", projectDir: folder, status: "active" });
+    expect(project).toMatchObject({ leadAgentId: "project-lead", projectDir: await fs.realpath(folder), status: "active" });
     expect(project.link).toBe(`/chat/project-lead?thread=${project.threadId}`);
     expect(await fs.readdir(folder)).toEqual([]);
     expect(gateway.callCount()).toBe(2);
@@ -190,7 +190,7 @@ it("refuses another machine, a sandboxed lead and a lead without Projects before
     const folder = path.join(gateway.home, "refused");
     for (const [args, error] of [
       [{ machine: "other" }, "is not supported"],
-      [{ lead: "boxed" }, "sandbox"],
+      [{ lead: "boxed" }, "sandbox.durable"],
       [{ lead: "quiet" }, "Projects turned off"],
       [{ lead: "nobody" }, "does not exist"],
     ] as const) {

@@ -5,12 +5,14 @@ import { createContainerName, maskedDurableDirs } from "../../agents/container.j
 import { onAgentEnvChanged } from "../../config/agent-env-changes.js";
 import { onLoadedConfig, resolveWorkspaceDir } from "../../config/index.js";
 import { ContainerExecutionEnv } from "./container-env.js";
-import { buildDurableSandboxArgs, buildDurableSandboxMounts, prepareDurableSandboxMounts, snapshotDurableSandboxConfig, type SandboxScope } from "./launch.js";
+import { buildDurableSandboxArgs, buildDurableSandboxMounts, prepareDurableSandboxMounts, sandboxWorkdir, snapshotDurableSandboxConfig, type SandboxScope } from "./launch.js";
 import { dockerEnvPipes } from "./transport.js";
 
 function launchSettings(agent: AgentConfig | undefined, config: GatewayConfig) {
   const masks = agent && maskedDurableDirs(agent.workspace, config.agents);
-  return JSON.stringify([agent?.workspace, agent?.sandbox, agent?.onecliToken, config.sandbox, config.onecli, config.env, masks]);
+  // The mount check of a project folder reads the workspace of each agent.
+  const workspaces = config.agents.map(({ workspace }) => workspace);
+  return JSON.stringify([agent?.workspace, agent?.sandbox, agent?.onecliToken, config.sandbox, config.onecli, config.env, masks, workspaces]);
 }
 
 type SandboxEntry = {
@@ -67,6 +69,7 @@ export class DurableSandboxPool {
         }, (agent.sandbox?.idleTimeout ?? 300) * 1000).unref();
       }
     };
+    const workdir = sandboxWorkdir(scope.project);
     const env: ContainerExecutionEnv = new ContainerExecutionEnv(name, async () => {
       await previous;
       if (this.entries.get(id) !== entry) throw new Error("Sandbox container scope changed.");
@@ -74,14 +77,14 @@ export class DurableSandboxPool {
       prepareDurableSandboxMounts(mounts.directories);
       const snapshot = snapshotDurableSandboxConfig(this.home, mounts.mounts);
       try {
-        const args = buildDurableSandboxArgs(agent, config, this.home, snapshot.mounts, name);
+        const args = buildDurableSandboxArgs(agent, config, this.home, snapshot.mounts, name, workdir);
         const pipes = this.launch(args, name);
         return { ...pipes, close: () => pipes.close().finally(snapshot.cleanup) };
       } catch (error) {
         snapshot.cleanup();
         throw error;
       }
-    }, activity);
+    }, activity, workdir);
     const entry: SandboxEntry = { env, scope: key };
     this.entries.set(id, entry);
     activity();

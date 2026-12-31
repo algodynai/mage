@@ -1,9 +1,10 @@
 import path from "node:path";
 import type { AgentConfig, Extension, ExtensionAgentTool, ExtensionContext } from "@mage/shared";
+import { checkProjectFolder } from "@mage/shared/node/project-folder";
 import { z } from "zod";
 import { projectAccount, projectOwner, type RunContext } from "./access.js";
 import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
-import { assertLocalMachine, prepareFolder, readRepoUrl } from "./workspace.js";
+import { assertLocalMachine, prepareFolder, readRepoUrl, resolveFolder } from "./workspace.js";
 
 const LEAD = "project-lead";
 const ProjectsExtensionConfigSchema = z.object({ enabled: z.boolean().optional() }).passthrough();
@@ -42,12 +43,24 @@ const inputs = {
 };
 type ToolName = keyof typeof inputs;
 
-function checkLead(leadId: string): void {
+function checkLead(leadId: string): AgentConfig {
   const { context } = running();
   const lead = context.getAgent(leadId);
   if (!lead || !context.isAgentActive(leadId)) throw new Error(`The lead agent "${leadId}" does not exist or is not active.`);
   if (optedOut(lead)) throw new Error(`The agent "${leadId}" has Projects turned off. Choose another lead.`);
-  if (lead.sandbox?.enabled) throw new Error(`The agent "${leadId}" runs in a sandbox and cannot reach a project folder yet. Choose another lead.`);
+  if (lead.sandbox?.enabled && !lead.sandbox.durable) {
+    throw new Error(`The agent "${leadId}" runs in a sandbox without sandbox.durable: true, so it cannot lead a project. Set it, or choose another lead.`);
+  }
+  return lead;
+}
+
+/** A sandbox mounts the folder, so it must stay apart from the data of Mage. Checked before anything is created. */
+function checkSandboxFolder(folder: string): void {
+  const { context } = running();
+  checkProjectFolder(folder, {
+    dataDir: context.getDataDir(),
+    workspaces: context.getConfig().agents.map((agent) => context.resolveWorkspaceDir(agent)),
+  });
 }
 
 async function createProject(input: z.infer<typeof inputs.project_create>, owner: string, chatAgentId: string) {
@@ -58,7 +71,8 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
   checkNotes(notes);
   const leadAgentId = input.lead ?? LEAD;
   if (leadAgentId === LEAD) await context.ensureProjectLead!({ agentId: chatAgentId });
-  checkLead(leadAgentId);
+  const lead = checkLead(leadAgentId);
+  if (lead.sandbox?.enabled && input.folder !== undefined) checkSandboxFolder(resolveFolder(machine, input.folder));
   const projectDir = input.folder === undefined ? undefined : await prepareFolder(machine, input.folder);
   const repoUrl = projectDir === undefined ? undefined : await readRepoUrl(machine, projectDir);
   let threadId: string;
@@ -139,12 +153,13 @@ const tools: Array<{ name: ToolName; description: string; properties: Record<str
   },
 ];
 
-async function promptText(project: Project): Promise<string> {
+/** A sandboxed lead sees its folder at /project, and its workers start there. */
+async function promptText(project: Project, sandboxed: boolean): Promise<string> {
   const { rules, notes } = await running().store.memory(project.owner, project.id);
   return [
     "<project>",
     `This conversation is the thread of the project "${project.title}" (ID ${project.id}). You lead it.`,
-    `Folder: ${project.projectDir ?? "none"}`,
+    `Folder: ${project.projectDir === undefined ? "none" : sandboxed ? "/project" : project.projectDir}`,
     ...(project.repoUrl ? [`Repository: ${project.repoUrl}`] : []),
     "Standing rules:",
     ...(rules.length ? rules.map((rule) => `- ${rule}`) : ["(none)"]),
@@ -152,7 +167,7 @@ async function promptText(project: Project): Promise<string> {
     notes || "(none)",
     "",
     "How to lead:",
-    `- Start workers with the subagent tool, mode "async"${project.projectDir ? " and cwd set to the project folder" : ""}. Put each rule that matters into the brief: a worker does not see this text.`,
+    `- Start workers with the subagent tool, mode "async"${!project.projectDir ? "" : sandboxed ? ". They start in /project" : " and cwd set to the project folder"}. Put each rule that matters into the brief: a worker does not see this text.`,
     "- Tell each worker in its brief not to push unless the person asked for it.",
     "- Save a new standing rule with project_memory at once. Keep the notes current: goal, state, decisions, open questions.",
     "- Save project facts with project_memory, not in your agent memory (topics_update). Put no Mage file into the project folder.",
@@ -221,13 +236,15 @@ export const projectsExtension: Extension = {
       throw new Error("Projects cannot read its project list. Ask an admin for help.");
     });
     if (!project) throw new Error("This thread has no project.");
+    // Also for an archived project: its thread must never get the workspace of a sandboxed lead back.
+    return { sandbox: project.projectDir === undefined ? {} : { folder: project.projectDir } };
   },
   async getSystemPromptContributions(agent, hook) {
     if (!hook || optedOut(agent)) return [];
     const sessionId = hook.run?.sessionId;
     const owner = await projectOwner({ ...hook, sessionId });
     const project = owner && await threadProject(agent, owner, sessionId);
-    return project ? promptText(project) : [];
+    return project ? promptText(project, agent.sandbox?.enabled === true) : [];
   },
   async getAgentTools(agent, hook) {
     if (!hook || optedOut(agent)) return [];

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -281,3 +281,35 @@ it.each([false, true])("masks a saved secret on the next Docker tool call (exist
     expect(getOrThrow(result).exitCode).toBe(0);
   } finally { await pool.close(); await rm(home, { recursive: true, force: true }); }
 }, 15_000);
+
+it("keeps two project scopes of one agent apart", async () => {
+  const home = await mkdtemp(join(tmpdir(), "durable-projects-"));
+  const folders = await realpath(await mkdtemp(join(tmpdir(), "durable-project-folders-")));
+  const workspace = join(home, "agents", "pilot");
+  const pool = new DurableSandboxPool(home, "pilot");
+  try {
+    await mkdir(workspace, { recursive: true });
+    const pilot = agent(workspace, true);
+    const config = GatewayConfigSchema.parse({ version: 3, agents: [pilot] });
+    const [orchard, kiln] = await Promise.all(["orchard", "kiln"].map(async (name, index) => {
+      const folder = join(folders, name);
+      await mkdir(folder);
+      const env = pool.environment((index + 1) as ConversationId, pilot, config, {
+        conversationFiles: join(home, "conversation-files", name), project: { folder },
+      });
+      const write = `printf ${name} > ${name}.txt && printf ${name} > /workspace/files/${name}.note`;
+      expect(getOrThrow(await env.exec(write, undefined, context))).toMatchObject({ exitCode: 0 });
+      return { env, folder };
+    }));
+    for (const [own, other, name] of [[orchard!, kiln!, "kiln"], [kiln!, orchard!, "orchard"]] as const) {
+      for (const file of [`/project/${name}.txt`, `/workspace/files/${name}.note`, join(other.folder, `${name}.txt`), join(workspace, "agent.yaml")]) {
+        expect(getOrThrow(await own.env.exec(`cat ${file}`, undefined, context)).exitCode, file).not.toBe(0);
+      }
+      expect(await readdir(own.folder)).toHaveLength(1);
+    }
+    expect(await readFile(join(folders, "orchard", "orchard.txt"), "utf8")).toBe("orchard");
+  } finally {
+    await pool.close();
+    await Promise.all([home, folders].map((dir) => rm(dir, { recursive: true, force: true })));
+  }
+}, 30_000);

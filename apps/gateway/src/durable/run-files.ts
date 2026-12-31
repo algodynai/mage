@@ -24,6 +24,8 @@ export type RunFile = {
   /** Where the receiving agent has its copy. */
   path?: string;
   error?: string;
+  /** Set on a delivered copy outside the conversation files of Main: the session whose folder has it. */
+  session?: string;
 };
 
 export type RunFileSource = Parameters<typeof withRoomFileSource>[1];
@@ -100,9 +102,9 @@ export async function* fileBytes(file: string): AsyncGenerator<Buffer> {
  * Gives an agent its own copy in its conversation files folder, and returns the path that its prompt uses.
  * The exclusive open never replaces a file and never follows a symlink.
  */
-async function deliver(source: string, name: string, owner: RunFileOwner): Promise<string> {
+async function deliver(source: string, name: string, owner: RunFileOwner, sessionId: string): Promise<string> {
   const sandboxed = getAgent(owner.agentId)?.sandbox?.enabled === true;
-  const folder = getConversationFiles(owner.agentId, DURABLE_MAIN_SESSION_ID, owner.userId, sandboxed);
+  const folder = getConversationFiles(owner.agentId, sessionId, owner.userId, sandboxed);
   const extension = path.extname(name);
   const stem = name.slice(0, name.length - extension.length);
   for (let index = 1; ; index++) {
@@ -116,21 +118,27 @@ async function deliver(source: string, name: string, owner: RunFileOwner): Promi
   }
 }
 
-/** Copies stored files to an agent. Each returned entry has its path. */
-export async function deliverRunFiles(files: readonly RunFile[], owner: RunFileOwner): Promise<RunFile[]> {
+/** Copies stored files to an agent, into the conversation files of `sessionId`. Each returned entry has its path. */
+export async function deliverRunFiles(files: readonly RunFile[], owner: RunFileOwner, sessionId: string = DURABLE_MAIN_SESSION_ID): Promise<RunFile[]> {
   const delivered: RunFile[] = [];
   for (const file of files) {
     const media = file.fileId ? await getMediaFileMetadata(file.fileId) : undefined;
     if (file.fileId && !media) throw new Error("File not found.");
-    delivered.push(media ? { ...file, path: await deliver(media.path, file.name, owner) } : file);
+    delivered.push(media ? {
+      ...file, path: await deliver(media.path, file.name, owner, sessionId),
+      ...(sessionId !== DURABLE_MAIN_SESSION_ID && { session: sessionId }),
+    } : file);
   }
   return delivered;
 }
 
-/** Takes back the copies of a request that did not start. */
+/** Takes back copies, each from the folder that it went to. */
 export async function discardRunFiles(files: readonly RunFile[], owner: RunFileOwner) {
-  const folder = getConversationFiles(owner.agentId, DURABLE_MAIN_SESSION_ID, owner.userId);
-  for (const { path: copy } of files) if (copy) await fs.rm(path.join(folder.hostPath, path.basename(copy)), { force: true });
+  for (const { path: copy, session = DURABLE_MAIN_SESSION_ID } of files) {
+    if (!copy) continue;
+    const folder = getConversationFiles(owner.agentId, session, owner.userId);
+    await fs.rm(path.join(folder.hostPath, path.basename(copy)), { force: true });
+  }
   await removeRunFiles(files);
 }
 

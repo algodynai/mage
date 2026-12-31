@@ -11,7 +11,6 @@ function failure(error: unknown) {
 }
 
 export class ContainerExecutionEnv implements ExecutionEnv {
-  readonly cwd = "/workspace";
   private transport?: EnvTransport;
   private opening?: Promise<EnvTransport>;
   private stopped = false;
@@ -20,6 +19,7 @@ export class ContainerExecutionEnv implements ExecutionEnv {
     readonly id: string,
     private readonly launch: () => EnvPipes | Promise<EnvPipes>,
     private readonly activity: () => void = () => {},
+    readonly cwd = "/workspace",
   ) {}
 
   get busy() { return this.transport?.busy === true; }

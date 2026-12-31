@@ -43,7 +43,7 @@ async function mutateFile<T>(env: ContainerExecutionEnv, file: string, context: 
   }
 }
 
-export function sandboxSubagentTools(environment: () => Promise<unknown>, runSignal: AbortSignal) {
+export function sandboxSubagentTools(environment: () => Promise<unknown>, runSignal: AbortSignal, cwd: string) {
   async function access(signal?: AbortSignal) {
     const abort = signal ? AbortSignal.any([signal, runSignal]) : runSignal;
     abort.throwIfAborted();
@@ -55,7 +55,7 @@ export function sandboxSubagentTools(environment: () => Promise<unknown>, runSig
 
   return [
     defineTool({
-      name: "bash", label: "bash", description: "Run a shell command in /workspace inside the sandbox.",
+      name: "bash", label: "bash", description: `Run a shell command in ${cwd} inside the sandbox.`,
       parameters: Type.Object({ command: Type.String(), timeout: Type.Optional(Type.Number()) }),
       async execute(_id, { command, timeout }, signal) {
         const { env, context } = await access(signal);

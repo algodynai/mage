@@ -43,6 +43,7 @@ const settings: Record<string, (reads: PageReads, gateway: GatewayName) => Queri
   "general": (reads) => !capabilities.multiUser || isSuperadmin(capabilities.user?.role) ? [reads.quotaQuery()] : [],
   "features": (reads, gateway) => [reads.featuresQuery(gateway)],
   "agent-conversations": (reads, gateway) => [reads.agentConversationsSettingsQuery(gateway)],
+  "projects": (reads, gateway) => [reads.projectsSettingsQuery(gateway)],
   "linked-gateways": (reads) => [reads.linkedGatewaysQuery()],
   "linked-devices": (reads) => [reads.gatewayLinksQuery()],
   "local-clis": (reads, gateway) => [reads.runtimesQuery(gateway)],

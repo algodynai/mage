@@ -1,13 +1,22 @@
 import path from "node:path";
 import type { AgentConfig, Extension, ExtensionAgentTool, ExtensionContext } from "@mage/shared";
-import { checkProjectFolder } from "@mage/shared/node/project-folder";
 import { z } from "zod";
-import { projectAccount, projectOwner, type RunContext } from "./access.js";
+import { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectOwner, projectSettings, type RunContext } from "./access.js";
 import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
-import { assertLocalMachine, prepareFolder, readRepoUrl, resolveFolder } from "./workspace.js";
+import { assertLocalMachine, checkFolder, makeProjectFolder, prepareFolder, prepareProjectsFolder, readRepoUrl, type MadeFolder } from "./workspace.js";
+
+export { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectSettings, type Level } from "./access.js";
+export { prepareProjectsFolder } from "./workspace.js";
 
 const LEAD = "project-lead";
-const ProjectsExtensionConfigSchema = z.object({ enabled: z.boolean().optional() }).passthrough();
+const ProjectsExtensionConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  use: LevelSchema.optional(),
+  chooseFolder: LevelSchema.optional(),
+  projectsFolder: z.string().optional(),
+}).passthrough();
+
+const NO_FOLDER_ACCESS = "You cannot use the folder of this project now. Ask a superadmin for access.";
 
 let context: ExtensionContext | undefined;
 let store: ProjectStore | undefined;
@@ -19,7 +28,11 @@ function running() {
 
 const optedOut = (agent: AgentConfig) => agent.extensions?.projects?.enabled === false;
 const chatLink = (project: Project) => `/chat/${project.leadAgentId}?thread=${project.threadId}`;
-const summary = (project: Project) => ({ ...project, link: chatLink(project) });
+/** A person who cannot choose a folder gets no server path. */
+const summary = (project: Project, paths: boolean) => {
+  const { id, title, leadAgentId, threadId, owner, machine, status, createdAt, projectDir, repoUrl } = project;
+  return { id, title, leadAgentId, threadId, owner, machine, status, createdAt, ...(paths && { projectDir, repoUrl }), link: chatLink(project) };
+};
 
 /** The project whose own thread this run is in, with the lead agent and the owner of the run. */
 async function threadProject(agent: AgentConfig, owner: string, sessionId: string | undefined) {
@@ -54,47 +67,95 @@ function checkLead(leadId: string): AgentConfig {
   return lead;
 }
 
-/** A sandbox mounts the folder, so it must stay apart from the data of Mage. Checked before anything is created. */
-function checkSandboxFolder(folder: string): void {
+/** The folders that the folder of a sandbox must stay apart from. Checked before anything is created. */
+function folderRoots() {
   const { context } = running();
-  checkProjectFolder(folder, {
+  return {
     dataDir: context.getDataDir(),
     workspaces: context.getConfig().agents.map((agent) => context.resolveWorkspaceDir(agent)),
-  });
+  };
 }
 
-async function createProject(input: z.infer<typeof inputs.project_create>, owner: string, chatAgentId: string) {
+/** The display name of an account, for its folder. */
+async function accountName(userId: string): Promise<string> {
+  const { getMultiUserRuntime, getUser } = await import("@mage/extension-multi-user");
+  const runtime = getMultiUserRuntime();
+  return (runtime && getUser(runtime.db, userId)?.name) || "user";
+}
+
+/** A new folder in the Projects folder. The errors have no path. */
+async function newFolder(owner: string, title: string): Promise<MadeFolder> {
+  const { context, store } = running();
+  const { projectsFolder } = projectSettings(context.getConfig());
+  try {
+    // Checked again, because a person can edit mage.json by hand.
+    const root = await prepareProjectsFolder(projectsFolder!, folderRoots());
+    return await makeProjectFolder(root, { user: await accountName(owner), project: title }, owner, await store.folders());
+  } catch (error) {
+    context.logger.warn(`[projects] Cannot use the Projects folder: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error("Mage cannot use the Projects folder now. Ask a superadmin for help.");
+  }
+}
+
+async function createProject(input: z.infer<typeof inputs.project_create>, owner: string, chatAgentId: string, chooses: boolean) {
   const { context, store } = running();
   const machine = input.machine ?? "local";
   assertLocalMachine(machine);
   const notes = input.goal ? `Goal: ${input.goal}\n` : "";
   checkNotes(notes);
+  if (!chooses) {
+    // Whatever the path is, so `..` and links have no effect.
+    if (input.folder !== undefined) throw new Error("You cannot choose the folder of a project. Create it with a title only.");
+    if (!await canCreateProject(context.getConfig(), owner)) {
+      throw new Error("You cannot create a project yet. Ask a superadmin to set the Projects folder.");
+    }
+  }
   const leadAgentId = input.lead ?? LEAD;
   if (leadAgentId === LEAD) await context.ensureProjectLead!({ agentId: chatAgentId });
   const lead = checkLead(leadAgentId);
-  if (lead.sandbox?.enabled && input.folder !== undefined) checkSandboxFolder(resolveFolder(machine, input.folder));
-  const projectDir = input.folder === undefined ? undefined : await prepareFolder(machine, input.folder);
-  const repoUrl = projectDir === undefined ? undefined : await readRepoUrl(machine, projectDir);
-  let threadId: string;
+  // A lead without a sandbox can read the whole server.
+  if (!chooses && !lead.sandbox?.enabled) {
+    throw new Error(`The agent "${leadAgentId}" has no sandbox, so it cannot lead your project. Choose a sandboxed lead, ` +
+      "or ask a superadmin to turn on the sandbox of Project Lead (sandbox.enabled and sandbox.durable: true).");
+  }
+  const noLead = `You cannot use the agent "${leadAgentId}" as lead. Choose another lead.`;
+  if (!await context.canUserAccessAgent!(owner, leadAgentId)) throw new Error(noLead);
+
+  let made: MadeFolder | undefined;
+  let projectDir: string | undefined;
+  let repoUrl: string | undefined;
+  if (!chooses) {
+    made = await newFolder(owner, input.title);
+    projectDir = made.dir;
+  } else if (input.folder !== undefined) {
+    // A sandbox mounts the folder, so it must stay apart from the data of Mage.
+    if (lead.sandbox?.enabled) checkFolder(input.folder, folderRoots());
+    projectDir = await prepareFolder(machine, input.folder);
+    repoUrl = await readRepoUrl(machine, projectDir);
+  }
   try {
-    threadId = await context.createPrivateThread!(leadAgentId, owner, { title: input.title, hiddenFromSidebar: true });
-  } catch (error) {
-    if (error instanceof Error && error.message === "Agent not found") {
-      throw new Error(`You cannot use the agent "${leadAgentId}" as lead. Choose another lead.`);
+    let threadId: string;
+    try {
+      threadId = await context.createPrivateThread!(leadAgentId, owner, { title: input.title, hiddenFromSidebar: true });
+    } catch (error) {
+      if (error instanceof Error && error.message === "Agent not found") throw new Error(noLead);
+      throw error;
     }
+    const project = await store.create(
+      { title: input.title, leadAgentId, threadId, owner, machine, projectDir, repoUrl, ...(made && { folderMade: true }) },
+      notes,
+    );
+    context.notifySidebarChanged?.(owner);
+    return summary(project, chooses);
+  } catch (error) {
+    await made?.remove();
     throw error;
   }
-  const project = await store.create(
-    { title: input.title, leadAgentId, threadId, owner, machine, projectDir, repoUrl },
-    notes,
-  );
-  context.notifySidebarChanged?.(owner);
-  return summary(project);
 }
 
-async function runTool(name: ToolName, args: unknown, owner: string, agent: AgentConfig, sessionId?: string) {
+async function runTool(name: ToolName, args: unknown, owner: string, agent: AgentConfig, chooses: boolean, sessionId?: string) {
   // First, before any registry read: a refused create reads nothing.
-  if (name === "project_create") return createProject(inputs.project_create.parse(args), owner, agent.id);
+  if (name === "project_create") return createProject(inputs.project_create.parse(args), owner, agent.id, chooses);
   const { store } = running();
   const own = await threadProject(agent, owner, sessionId);
   const idOf = (project?: string) => {
@@ -104,17 +165,17 @@ async function runTool(name: ToolName, args: unknown, owner: string, agent: Agen
   };
   if (name === "project_list") {
     const { includeArchived } = inputs.project_list.parse(args);
-    return (await store.list(owner)).filter((project) => includeArchived || project.status === "active").map(summary);
+    return (await store.list(owner)).filter((project) => includeArchived || project.status === "active").map((project) => summary(project, chooses));
   }
   if (name === "project_get") {
     const id = idOf(inputs.project_get.parse(args).project);
-    return { ...summary(await store.get(owner, id)), ...await store.memory(owner, id) };
+    return { ...summary(await store.get(owner, id), chooses), ...await store.memory(owner, id) };
   }
   if (name === "project_archive") {
     const input = inputs.project_archive.parse(args);
     const project = await store.setArchived(owner, idOf(input.project), input.archived ?? true);
     running().context.notifySidebarChanged?.(owner);
-    return summary(project);
+    return summary(project, chooses);
   }
   const { action, text } = inputs.project_memory.parse(args);
   if (!own) throw new Error("project_memory works only in the thread of a project.");
@@ -229,13 +290,19 @@ export const projectsExtension: Extension = {
   },
   // The switch of one agent does not count here: it takes the tools away, not the thread.
   async getPrivateThreadScope(agent, { owner, threadId }) {
-    if (!await projectAccount(running().context.getConfig(), owner)) {
+    const config = running().context.getConfig();
+    if (!await projectAccount(config, owner)) {
       throw new Error("You cannot use Projects now. Ask an admin for access.");
     }
     const project = await threadProject(agent, owner, `thread:${threadId}`).catch(() => {
       throw new Error("Projects cannot read its project list. Ask an admin for help.");
     });
     if (!project) throw new Error("This thread has no project.");
+    // A folder that the person chose can hold the files of other people, and so can a server without a sandbox.
+    if (!await canChooseFolder(config, owner) &&
+      !(agent.sandbox?.enabled && agent.sandbox.durable && (project.projectDir === undefined || project.folderMade))) {
+      throw new Error(NO_FOLDER_ACCESS);
+    }
     // Also for an archived project: its thread must never get the workspace of a sandboxed lead back.
     return { sandbox: project.projectDir === undefined ? {} : { folder: project.projectDir } };
   },
@@ -256,18 +323,34 @@ export const projectsExtension: Extension = {
       running().context.logger.warn(`[projects] Cannot read the registry: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
     });
+    const offersFolder = await canChooseFolder(hook.config, hook.userId);
     return tools
       .filter(({ name }) => name !== "project_memory" || own)
       .map(({ name, description, properties, required }): ExtensionAgentTool => ({
         name,
         description,
-        parameters: { type: "object", properties, ...(required && { required }), additionalProperties: false },
+        parameters: {
+          type: "object",
+          properties: offersFolder ? properties : Object.fromEntries(Object.entries(properties).filter(([key]) => key !== "folder")),
+          ...(required && { required }),
+          additionalProperties: false,
+        },
         async execute(args, call) {
           // Checked again at the call, from the context of the call.
-          const caller: RunContext = call;
+          // The config of now: a setting can change during a run.
+          const config = running().context.getConfig();
+          const caller: RunContext = { ...call, config };
           const verified = await projectOwner(caller);
           if (!verified || optedOut(call.agent)) throw new Error("You cannot use Projects here.");
-          return runTool(name, args, verified, call.agent, call.sessionId);
+          const chooses = await canChooseFolder(config, call.userId);
+          try {
+            return await runTool(name, args, verified, call.agent, chooses, call.sessionId);
+          } catch (error) {
+            // An error from the disk can name a folder of the server.
+            if (chooses || !/(^|[\s'"(=])\/[^\s/]/.test(error instanceof Error ? error.message : String(error))) throw error;
+            running().context.logger.warn(`[projects] ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+            throw new Error("Projects cannot do this now. Ask a superadmin for help.");
+          }
         },
       }));
   },

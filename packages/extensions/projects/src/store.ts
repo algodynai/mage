@@ -13,6 +13,8 @@ export type Project = {
   machine: string;
   projectDir?: string;
   repoUrl?: string;
+  /** Mage made the folder in the Projects folder. A path alone does not show this. */
+  folderMade?: boolean;
   status: "active" | "archived";
   createdAt: string;
 };
@@ -106,6 +108,8 @@ export function createProjectStore(dir: string) {
   return {
     get,
     memory,
+    /** The records of all owners, only to keep a new folder apart from the folders that they name. */
+    folders: async () => (await all()).map(({ owner, projectDir, folderMade }) => ({ owner, projectDir, folderMade })),
     list: async (owner: string) => (await usable()).filter((project) => project.owner === owner),
     create: (input: NewProject, notes = "") => write(async () => {
       checkNotes(notes);

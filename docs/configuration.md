@@ -447,7 +447,7 @@ The default notify surface, `all`, sends to every surface with an ID on the chan
 
 Root `extensions.<id>` configures and loads extension. Tool-style extensions additionally require agent `extensions.<id>` opt-in unless documented otherwise.
 
-`"projects": { "enabled": true }` turns on [Projects](../packages/extensions/projects/README.md). Only an explicit `true` loads it, and a config reload applies it. No agent opt-in is needed; `extensions.projects.enabled: false` in `agent.yaml` turns it off for that agent. Project data is in `$MAGE_HOME/extensions/projects/`.
+`"projects": { "enabled": true }` turns on [Projects](../packages/extensions/projects/README.md). Only an explicit `true` loads it, and a config reload applies it. No agent opt-in is needed; `extensions.projects.enabled: false` in `agent.yaml` turns it off for that agent. Project data is in `$MAGE_HOME/extensions/projects/`. On a multi-user gateway, `use` and `chooseFolder` (`off`, `superadmin`, `admin` or `anyone`, default `admin`) say who can use Projects and who can choose any folder, and `projectsFolder` holds the new folders of the other people. A superadmin sets them on **Settings → Administration → Projects**. See [Permissions](../packages/extensions/projects/README.md#permissions).
 
 ```json
 {
@@ -533,7 +533,7 @@ A conversation follows the limit of the gateway where it started, also for runs 
 
 ## Compatibility and migration
 
-Startup and reload ignore `extensions.board`, `extensions.projects`, and `extensions.threadit` in root config and agent YAML before resolving secrets. The gateway warns once per operation with the extension IDs and leaves the config files untouched. Top-level `taskboard` and `projects` are obsolete. See the [release notes](../CHANGELOG.md#unreleased) for retained data.
+Startup and reload ignore `extensions.board` and `extensions.threadit` in root config and agent YAML before resolving secrets. The gateway warns once per operation with the extension IDs and leaves the config files untouched. Top-level `taskboard` and `projects` are obsolete. See the [release notes](../CHANGELOG.md#unreleased) for retained data.
 
 Use `pnpm mage agents migrate` for centralized v2 `agents[]` records. Do not hand-convert current v3 agent folders back into inline objects.
 

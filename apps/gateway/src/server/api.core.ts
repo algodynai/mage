@@ -158,6 +158,7 @@ import { getLinkCallbackPort, isRelayEnabled } from "../relay/state.js";
 import { deviceCookie, isDeviceRequest, requestAccess, type RemoteAccessBindings } from "../remote-access/gate.js";
 import { userRemoteAccess } from "../remote-access/user-routes.js";
 import { createAgentConversationsSettingsRoutes, createSubagentsSettingsRoutes } from "./subagents-settings.js";
+import { createProjectsSettingsRoutes } from "./projects-settings.js";
 import { createFeaturesRoutes } from "./features.js";
 import { createGatewayUpdateRoutes } from "./gateway-update.js";
 import { createMultiUserSetupRoutes } from "./multi-user-setup.js";
@@ -1073,6 +1074,8 @@ api.route("/", createGatewayUpdateRoutes({
 api.route("/", createMultiUserSetupRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 
 api.route("/", createAgentConversationsSettingsRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
+
+api.route("/", createProjectsSettingsRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 
 api.route("/", createSubagentsSettingsRoutes({
   isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin, showsLocalClis, listModels: modelAccess.listModels,

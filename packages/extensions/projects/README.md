@@ -12,7 +12,7 @@ Only an explicit `true` loads the extension. A config reload applies it. An agen
 
 ## Who can use it
 
-The owner of a project comes from the verified run context only. The tools and the project text are available in Main and private threads only: not in rooms, shared channels, jobs or agent runs, and not in subagents that inherit tools. On a multi-user gateway only admins and superadmins can use them, and each sees only their own projects.
+The owner of a project comes from the verified run context only. The tools and the project text are available in Main and private threads only: not in rooms, shared channels, jobs or agent runs, and not in subagents that inherit tools. On a multi-user gateway a superadmin decides who can use them (see [Permissions](#permissions)). The default is admins and superadmins. Each person sees only their own projects.
 
 The project's thread follows the same rule. A person who loses the right cannot continue the project:
 
@@ -25,11 +25,34 @@ The project works again when the right comes back. No restart is necessary.
 
 A thread without a project record, or with an unreadable registry, is refused. When you turn the `projects` extension off, its threads are read-only until it is on again. The opt-out of one agent does not make a thread read-only.
 
+## Permissions
+
+A superadmin of a multi-user gateway sets three keys on **Settings → Administration → Projects**, or with `/api/admin/projects`. A change applies at once, without a restart. A single-user gateway ignores them: everything is open.
+
+```json
+{ "extensions": { "projects": { "enabled": true, "use": "admin", "chooseFolder": "admin", "projectsFolder": "/srv/projects" } } }
+```
+
+- `use` and `chooseFolder` take `off`, `superadmin`, `admin` or `anyone`. The default is `admin`. A level includes the levels above it. `anyone` means each eligible account.
+- A person can choose any folder only when both settings allow it.
+- A person who cannot choose a folder gives only a title. Mage makes `<projectsFolder>/<user>/<project>`. It never takes a folder that exists, except the person's own `<user>` folder. Without a Projects folder, this person cannot create a project. The results of the project tools show this person no server path.
+- That person needs a lead with a sandbox, because a lead without one can read the whole server. A run is refused when the lead has no sandbox, or when the project uses a folder that the person or an admin chose. The project, its files and its thread stay, and it works again when the permission comes back.
+
+**To open Projects to members:** set `use` to `anyone` and set a Projects folder. Then give the members access to a lead with `sandbox.enabled: true` and `sandbox.durable: true`. Project Lead is Private and has no sandbox: turn it on and share it, or use another agent. Members also need Natural conversations on.
+
+**Choose the Projects folder with care.**
+
+- It must not be, be inside or contain the gateway data folder or the workspace of an agent. Mage refuses such a folder.
+- Do not use the folder of an existing project, or a folder inside it. New projects would then be inside the folder of that older project. Mage does not check this.
+- Do not put it in `/shared` or in a custom mount.
+
+The separation covers the project tools and the sandboxed runs in a project's thread. Other chats do not change: a member who can use an agent without a sandbox can still read the server through it. Control this with the access of that agent. A person who can choose any folder can point two projects at one folder, or at a folder around other projects.
+
 ## Tools
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| `project_create` | `title`, `folder?`, `lead?`, `goal?`, `machine?` | the project and its chat link |
+| `project_create` | `title`, `folder?` (only for a person who can choose a folder), `lead?`, `goal?`, `machine?` | the project and its chat link |
 | `project_list` | `includeArchived?` | your projects, active by default |
 | `project_get` | `project` | the record, rules, notes and link |
 | `project_archive` | `project`, `archived?` | the project; files and thread stay |

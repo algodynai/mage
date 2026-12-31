@@ -1,5 +1,6 @@
-import { batch, createSignal } from "solid-js";
+import { batch, createEffect, createRoot, createSignal } from "solid-js";
 import { setOpenLoopHandled, type OpenLoop, type OpenLoopExchange } from "../../api/open-loops";
+import { createChatAttachmentRuntime, type PendingFile } from "../../lib/chat-runtime";
 import { showToast } from "../../lib/toast";
 import { attempt, sendRedirect, sendReply, type Recipient, type Sending } from "./reply";
 
@@ -14,6 +15,8 @@ export type Open = { item: OpenLoop; section: Section };
 /** The unsent reply to one item. */
 export type Draft = Open & Sending & {
   text: string;
+  /** The unsent files, and why a file was refused. */
+  files: ReturnType<typeof createChatAttachmentRuntime>;
   /** Set when the draft starts. A later draft of the same item has another one, also with the same text. */
   born: object;
   /** The agent of the row when the text started. A room row can change its agent while the user types. */
@@ -25,6 +28,9 @@ export type Draft = Open & Sending & {
   /** The failed send had a fixed text, as **Ask for status**: the row stays also with no text. */
   fixed?: boolean;
 };
+
+/** A draft with something to send. Unsent files count as unsent text. */
+export const unsent = (draft: Draft) => draft.text !== "" || draft.files.pendingFiles().length > 0;
 
 export const threadKey = ({ agent, place }: OpenLoop) =>
   place.thread && `${place.room?.id ?? agent.id}/${place.thread.id}`;
@@ -56,6 +62,27 @@ type Page = {
 
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, Draft>>(new Map());
 export { drafts, setDrafts };
+type Files = Draft["files"];
+const allFiles = new Set<Files>();
+/** The files of a new draft. */
+export function createDraftFiles(): Files {
+  const files = createChatAttachmentRuntime();
+  allFiles.add(files);
+  return files;
+}
+// The files that rows of the page still show while they leave.
+const [leaving, keepFiles] = createSignal<readonly Files[]>([]);
+export { keepFiles };
+// The preview URLs end when no draft and no leaving row holds the files.
+createRoot(() => createEffect(() => {
+  const held = new Set([...[...drafts().values()].map(({ files }) => files), ...leaving()]);
+  for (const files of allFiles) {
+    if (held.has(files)) continue;
+    allFiles.delete(files);
+    files.clearFiles();
+  }
+}));
+
 export const patch = (id: string, change: Partial<Draft>) => setDrafts((current) => {
   const draft = current.get(id);
   return draft ? new Map(current).set(id, { ...draft, ...change }) : current;
@@ -72,7 +99,7 @@ export function connect(next: Page) {
   return () => {
     page = undefined;
     setDrafts((current) => new Map([...current].filter(([, draft]) =>
-      draft.sending || (draft.failed && (draft.text !== "" || draft.fixed)))));
+      draft.sending || (draft.failed && (unsent(draft) || draft.fixed)))));
   };
 }
 
@@ -91,6 +118,7 @@ export function forgetOutbox() {
 /** A message that goes out: the draft of a row, and where its text goes. */
 type Post = {
   text: string;
+  files: PendingFile[];
   agent: OpenLoop["agent"];
   to?: Recipient;
   fixed: boolean;
@@ -106,7 +134,7 @@ export function post(draft: Draft, message: Post) {
   void done.finally(() => { if (runs.get(item.id)?.done === done) runs.delete(item.id); });
 }
 
-async function deliver(draft: Draft, { text, agent, to, fixed, shown }: Post): Promise<boolean> {
+async function deliver(draft: Draft, { text, files, agent, to, fixed, shown }: Post): Promise<boolean> {
   const { item } = draft;
   setDrafts((current) => new Map(current).set(item.id, { ...draft, failed: false, fixed }));
   // The new thread of a posted item without a chat. A redirect has none: its thread is of another agent.
@@ -116,10 +144,10 @@ async function deliver(draft: Draft, { text, agent, to, fixed, shown }: Post): P
     why = change.error ?? "";
     patch(item.id, change);
   }, agent.id, text, (id) => {
-    if (to) return sendRedirect({ ...item, agent: draft.agent }, to, text, id, shown);
+    if (to) return sendRedirect({ ...item, agent: draft.agent }, to, text, id, shown, files);
     if (item.place.kind === "none") started = id;
-    return sendReply({ ...item, agent }, text, id, shown);
-  });
+    return sendReply({ ...item, agent }, text, id, shown, files);
+  }, files.map((file) => file.id));
   if (!sent) {
     patch(item.id, { failed: true });
     if (page) page.failed(item.id, agent, why);

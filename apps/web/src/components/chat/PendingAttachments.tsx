@@ -14,7 +14,11 @@ export function ComposerAttachmentNotices(props: { drop?: boolean; dropText?: st
   </>;
 }
 
-export function PendingAttachments(props: { files: ReturnType<typeof createChatAttachmentRuntime> }) {
+export function PendingAttachments(props: {
+  files: ReturnType<typeof createChatAttachmentRuntime>;
+  /** The files cannot change, with no upload to tell about. */
+  locked?: boolean;
+}) {
   return (
     <Show when={props.files.pendingFiles().length}>
       <div class="pending-attachments">
@@ -29,7 +33,7 @@ export function PendingAttachments(props: { files: ReturnType<typeof createChatA
             </Show>
             <span class="attachment-name" title={item.name}>{item.name}</span>
             <Button variant="ghost" class="attachment-remove" aria-label={`Remove ${item.name}`}
-              disabled={props.files.uploadingFiles()} onClick={() => props.files.removeFile(item.id)}><Icon name="x" size={14} aria-hidden="true" /></Button>
+              disabled={props.locked || props.files.uploadingFiles()} onClick={() => props.files.removeFile(item.id)}><Icon name="x" size={14} aria-hidden="true" /></Button>
           </div>
         }</For>
         <Show when={props.files.uploadingFiles()}>

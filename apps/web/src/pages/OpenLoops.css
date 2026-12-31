@@ -106,7 +106,7 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
 .open-loops-box-space { flex: 1; }
 /* The picker hangs from the box, not from its pill. */
 .open-loops-box .action-menu-wrap { position: static; min-width: 0; }
-.open-loops .open-loops-to { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 30px; padding: 0 8px 0 6px; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
+.open-loops .open-loops-to { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: 30px; padding: 0 8px 0 6px; border: 0; border-radius: var(--r-full); background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
 .open-loops .open-loops-to:hover:not(:disabled), .open-loops .open-loops-to[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
 .open-loops .open-loops-to:disabled { cursor: default; }
 .open-loops-to > span:not(.open-loops-avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -126,6 +126,10 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
 /* As the error line of the composer. */
 .open-loops p.open-loops-failure { margin-top: 14px; padding-inline-start: 4px; color: var(--danger); font-size: var(--type-sm); line-height: var(--leading-sm); }
 .open-loops p.open-loops-failure + .open-loops-box { margin-top: 8px; }
+/* The drop line and the file error of a reply: the space of the failure line above, and 8px to the box. */
+.open-loops-detail :is(.drop-banner, .upload-error) { margin-top: 14px; }
+.open-loops :is(.open-loops-detail, .open-loops-dock) :is(.drop-banner, .upload-error) + .open-loops-box { margin-top: 8px; }
+.open-loops-dock :is(.drop-banner, .upload-error) { margin-inline: 4px; }
 .open-loops-links { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
 .open-loops .open-loops-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); text-decoration: none; text-align: center; }
 .open-loops .open-loops-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

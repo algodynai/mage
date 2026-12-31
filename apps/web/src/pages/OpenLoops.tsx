@@ -13,7 +13,7 @@ import { createAgents } from "./open-loops/agents";
 import { createNewTask } from "./open-loops/new-task";
 import { Message } from "./open-loops/Message";
 import { ReplyBox } from "./open-loops/ReplyBox";
-import { Avatar, Composer, count, Exchange, Links, Place, span, stored } from "./open-loops/parts";
+import { Avatar, Composer, count, Exchange, Links, Place, span, stored, DropForm } from "./open-loops/parts";
 import { FullItem } from "./open-loops/FullItem";
 import { AwayNote } from "./open-loops/AwayNote";
 import { useIsPhone } from "../lib/viewport";
@@ -111,14 +111,31 @@ function Page() {
   const readOnly = () => impersonationStatus()?.active;
   // A signal: a failed first load replaces the page element.
   const [dropRoot, setDropRoot] = createSignal<HTMLDivElement>();
+  /**
+   * The one form that takes the files of a drop on `target`: "task", or the ID of the item of a reply.
+   * A row that sends or closes takes none.
+   */
+  const formAt = (target: EventTarget | null) => {
+    const open = state.openItem()?.id;
+    const row = target instanceof Element ? target.closest<HTMLElement>(".open-loops-item")?.dataset.id : undefined;
+    // The full-screen item covers all else. On a list, New task also gets the files of a pointer elsewhere.
+    const onRow = row !== undefined && (row === open || !!state.going(row));
+    const form = full() ? open : onRow ? row : task.isOpen() ? "task" : open;
+    return form === "task" || (form && !state.locked(form)) ? form : undefined;
+  };
   const drop = createFileDrop({
     root: dropRoot,
-    canAttach: () => task.isOpen() && !readOnly(),
-    refusal: () => task.isOpen() && task.files.uploadingFiles()
+    canAttach: () => (task.isOpen() || !!state.openItem()) && !readOnly(),
+    refusal: () => formAt(drop.dragTarget()) === "task" && task.files.uploadingFiles()
       ? "Wait for the current upload to finish before attaching files." : "",
-    onFiles: task.attach,
+    onFiles: (files) => {
+      const form = formAt(drop.dragTarget());
+      if (form === "task") task.attach(files);
+      else if (form) state.attach(state.item(form) ?? state.openItem()!, files);
+    },
     onRefusal: task.files.setUploadError,
   });
+  const dropForm = () => drop.isFileDragActive() ? formAt(drop.dragTarget()) : undefined;
   const openTask = () => {
     if (readOnly()) return;
     task.open();
@@ -166,6 +183,7 @@ function Page() {
     <EmptyState variant="page" icon="inbox" title="Couldn’t load open loops" alert
       actions={[{ label: "Try again", icon: "rotate-cw", onClick: () => void state.refresh() }]} />
   }>
+    <DropForm.Provider value={dropForm}>
     <div class="open-loops" ref={(element) => { page = element; setDropRoot(element); }}>
       <Show when={full()} fallback={message()}>
         <FullItem state={state} agents={agents} message={message()} onBack={() => goBack(state, page)}
@@ -199,7 +217,7 @@ function Page() {
             <ReplyBox agent={task.agent()} agents={agents.list()} name="New task" placeholder="What needs doing?"
               text={task.draft().text} sending={task.draft().sending} error={task.draft().error} readOnly={readOnly()}
               actions={<Button variant="ghost" size="md" onClick={cancelTask}>Cancel</Button>}
-              attach={{ files: task.files, add: task.attach, drop: drop.isFileDragActive() }}
+              attach={{ files: task.files, add: task.attach, drop: dropForm() === "task", dropText: "Drop files into the new task." }}
               onPick={task.pick} onInput={task.type} onSend={() => void sendNewTask()} onEscape={cancelTask} />
           </div>
         </Show>
@@ -223,6 +241,7 @@ function Page() {
         </Show>
       </div>
     </div>
+    </DropForm.Provider>
   </Show>;
 }
 

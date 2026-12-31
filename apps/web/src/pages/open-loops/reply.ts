@@ -6,6 +6,7 @@ import { postRoomMessage } from "../../api/rooms";
 import { rawAgentId } from "../../api/gateway";
 import type { PendingFile } from "../../lib/chat-runtime";
 import { withBase } from "../../lib/path";
+import { uploadRoomAttachments } from "../../lib/room-upload";
 import { at, roomOf } from "./linked";
 
 /** An agent that a message of this page can go to. `gateway` is set on the agent of a linked gateway. */
@@ -41,6 +42,13 @@ export async function attempt(
   }
 }
 
+/** The text of a message that has files and no text. */
+const filesOnly = "Attached file(s).";
+
+/** Uploads the files to the gateway of an agent. */
+const upload = async (files: PendingFile[], agentId: string) =>
+  files.length ? uploadFiles(files.map(({ file }) => file), agentId) : undefined;
+
 /**
  * Sends a reply to the chat, room or thread of an item, on the route that the chat itself uses.
  * A posted item without a chat starts a thread, whose ID is `clientSendId`. A posted item is quoted, and so is
@@ -48,24 +56,30 @@ export async function attempt(
  * `shown` is the exchange of the open row, and without one it is read first.
  * `text` is trimmed. A retry takes the same `clientSendId`.
  */
-export const sendReply = (item: OpenLoop, text: string, clientSendId: string, shown?: OpenLoopExchange) =>
-  at(item.gateway, () => replyTo(item, text, clientSendId, shown));
+export const sendReply = (
+  item: OpenLoop, text: string, clientSendId: string, shown?: OpenLoopExchange, files: PendingFile[] = [],
+) => at(item.gateway, () => replyTo(item, text, clientSendId, shown, files));
 
-async function replyTo(item: OpenLoop, text: string, clientSendId: string, shown?: OpenLoopExchange): Promise<void> {
+async function replyTo(
+  item: OpenLoop, text: string, clientSendId: string, shown: OpenLoopExchange | undefined, files: PendingFile[],
+): Promise<void> {
   const { agent, place } = item;
   // A mention in front would make a stop command a plain message.
   refuseStop(text);
   const { room, thread } = place;
+  const body = text || filesOnly;
   const full = item.key === undefined && place.kind !== "memory"
-    ? text : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item), text);
+    ? body : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item), body);
   if (room) {
     // In a room, an agent runs only on a mention. Only a mention in my own text counts.
     // The gateway of the room knows its agents without the suffix of the link.
     const raw = rawAgentId(agent.id, item.gateway);
     const message = roomMentions(text, [raw]).length ? full : `@${roomMentionId(raw)} ${full}`;
-    await postRoomMessage({ ...roomOf(item), threadId: thread?.id }, clientSendId, message);
+    const attachments = files.length ? await uploadRoomAttachments(roomOf(item), files) : undefined;
+    await postRoomMessage({ ...roomOf(item), threadId: thread?.id }, clientSendId, message, attachments);
   } else if (thread) {
-    const send = () => sendThreadMessage(agent.id, thread.id, full, clientSendId);
+    const attachments = await upload(files, agent.id);
+    const send = () => sendThreadMessage(agent.id, thread.id, full, clientSendId, attachments);
     await send().catch(async (error: { status?: number }) => {
       // A question stays listed after its thread closed.
       if (error.status !== 409) throw error;
@@ -73,9 +87,9 @@ async function replyTo(item: OpenLoop, text: string, clientSendId: string, shown
       await send();
     });
   } else if (place.kind === "none") {
-    await startThreadWithMessage(agent.id, full, clientSendId);
+    await startThreadWithMessage(agent.id, full, clientSendId, await upload(files, agent.id));
   } else {
-    await sendMainMessage(agent.id, full, clientSendId);
+    await sendMainMessage(agent.id, full, clientSendId, await upload(files, agent.id));
   }
 }
 
@@ -83,8 +97,8 @@ async function replyTo(item: OpenLoop, text: string, clientSendId: string, shown
 export async function sendTask(to: Recipient, text: string, clientSendId: string, files: PendingFile[]): Promise<void> {
   refuseStop(text);
   await at(to.gateway, async () => {
-    const attachments = files.length ? await uploadFiles(files.map(({ file }) => file), to.id) : undefined;
-    await startThreadWithMessage(to.id, text || "Attached file(s).", clientSendId, attachments);
+    const attachments = await upload(files, to.id);
+    await startThreadWithMessage(to.id, text || filesOnly, clientSendId, attachments);
   });
 }
 
@@ -126,8 +140,11 @@ function quoteMessage(item: OpenLoop, { request, reply }: OpenLoopExchange, text
  */
 export async function sendRedirect(
   item: OpenLoop, to: Recipient, text: string, clientSendId: string, shown?: OpenLoopExchange,
+  files: PendingFile[] = [],
 ): Promise<void> {
   refuseStop(text);
   const exchange = shown ?? await at(item.gateway, () => fetchOpenLoopExchange(item));
-  await at(to.gateway, () => startThreadWithMessage(to.id, quoteMessage(item, exchange, text, true), clientSendId));
+  const message = quoteMessage(item, exchange, text || filesOnly, true);
+  await at(to.gateway, async () =>
+    startThreadWithMessage(to.id, message, clientSendId, await upload(files, to.id)));
 }

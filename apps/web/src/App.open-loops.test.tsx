@@ -3512,39 +3512,73 @@ it("shows picked files, removes one, and starts a task with files only", async (
 const dragged = (...files: File[]) => ({ dataTransfer: { types: ["Files"], files } });
 const dropText = "Drop files into the new task.";
 
-it("takes a drop anywhere on the page only while the New task form is open", async () => {
-  items = [main];
+const replyDrop = "Drop files into the reply.";
+/** The one drop line of the page, and the form that it is above. */
+const dropLine = () => {
+  const lines = [...root.querySelectorAll(".drop-banner")].map((line) =>
+    `${line.textContent} ${line.closest(".open-loops-new") ? "(New task)" : "(row)"}`);
+  return lines.join(", ");
+};
+
+it("gives a drop to the form under the pointer, and elsewhere to the one open form or to New task", async () => {
+  items = [main, roomReply];
   filing();
   const page = start();
   const row = await page.findByRole("button", { name: /^Twelve crates/ });
+  const elsewhere = page.getByRole("heading", { name: "Open loops" });
+  // No form is open.
+  fireEvent.dragEnter(row, dragged(plan()));
+  expect(dropLine()).toBe("");
+  fireEvent.dragLeave(row, dragged(plan()));
+
   fireEvent.click(row);
-  const reply = box();
-  fireEvent.dragEnter(reply, dragged(plan()));
-  expect(page.queryByText(dropText)).toBeNull();
-  fireEvent.drop(reply, dragged(plan()));
+  fireEvent.dragEnter(elsewhere, dragged(plan()));
+  expect(dropLine()).toBe(`${replyDrop} (row)`);
+  fireEvent.drop(elsewhere, dragged(plan()));
+  expect(dropLine()).toBe("");
+  expect(filesOf()).toEqual(["plan.txt"]);
+
   fireEvent.click(newTaskButton());
   await waitFor(() => expect(taskBox()).toBeTruthy());
-  expect(attached()).toEqual([]);
+  // On the message of the open row, then on New task, then elsewhere.
+  const message = row.closest("li")!.querySelector(".open-loops-links")!;
+  fireEvent.dragEnter(message, dragged(picture()));
+  expect(dropLine()).toBe(`${replyDrop} (row)`);
+  fireEvent.dragEnter(taskBox()!, dragged(picture()));
+  fireEvent.dragLeave(message, dragged(picture()));
+  expect(dropLine()).toBe(`${dropText} (New task)`);
+  fireEvent.dragEnter(elsewhere, dragged(picture()));
+  fireEvent.dragLeave(taskBox()!, dragged(picture()));
+  expect(dropLine()).toBe(`${dropText} (New task)`);
+  fireEvent.dragOver(row, dragged(picture()));
+  expect(dropLine()).toBe(`${replyDrop} (row)`);
+  fireEvent.dragLeave(elsewhere, dragged(picture()));
+  expect(dropLine()).toBe("");
 
-  fireEvent.dragEnter(row, dragged(plan()));
-  expect(page.getByText(dropText)).toBeTruthy();
-  fireEvent.drop(row, dragged(plan()));
-  expect(page.queryByText(dropText)).toBeNull();
-  expect(attached()).toEqual(["plan.txt"]);
-  fireEvent.drop(reply, dragged(picture()));
-  expect(attached()).toEqual(["plan.txt", "leaf.png"]);
-  // Only the New task form takes files.
-  expect(page.getAllByRole("button", { name: "Attach files" })).toHaveLength(1);
-  expect(within(reply.closest("form")!).queryByRole("button", { name: "Attach files" })).toBeNull();
-  expect(reply.closest("form")!.querySelector(".attachment-pill")).toBeNull();
-  // Nor does the same box as a redirect to another agent.
-  await waitFor(() => expect(picker("Orla").hasAttribute("disabled")).toBe(false));
-  fireEvent.click(picker("Orla"));
-  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Bram" }));
-  const redirect = box("Bram").closest("form")!;
-  fireEvent.drop(redirect, dragged(plan()));
-  expect(within(redirect).queryByRole("button", { name: "Attach files" })).toBeNull();
-  expect(redirect.querySelector(".attachment-pill")).toBeNull();
+  fireEvent.drop(message, dragged(picture()));
+  expect([filesOf(), attached()]).toEqual([["plan.txt", "leaf.png"], []]);
+  fireEvent.drop(elsewhere, dragged(picture()));
+  fireEvent.drop(taskBox()!, dragged(plan()));
+  expect([filesOf(), attached()]).toEqual([["plan.txt", "leaf.png"], ["leaf.png", "plan.txt"]]);
+});
+
+it("adds nothing on a drop on a row that sends", async () => {
+  items = [main, roomReply];
+  const { release, route } = heldSend();
+  closing([], route);
+  uploading();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Twelve crates/ });
+  fireEvent.click(row);
+  addFiles("Orla", picture());
+  const form = box().closest("form")!;
+  press("Enter");
+  fireEvent.dragEnter(form, dragged(plan()));
+  expect(dropLine()).toBe("");
+  fireEvent.drop(form, dragged(plan()));
+  expect([...form.querySelectorAll(".attachment-name")].map((name) => name.textContent)).toEqual(["leaf.png"]);
+  release();
+  await gone(page, /Twelve crates/);
 });
 
 it("takes a drop also after a failed first load", async () => {
@@ -3575,6 +3609,11 @@ it("adds nothing on a drop in an impersonated session", async () => {
   fireEvent.dragEnter(row, dragged(plan()));
   expect(page.queryByText(dropText)).toBeNull();
   fireEvent.drop(row, dragged(plan()));
+  fireEvent.click(row);
+  expect((replyForm().getByRole("button", { name: "Attach files" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.dragEnter(box(), dragged(plan()));
+  expect(dropLine()).toBe("");
+  fireEvent.drop(box(), dragged(plan()));
   expect(root.querySelector(".attachment-pill")).toBeNull();
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith("/api/media/upload"))).toBe(false);
 });
@@ -3702,6 +3741,464 @@ it("starts a task with files with a linked agent on its gateway, and names a gat
   ]));
   const upload = "/api/media/upload?agentId=grug%40homelab";
   expect(urls).toEqual([upload, upload, `${grugAgent}/threads`]);
+});
+
+/** Takes uploads to the gateway and to a room, on top of the routes of the test. `answer` can replace one. */
+function uploading(answer: (url: string, file: File) => Response | Promise<Response> | undefined = () => undefined) {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:leaf"), revokeObjectURL: vi.fn() });
+  const before = vi.mocked(fetch).getMockImplementation()!;
+  const urls: string[] = [];
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    const room = init?.method === "POST" && /\/rooms\/[^/]+\/files$/.test(url);
+    if (!url.startsWith("/api/media/upload") && !room) return before(input, init);
+    // A test with a linked gateway records its calls elsewhere.
+    urls.push(url);
+    requests?.push({ method: "POST", url });
+    const file = (init!.body as FormData).get("file") as File;
+    return await answer(url, file)
+      ?? (room ? Response.json({ id: "f_" + file.name }, { status: 201 }) : uploaded(init));
+  });
+  return urls;
+}
+const replyForm = (name = "Orla") => within(box(name).closest("form")!);
+const addFiles = (name: string, ...files: File[]) =>
+  fireEvent.change(replyForm(name).getByLabelText("Choose attachments"), { target: { files } });
+const filesOf = (name = "Orla") =>
+  [...box(name).closest("form")!.querySelectorAll(".attachment-name")].map((file) => file.textContent);
+const replySend = (name = "Orla") => replyForm(name).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+it("adds files to a reply with the button, removes one, and sends files only in one message", async () => {
+  items = [main, roomReply];
+  closing();
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  expect(replySend().disabled).toBe(true);
+  const clicked = vi.spyOn(replyForm().getByLabelText("Choose attachments") as HTMLInputElement, "click");
+  fireEvent.click(replyForm().getByRole("button", { name: "Attach files" }));
+  expect(clicked).toHaveBeenCalled();
+  addFiles("Orla", picture(), plan());
+  expect(filesOf()).toEqual(["leaf.png", "plan.txt"]);
+  expect(box().closest("form")!.querySelector("img.attachment-thumb")!.getAttribute("src")).toBe("blob:leaf");
+  fireEvent.click(replyForm().getByRole("button", { name: "Remove plan.txt" }));
+  expect(filesOf()).toEqual(["leaf.png"]);
+  expect(replySend().disabled).toBe(false);
+  fireEvent.click(replySend());
+  await gone(page, /Twelve crates/);
+  expect(changes()).toEqual([
+    { method: "POST", url: "/api/media/upload?agentId=orla" },
+    { method: "POST", url: "/api/agents/orla/messages", body: { sessionId: "durable-main", clientSendId: anyId,
+      message: "Attached file(s).", attachments: [stored("leaf.png", "image/png")] } },
+    handledBody(main, true),
+  ]);
+});
+
+const photo = stored("leaf.png", "image/png");
+const upload = "/api/media/upload?agentId=orla";
+it.each([
+  ["Main", ask(1), "/api/agents/orla/messages",
+    { sessionId: "durable-main", message: "Yes.", clientSendId: anyId, attachments: [photo] }],
+  ["a private thread", inThread(1), "/api/agents/orla/messages",
+    { sessionId: "thread:th_9", message: "Yes.", clientSendId: anyId, attachments: [photo] }],
+  ["a posted item without a chat", posted, "/api/agents/orla/threads",
+    { message: expect.stringMatching(/^Yes\.\n\n> /), clientSendId: anyId, attachments: [photo] }],
+  ["a memory loop", loop("m"), "/api/agents/orla/messages",
+    { sessionId: "durable-main", message: expect.stringMatching(/^Yes\.\n\n> \*\*Question:\*\*/), clientSendId: anyId,
+      attachments: [photo] }],
+])("sends the text and a file of a reply to %s in one message", async (_name, item, url, body) => {
+  atMonday();
+  items = [item];
+  exchanges = { ...note, ...gateContext };
+  closing();
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: new RegExp("^" + item.text.slice(0, 8)) }));
+  addFiles("Orla", picture());
+  type(box(), "Yes.");
+  press("Enter");
+  await waitFor(() => expect(changes().slice(0, 2)).toEqual([{ method: "POST", url: upload }, { method: "POST", url, body }]));
+});
+
+it("sends the files once more to a closed private thread that it reopens, with one upload", async () => {
+  atMonday();
+  items = [inThread(1)];
+  let closed = true;
+  closing([], (url) => {
+    if (url.endsWith("/reopen")) closed = false;
+    return url.endsWith("/messages") && closed ? Response.json({ error: "Thread is closed" }, { status: 409 }) : undefined;
+  });
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  addFiles("Orla", picture());
+  press("Enter");
+  await gone(page, /Question 1\?/);
+  expect(changes().map(({ url }) => url)).toEqual([upload, "/api/agents/orla/messages",
+    "/api/agents/orla/threads/th_9/reopen", "/api/agents/orla/messages", "/api/me/open-loops/handled"]);
+  expect(sent()[1]).toEqual({ url: "/api/agents/orla/messages", sessionId: "thread:th_9",
+    message: "Attached file(s).", clientSendId: sendId(0), attachments: [photo] });
+});
+
+const inRoom = { ...ask(1), place: { kind: "room", room: { id: "orchard", name: "Orchard" } } };
+it.each([
+  ["a room", inRoom, "/api/rooms/orchard", "Yes.", "@orla Yes."],
+  ["a room thread", inRoomThread(1), "/api/rooms/orchard/threads/th_1", "Yes.", "@orla Yes."],
+  ["a room thread, files only", inRoomThread(1), "/api/rooms/orchard/threads/th_1", "", "@orla Attached file(s)."],
+])("puts the files of a reply in %s into the room files and on the message", async (_name, item, path, text, message) => {
+  atMonday();
+  items = [item];
+  closing();
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  addFiles("Orla", picture(), plan());
+  type(box(), text);
+  press("Enter");
+  await waitFor(() => expect(changes().slice(0, 3)).toEqual([
+    { method: "POST", url: "/api/rooms/orchard/files" },
+    { method: "POST", url: "/api/rooms/orchard/files" },
+    { method: "POST", url: path + "/messages", body: { clientSendId: anyId, message,
+      attachments: [{ fileId: "f_leaf.png" }, { fileId: "f_plan.txt" }] } },
+  ]));
+});
+
+it("retries a room reply without a second copy of a file that is in the room already", async () => {
+  items = [roomReply];
+  let fail: "upload" | "message" | undefined = "upload";
+  closing([], (url) => url.endsWith("/messages") && fail === "message" ? refused() : undefined);
+  const names: string[] = [];
+  uploading((_url, file) => {
+    names.push(file.name);
+    return fail === "upload" && file.name === "plan.txt" ? Response.json({ error: "no" }, { status: 500 }) : undefined;
+  });
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Use the large crates/ }));
+  addFiles("Bram", picture(), plan());
+  press("Enter");
+  await page.findByText("Could not upload plan.txt.");
+  expect(posts()).toEqual([]);
+  expect(filesOf("Bram")).toEqual(["leaf.png", "plan.txt"]);
+  fail = "message";
+  fireEvent.click(replySend("Bram"));
+  await page.findByText("The agent is offline.");
+  await leavePage(page);
+  visitAgain(page);
+  await waitFor(() => expect(filesOf("Bram")).toEqual(["leaf.png", "plan.txt"]));
+  fail = undefined;
+  fireEvent.click(replySend("Bram"));
+  await gone(page, /Use the large crates/);
+  expect(names).toEqual(["leaf.png", "plan.txt", "plan.txt"]);
+  expect(posts()).toHaveLength(2);
+  expect(sendId(1)).toBe(sendId(0));
+});
+
+it.each([["a Main item", ask(1)], ["a room item", inRoomThread(1)]])(
+  "starts the thread of another agent with the files of a reply to %s, uploaded for that agent", async (_name, item) => {
+    atMonday();
+    items = [item];
+    dispatching();
+    uploading();
+    const page = start();
+    fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+    const from = item.place.kind === "main" ? "Orla" : "Orla in #Orchard";
+    await waitFor(() => expect(picker(from).hasAttribute("disabled")).toBe(false));
+    addFiles("Orla", picture());
+    pickAgent(from, "Bram");
+    expect(filesOf("Bram")).toEqual(["leaf.png"]);
+    expect(replyForm("Bram").getByRole("button", { name: "Attach files" })).toBeTruthy();
+    fireEvent.click(replySend("Bram"));
+    await waitFor(() => expect(changes().slice(0, 2)).toEqual([
+      { method: "POST", url: "/api/media/upload?agentId=bram" },
+      { method: "POST", url: "/api/agents/bram/threads", body: {
+        message: expect.stringMatching(/^Attached file\(s\)\.\n\n> /), clientSendId: anyId, attachments: [photo] } },
+    ]));
+  });
+
+it("uploads the files of a redirect to the linked gateway of the new agent, and starts the thread there", async () => {
+  items = [localQuestion];
+  linked([]);
+  agentList(myOrla, farGrug);
+  const uploads = uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which crate/ }));
+  addFiles("Orla", picture());
+  await choices("Orla");
+  fireEvent.click(within(root).getByRole("menuitemradio", { name: "Grug" }));
+  fireEvent.click(replySend("Grug"));
+  await waitFor(() => expect(acts()[0]).toEqual(post(`${grugAgent}/threads`, { clientSendId: anId,
+    message: expect.stringMatching(/^Attached file\(s\)\.\n\n> /), attachments: [photo] })));
+  expect(uploads).toEqual(["/api/media/upload?agentId=grug%40homelab"]);
+});
+
+it.each([
+  ["private chat", farQuestion, [`/api/media/upload?agentId=grug%40homelab`, `${grugAgent}/messages`],
+    { sessionId: "durable-main", message: "Attached file(s).", attachments: [photo] }],
+  ["room", farRoom, [`${lab}/api/rooms/shed/files`, `${lab}/api/rooms/shed/threads/th_9/messages`],
+    { message: "@grug Attached file(s).", attachments: [{ fileId: "f_leaf.png" }] }],
+])("sends the upload and the message of a linked %s item to its gateway", async (_name, item, urls, body) => {
+  items = [];
+  linked([item]);
+  const uploads = uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which/ }));
+  addFiles("Grug", picture());
+  press("Enter");
+  const message = () => acts().find(({ url }) => url.endsWith("/messages"));
+  await waitFor(() => expect(message()).toEqual(post(urls[1]!, { ...body, clientSendId: anId })));
+  expect(uploads).toEqual([urls[0]]);
+});
+
+it("keeps files with their row: a row with files only stays, and each reply takes its own", async () => {
+  atMonday();
+  items = [ask(1), ask(2)];
+  closing();
+  uploading();
+  const page = start();
+  const first = await page.findByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(first);
+  addFiles("Orla", picture());
+  fireEvent.click(page.getByRole("button", { name: /^Question 2\?/ }));
+  expect(filesOf()).toEqual([]);
+  addFiles("Orla", plan());
+
+  // The server drops the first question. Its files are unsent, so the row stays.
+  items = [ask(2)];
+  await nextRead();
+  fireEvent.click(page.getByRole("button", { name: /^Question 1\?/ }));
+  expect(filesOf()).toEqual(["leaf.png"]);
+  fireEvent.click(page.getByRole("button", { name: /^Question 2\?/ }));
+  expect(filesOf()).toEqual(["plan.txt"]);
+  press("Enter");
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  expect((posts()[0]!.body as { attachments: unknown }).attachments).toEqual([stored("plan.txt", "text/plain")]);
+});
+
+it("sends files to the agent that the row had when the first file came in", async () => {
+  items = [roomReply];
+  closing();
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Use the large crates/ }));
+  addFiles("Bram", picture());
+  items = [{ ...roomReply, agent: orla, text: "Orla answers now." }];
+  await nextRead();
+  addFiles("Bram", plan());
+  type(box("Bram"), "Here.");
+  press("Enter");
+  await waitFor(() => expect(posts().map(({ body }) => (body as { message: string }).message))
+    .toEqual(["@bram Here."]));
+});
+
+it.each([["upload", /media\/upload/, "The upload failed."], ["send", /\/messages$/, "The agent is offline."]])(
+  "keeps text and files after a failed %s, also after a page change, and retries with the same send ID",
+  async (step, _url, reason) => {
+    items = [main];
+    let fail = true;
+    closing([], (url) => step === "send" && fail && url.endsWith("/messages") ? refused() : undefined);
+    uploading(() => step === "upload" && fail ? Response.json({ error: reason }, { status: 500 }) : undefined);
+    const page = start();
+    fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+    addFiles("Orla", picture());
+    type(box(), "Count these.");
+    press("Enter");
+    await page.findByText(reason);
+    expect([box().value, filesOf()]).toEqual(["Count these.", ["leaf.png"]]);
+
+    await leavePage(page);
+    visitAgain(page);
+    await waitFor(() => expect([box().value, filesOf()]).toEqual(["Count these.", ["leaf.png"]]));
+    expect(page.getByText(reason)).toBeTruthy();
+    expect(box().closest("form")!.querySelector("img.attachment-thumb")!.getAttribute("src")).toBe("blob:leaf");
+    expect(vi.mocked(URL.revokeObjectURL)).not.toHaveBeenCalled();
+    fail = false;
+    fireEvent.click(replySend());
+    await gone(page, /Twelve crates/);
+    if (step === "send") expect(sendId(1)).toBe(sendId(0));
+    expect((posts().at(-1)!.body as { attachments: unknown }).attachments).toEqual([photo]);
+  });
+
+it("gives a retry with another file list a new send ID, also a retry of files only", async () => {
+  items = [main];
+  let fail = true;
+  closing([], (url) => fail && url.endsWith("/messages") ? refused() : undefined);
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  addFiles("Orla", plan());
+  press("Enter");
+  await page.findByText("The agent is offline.");
+  await leavePage(page);
+  visitAgain(page);
+  await waitFor(() => expect(filesOf()).toEqual(["plan.txt"]));
+  fireEvent.click(replySend());
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  await waitFor(() => expect(replySend().disabled).toBe(false));
+  addFiles("Orla", picture());
+  fail = false;
+  fireEvent.click(replySend());
+  await gone(page, /Twelve crates/);
+  expect(sendId(1)).toBe(sendId(0));
+  expect(sendId(2)).not.toBe(sendId(0));
+});
+
+it("drops the failed files of a link that ended while the page was away, and releases their previews", async () => {
+  items = [main];
+  linked([farQuestion]);
+  custom[`POST ${grugAgent}/messages`] = refused;
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which disk/ }));
+  addFiles("Grug", picture());
+  press("Enter");
+  await page.findByText("The agent is offline.");
+  await leavePage(page);
+  linkNames = [];
+  forgetGatewayList();
+  visitAgain(page);
+  await page.findByRole("button", { name: /^Twelve crates/ });
+  await gone(page, /Which disk/);
+  expect(root.querySelector(".attachment-pill")).toBeNull();
+  await waitFor(() => expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:leaf"]]));
+});
+
+it("keeps the failed files of a linked item when the read of the links fails after a page change", async () => {
+  items = [main];
+  linked([farQuestion]);
+  custom[`POST ${grugAgent}/messages`] = refused;
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Which disk/ }));
+  addFiles("Grug", picture());
+  press("Enter");
+  await page.findByText("The agent is offline.");
+  await leavePage(page);
+  custom["GET /api/relay/gateways"] = () => Response.json({}, { status: 500 });
+  forgetGatewayList();
+  visitAgain(page);
+  await page.findByRole("button", { name: /^Twelve crates/ });
+  await later(100);
+  expect(filesOf("Grug")).toEqual(["leaf.png"]);
+  expect(vi.mocked(URL.revokeObjectURL)).not.toHaveBeenCalled();
+});
+
+it("locks the files of a sent row with no upload label, and releases them after the send", async () => {
+  items = [main];
+  const { release, route } = heldSend();
+  closing([], route);
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  addFiles("Orla", picture());
+  press("Enter");
+  press("Enter");
+  expect(filesOf()).toEqual(["leaf.png"]);
+  expect((replyForm().getByRole("button", { name: "Remove leaf.png" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((replyForm().getByRole("button", { name: "Attach files" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(page.queryByText("Uploading…")).toBeNull();
+  // The word shows and the row leaves, while the send still runs.
+  expect(vi.mocked(URL.revokeObjectURL)).not.toHaveBeenCalled();
+  await gone(page, /Twelve crates/);
+  release();
+  await waitFor(() => expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:leaf"]]));
+});
+
+it.each([["a page change", "leave"], ["a close", "close"]])("releases unsent files after %s", async (_name, how) => {
+  items = [main];
+  closing();
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  addFiles("Orla", picture());
+  expect(vi.mocked(URL.revokeObjectURL)).not.toHaveBeenCalled();
+  if (how === "leave") await leavePage(page);
+  else {
+    fireEvent.click(page.getByRole("button", { name: "Mark handled: Twelve crates." }));
+    // The gateway closed the item and the draft is gone: the row keeps its pills while it says its word.
+    await waitFor(() => expect(root.querySelector(".open-loops-word")).toBeTruthy());
+    expect(filesOf()).toEqual(["leaf.png"]);
+    expect(vi.mocked(URL.revokeObjectURL)).not.toHaveBeenCalled();
+    await gone(page, /Twelve crates/);
+  }
+  await waitFor(() => expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:leaf"]]));
+});
+
+it("keeps a failed draft that gets another file during a close that started before a page change", async () => {
+  items = [main];
+  let release!: () => void;
+  const held = new Promise<Response>((resolve) => { release = () => resolve(Response.json({ ok: true })); });
+  closing([], (url) => url.endsWith("/messages") ? refused() : url.endsWith("/handled") ? held : undefined);
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  addFiles("Orla", plan());
+  press("Enter");
+  await page.findByText("The agent is offline.");
+  fireEvent.click(page.getByRole("button", { name: "Mark handled: Twelve crates." }));
+  await leavePage(page);
+  visitAgain(page);
+  await waitFor(() => expect(filesOf()).toEqual(["plan.txt"]));
+  addFiles("Orla", picture());
+  release();
+  await later(1000);
+  expect(filesOf()).toEqual(["plan.txt", "leaf.png"]);
+  expect(vi.mocked(URL.revokeObjectURL)).not.toHaveBeenCalled();
+});
+
+it("turns Ask for status off while the row has files", async () => {
+  items = [quiet];
+  closing();
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Still open/ }));
+  fireEvent.click(page.getByRole("button", { name: /^Ladder repair/ }));
+  const status = () => page.getByRole("button", { name: "Ask for status" }) as HTMLButtonElement;
+  expect(status().disabled).toBe(false);
+  addFiles("Orla", picture());
+  expect(status().disabled).toBe(true);
+  fireEvent.click(replyForm().getByRole("button", { name: "Remove leaf.png" }));
+  expect(status().disabled).toBe(false);
+});
+
+const tooLarge = () => {
+  const file = new File(["x"], "large.txt", { type: "text/plain" });
+  Object.defineProperty(file, "size", { value: 26 * 1024 * 1024 });
+  return file;
+};
+
+it("shows the error texts of the chat for a file that a reply does not take", async () => {
+  items = [main];
+  closing();
+  uploading();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  addFiles("Orla", new File(["x"], "tool.exe", { type: "application/x-msdownload" }));
+  expect(page.getByRole("alert").textContent).toBe("Unsupported file type: tool.exe");
+  addFiles("Orla", tooLarge());
+  expect(page.getByRole("alert").textContent).toBe("large.txt is too large (26.0 MB). The limit is 25 MB.");
+  expect(filesOf()).toEqual([]);
+  expect(replySend().disabled).toBe(true);
+});
+
+it("takes files in the full-screen item of a phone, also from a drop, with New task open behind it", async () => {
+  atPhone();
+  items = [main];
+  closing();
+  uploading();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Twelve crates/ });
+  press("n");
+  await waitFor(() => expect(taskBox()).toBeTruthy());
+  fireEvent.click(row);
+  expect((inFull().getByRole("button", { name: "Attach files" }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.dragEnter(fullItem()!, dragged(plan()));
+  expect(dropLine()).toBe(`${replyDrop} (row)`);
+  fireEvent.drop(fullItem()!, dragged(plan()));
+  addFiles("Orla", picture());
+  expect([filesOf(), attached()]).toEqual([["plan.txt", "leaf.png"], []]);
+  fireEvent.click(replySend());
+  await waitFor(() => expect(posts().map(({ body }) => (body as { attachments: unknown }).attachments))
+    .toEqual([[stored("plan.txt", "text/plain"), stored("leaf.png", "image/png")]]));
 });
 
 // Last: the setting that it turns off stays cached for the tests after it.

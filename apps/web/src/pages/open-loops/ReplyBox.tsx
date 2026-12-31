@@ -35,7 +35,13 @@ export function ReplyBox(props: {
   /** Why the last send failed. */
   error?: string;
   /** The files of the message. Without them, the box takes none. */
-  attach?: { files: ReturnType<typeof createChatAttachmentRuntime>; add: (files: FileList) => void; drop: boolean };
+  attach?: {
+    files: ReturnType<typeof createChatAttachmentRuntime>;
+    add: (files: FileList) => void;
+    /** Files are dragged over this box. */
+    drop: boolean;
+    dropText: string;
+  };
   /** An impersonated session cannot send: the gateway refuses each write. */
   readOnly?: boolean;
   onPick: (agent: Agent) => void;
@@ -61,17 +67,11 @@ export function ReplyBox(props: {
         <span class="open-loops-sr">Couldn’t send to {props.agent?.name}. </span>{props.error}
       </p>
     </Show>
-    <Show when={props.attach}>{(attach) => <>
-      <ComposerAttachmentNotices drop={attach().drop} dropText="Drop files into the new task."
-        error={attach().files.uploadError()} />
-      <input type="file" ref={fileInput} hidden multiple accept={FILE_INPUT_ACCEPT} aria-label="Choose attachments"
-        disabled={props.readOnly || props.sending} onChange={(event) => {
-          if (event.currentTarget.files?.length) attach().add(event.currentTarget.files);
-          event.currentTarget.value = "";
-        }} />
-    </>}</Show>
+    <Show when={props.attach}>{(attach) =>
+      <ComposerAttachmentNotices drop={attach().drop} dropText={attach().dropText} error={attach().files.uploadError()} />
+    }</Show>
     <form class="open-loops-box" onSubmit={(event) => { event.preventDefault(); props.onSend(); }}>
-    <Show when={props.attach}>{(attach) => <PendingAttachments files={attach().files} />}</Show>
+    <Show when={props.attach}>{(attach) => <PendingAttachments files={attach().files} locked={props.sending} />}</Show>
     <textarea ref={field} rows="1" aria-label={props.name}
       placeholder={props.readOnly ? "Read-only — exit impersonation to send." : props.placeholder}
       value={props.text} readOnly={props.sending} disabled={props.readOnly}
@@ -118,6 +118,14 @@ export function ReplyBox(props: {
         <Icon name="arrow-up" aria-hidden="true" />
       </button>
     </div>
+    {/* In the box, so that the notice and the error stay next to the box. */}
+    <Show when={props.attach}>{(attach) =>
+      <input type="file" ref={fileInput} hidden multiple accept={FILE_INPUT_ACCEPT} aria-label="Choose attachments"
+        disabled={props.readOnly || props.sending} onChange={(event) => {
+          if (event.currentTarget.files?.length) attach().add(event.currentTarget.files);
+          event.currentTarget.value = "";
+        }} />
+    }</Show>
   </form>
   </>;
 }

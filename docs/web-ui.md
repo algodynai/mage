@@ -292,7 +292,9 @@ Unsent text stays while the page is open, and its row stays in its section. The 
 
 **New task:** the **New task** button, or **N**, opens a box at the top. Pick the agent (the main agent comes first) and send. The task starts in a new thread. **Cancel** and **Escape** close the box and keep the text and the files.
 
-Add files to a new task with the paperclip button, or drop them on the page while the box is open. Each file shows above the text, and **X** removes it. You can send files without text: the message is then `Attached file(s).`. The file types and the 25 MB limit are those of the chat. After a failed send, the text and the files stay. A linked gateway must have this version to take files. The reply boxes of the list take no files.
+Add files to a new task with the paperclip button, or drop them on the page while the box is open. Each file shows above the text, and **X** removes it. You can send files without text: the message is then `Attached file(s).`. The file types and the 25 MB limit are those of the chat. After a failed send, the text and the files stay. A linked gateway must have this version to take files.
+
+**Files in a reply:** the reply box of an open row, and of the full-screen item, takes files in the same way, also without text (`Attached file(s).`). The agent gets the text and the files in one message. In a room, the files also go to the room files. A drop goes to the open row under the pointer, or to the New task form; elsewhere it goes to the one open form, or to New task when both are open. The drop line shows above the form that gets the files. Unsent files keep their row in its section, and **Ask for status** is off while the box has them. A failed send keeps the text and the files, also over a page change; a reload clears them. A posted item without a chat and a reply to another agent start a thread with the files, so a linked gateway needs the version of the New task files for these two.
 
 **Ask for status:** an open row in **Still open** has this button. It sends "Where does this stand?" to the agent of the item, in the same thread, or in Main for a memory loop. It is off while the box has text.
 

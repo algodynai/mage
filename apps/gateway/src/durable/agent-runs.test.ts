@@ -24,6 +24,7 @@ type Message = Parameters<AgentRunTargetHost["runAgentMessage"]>[0];
 class FakeHost implements AgentRunTargetHost {
   messages: Message[] = [];
   stopped: string[] = [];
+  async replyFilesSession() { return "durable-main"; }
   private settlers: ((outcome: AgentChildOutcome) => void)[] = [];
   /** Set it to answer each message at once. */
   answer?: string;

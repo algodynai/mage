@@ -122,6 +122,36 @@ function addMount(
   mounts.push({ source, target, readonly });
 }
 
+function addSharedMount(mounts: ContainerVolumeMount[], globalSandbox: GlobalSandboxConfig) {
+  if (globalSandbox.sharedDir) addMount(mounts, resolveHostPath(globalSandbox.sharedDir), "/shared", false);
+}
+
+function addCaMount(mounts: ContainerVolumeMount[], onecli?: OnecliConfig) {
+  if (onecli?.ca?.source !== "file" || !onecli.ca.path) return;
+  const caPath = resolveHostPath(onecli.ca.path);
+  if (fs.existsSync(caPath)) addMount(mounts, caPath, CONTAINER_ONECLI_CA_PATH, true);
+}
+
+function addCustomMounts(mounts: ContainerVolumeMount[], sandbox: AgentConfig["sandbox"], globalSandbox: GlobalSandboxConfig) {
+  if (!sandbox?.mounts?.length) return;
+  if (!globalSandbox.mountAllowlist) {
+    throw new Error("Custom sandbox mounts require a mount allowlist");
+  }
+  for (const mount of sandbox.mounts) {
+    validateMount(mount, globalSandbox.mountAllowlist);
+    addMount(mounts, resolveHostPath(mount.host), mount.container, mount.readonly ?? true);
+  }
+}
+
+/** The mounts that the operator configured: the shared folder, the CA file and the custom mounts. */
+export function buildOperatorMounts(agent: AgentConfig, globalSandbox: GlobalSandboxConfig, onecli?: OnecliConfig) {
+  const mounts: ContainerVolumeMount[] = [];
+  addSharedMount(mounts, globalSandbox);
+  addCaMount(mounts, onecli);
+  addCustomMounts(mounts, agent.sandbox, globalSandbox);
+  return mounts;
+}
+
 /**
  * IPC namespace for a single run. Scoping by session + run keeps concurrent
  * containers for the same agent from consuming each other's queued follow-ups
@@ -261,14 +291,7 @@ export function buildVolumeMounts(
     addMount(mounts, uploadsDir, CONTAINER_UPLOADS_DIR, true);
   }
 
-  if (globalSandbox.sharedDir) {
-    addMount(
-      mounts,
-      resolveHostPath(globalSandbox.sharedDir),
-      "/shared",
-      false
-    );
-  }
+  addSharedMount(mounts, globalSandbox);
 
   if (userId) {
     addMount(
@@ -304,33 +327,14 @@ export function buildVolumeMounts(
     addMount(mounts, modelsStorePath, "/sessions/models-store.json", true);
   }
 
-  if (onecli?.ca?.source === "file" && onecli.ca.path) {
-    const caPath = resolveHostPath(onecli.ca.path);
-    if (fs.existsSync(caPath)) {
-      addMount(mounts, caPath, CONTAINER_ONECLI_CA_PATH, true);
-    }
-  }
+  addCaMount(mounts, onecli);
 
   const workspaceEnvPath = path.join(workspace, ".env");
   if (fs.existsSync(workspaceEnvPath)) {
     addMount(mounts, "/dev/null", "/workspace/.env", true);
   }
 
-  if (sandbox?.mounts?.length) {
-    if (!globalSandbox.mountAllowlist) {
-      throw new Error("Custom sandbox mounts require a mount allowlist");
-    }
-
-    for (const mount of sandbox.mounts) {
-      validateMount(mount, globalSandbox.mountAllowlist);
-      addMount(
-        mounts,
-        resolveHostPath(mount.host),
-        mount.container,
-        mount.readonly ?? true
-      );
-    }
-  }
+  addCustomMounts(mounts, sandbox, globalSandbox);
 
   // A mask replaces any other mount on its target: Docker takes each target once.
   const mask = getDurableMaskDir(home);
@@ -407,7 +411,7 @@ export function buildContainerArgs(
   onecli?: OnecliConfig,
   configEnv?: Record<string, string>,
   script?: { name: string; command: string; args: string[]; env?: Record<string, string>; keepStdin: boolean },
-  durable?: { name?: string }
+  durable?: { name?: string; workdir?: string }
 ): string[] {
   const sandbox = agent.sandbox;
   const onecliEnabled = onecli?.enabled !== false && !!onecli?.gatewayUrl;
@@ -487,7 +491,7 @@ export function buildContainerArgs(
         if (!Object.hasOwn(env, name)) args.push("--env", name + "=");
       }
     }
-    args.push("--workdir", "/workspace", "--entrypoint", "node");
+    args.push("--workdir", durable.workdir ?? "/workspace", "--entrypoint", "node");
   }
   args.push(sandbox?.image ?? DEFAULT_IMAGE, ...(script?.args ?? []));
   if (durable) args.push("/app/container/agent-runner/dist/env-server-main.js");

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import type { RemoteGateway } from "../relay/store.js";
 import { RelayWsBridge } from "../relay/ws.js";
 import { AgentRunsService, type AgentRunTargetHost, type RemoteRun, type RemoteStart } from "./agent-runs.js";
 import { LinkedAgentRuns } from "./linked-agent-runs.js";
+import { keepRunFile } from "./run-files.js";
 
 const agents = [{ id: "pilot", name: "Pilot" }, { id: "iris", name: "Iris" }, { id: "secret", name: "Hidden Planner" }];
 /** The setting of the gateway under test. */
@@ -885,4 +886,53 @@ it("makes one card when two runs use one addition ID at the same time", async ()
   expect(gateway.cards()).toHaveLength(1);
   gateway.approvals.answer(gateway.cards()[0]!.approvalId, true);
   await vi.waitFor(() => expect(gateway.session.added).toEqual([frame.additionId]));
+});
+
+it.each([
+  { name: "into the folder of the asking thread", refused: false },
+  { name: "nowhere when the thread is refused at that moment", refused: true },
+])("delivers the reply file of a linked run $name", async (given) => {
+  let { refused } = given;
+  const asked: string[] = [];
+  let answer = () => ({} as { runs?: RemoteRun[] });
+  const { service, links, home } = await linkedService({
+    answer: (frame) => frame.op === "ask_list" ? [{ id: "iris", name: "Iris" }] : frame.op === "ask_start" ? { ok: true } : frame.op === "ask_status" ? answer() : undefined,
+    host: { replyFilesSession: async (ref: string) => {
+      asked.push(ref);
+      if (refused) throw new Error("You cannot use Projects now.");
+      return ref;
+    } },
+  });
+  vi.stubEnv("MAGE_HOME", home);
+  cleanups.push(() => vi.unstubAllEnvs());
+  const { runId } = await service.execute({
+    callerAgentId: "pilot", owner: "local", userName: "Alice", toolCallId: "call",
+    args: { action: "start", agent: "iris@ridge", message: "Count.", mode: "async" },
+    caller: { kind: "chat", sessionRef: "thread:orchard", turnKey: "turn", requestText: "Count." },
+  }) as { runId: string };
+  const bytes = Buffer.from("six quinces");
+  const remoteId = randomUUID();
+  const staged = await keepRunFile({ size: bytes.length, bytes: (async function* () { yield bytes; })() }, "result.md", { agentId: "pilot" });
+  service.addReplyFile(runId, { ...staged, remoteId });
+  answer = () => ({ runs: [remoteTop(runId, { status: "done", reply: "Six.",
+    files: [{ fileId: remoteId, name: "result.md", size: bytes.length }] })] });
+  await links.sync(runId);
+  await vi.waitFor(() => expect(service.runById(runId)).toMatchObject({ status: "done" }), { timeout: 10_000 });
+
+  const files = async (session: string) => {
+    const key = createHash("sha256").update(JSON.stringify(["pilot", null, session])).digest("hex");
+    return fs.readdir(path.join(home, "conversation-files", key)).catch(() => []);
+  };
+  expect(asked).toContain("thread:orchard");
+  expect(await files("thread:orchard")).toEqual(refused ? [] : ["result.md"]);
+  expect(await files("durable-main")).toEqual([]);
+
+  // A later cleanup takes the copy from where it went, also when the thread has no sandbox scope by then.
+  const main = path.join(home, "conversation-files", createHash("sha256").update(JSON.stringify(["pilot", null, "durable-main"])).digest("hex"));
+  await fs.mkdir(main, { recursive: true });
+  await fs.writeFile(path.join(main, "result.md"), "Main's own file");
+  refused = true;
+  service.dropReplyFiles(runId);
+  await vi.waitFor(async () => expect(await files("thread:orchard")).toEqual([]));
+  expect(await files("durable-main")).toEqual(["result.md"]);
 });

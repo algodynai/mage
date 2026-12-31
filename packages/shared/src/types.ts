@@ -1834,8 +1834,21 @@ export interface ActiveWorkItem {
   resumable?: boolean;
 }
 
+/** What a private thread of an extension may see. */
+export type PrivateThreadScope = {
+  /**
+   * For an agent with a sandbox: the thread gets its own conversation files and no workspace, only this
+   * folder, if there is one. The host ignores it for an agent without a sandbox.
+   */
+  sandbox?: { folder?: string };
+};
+
 export type SubagentWorkspace = {
   sandboxed: boolean;
+  /** The working directory inside the sandbox. */
+  cwd?: string;
+  /** The conversation has its own files: its runs belong to it, and no other conversation continues them. */
+  isolated?: boolean;
   /** Gateway-owned resolver for the current conversation's container environment. */
   environment?: () => Promise<unknown>;
 };
@@ -2378,7 +2391,8 @@ export interface Extension {
     context: ExtensionTurnContext
   ): ExtensionChatCommand[] | Promise<ExtensionChatCommand[]>;
   /** Asked before each run and each tool call of a private thread that this extension created. Throw to refuse. */
-  getPrivateThreadScope?(agent: AgentConfig, thread: { owner: string; threadId: string }): Promise<void>;
+  getPrivateThreadScope?(agent: AgentConfig, thread: { owner: string; threadId: string }):
+    Promise<PrivateThreadScope | undefined>;
   /** Prevent native steering so every follow-up has its own review lifecycle. */
   reviewsReplies?(agent: AgentConfig, run?: { sessionId?: string }): boolean;
   getReplyReviewer?(

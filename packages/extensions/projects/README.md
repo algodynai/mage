@@ -39,7 +39,21 @@ In the project's thread, `project` is optional. A rule is one line of at most 50
 
 `project_create` does not wake the lead. Give the goal, or say "start", in the project's thread (`/chat/<lead>?thread=<id>`).
 
-A sandboxed agent cannot be the lead yet.
+## A lead in a sandbox
+
+A sandboxed agent can lead a project when it has `sandbox.durable: true`. In the project's thread, the lead and its workers get their own container:
+
+- `/project` is the project folder. It is the working directory. A project without a folder works in `/workspace/files`.
+- `/workspace/files` holds the conversation files of this thread only, including uploads and the files that asked agents send back.
+- `/shared` and the operator's custom mounts are there, except a mount at or under `/workspace` or `/project`.
+
+The container has no agent workspace, no `/workspace/data` and no `/users`. So the lead cannot open its own scripts and skill files there. Its instructions, memory and gateway tools work, because the gateway reads them on the host.
+
+Only the thread that started a worker can steer or resume it. A deleted project thread gets no reply files. The subagent list, status and logs stay per person and agent.
+
+Separation is lost when `/shared` or a custom mount contains project folders. Two projects on one folder, or a folder around another project, also share files.
+
+Mage refuses a project folder that is, is inside or contains the gateway data folder or the workspace of an agent. It also refuses a path with a comma, quote or line break. It checks again before each new container. The folder must then exist and be at its saved path. Create a new project when you move the folder.
 
 ## Sidebar
 
@@ -58,4 +72,4 @@ $MAGE_HOME/extensions/projects/
   <project-id>/notes.md         # goal, state, decisions, open questions
 ```
 
-A project folder or one of these files that is a symlink is refused, and a registry record whose ID is not a slug is ignored. The Durable backup does not include this folder. Mage writes no file into the project folder.
+Mage saves the real path of a new project folder. One of these files that is a symlink is refused, and a registry record whose ID is not a slug is ignored. The Durable backup does not include this folder. Mage writes no file into the project folder.

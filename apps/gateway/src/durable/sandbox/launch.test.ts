@@ -175,3 +175,64 @@ it("keeps the uploads folder of the user in an external workspace visible", () =
   expect(targets).not.toContain("/workspace/uploads");
   expect(targets).toContain("/workspace/data/human-chat");
 });
+
+/** A gateway home with one sandboxed agent, and a project folder outside it. */
+function projectFixture(mounts: { host: string; container: string }[] = []) {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "durable-project-")));
+  homes.push(root);
+  const home = path.join(root, "home");
+  const workspace = path.join(home, "agents", "pilot");
+  const folder = path.join(root, "orchard");
+  const shared = path.join(root, "shared");
+  const custom = path.join(root, "custom");
+  for (const dir of [workspace, folder, shared, custom]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(workspace, ".env"), "fixture");
+  const agent = AgentConfigSchema.parse({
+    id: "pilot", name: "Pilot", workspace, model: { provider: "openai", model: "fixture" },
+    sandbox: { enabled: true, durable: true, workspaceWritable: true, mounts: mounts.map(({ container }) => ({ host: custom, container })) },
+  });
+  const conversationFiles = path.join(home, "conversation-files", "this-thread");
+  const plan = (project: { folder?: string }) => buildDurableSandboxMounts(agent, {
+    sandbox: { sharedDir: shared, mountAllowlist: { allowedRoots: [root], blockedPatterns: [] } }, agents: [agent],
+  }, home, { conversationFiles, userId: "alice", project });
+  return { root, home, workspace, folder, shared, custom, conversationFiles, plan };
+}
+
+const targets = (mounts: { source: string; target: string; readonly: boolean }[]) =>
+  Object.fromEntries(mounts.map(({ source, target, readonly }) => [target, [source, readonly ? "ro" : "rw"]]));
+
+it("mounts only the project folder, the conversation files and the operator's folders for a project", () => {
+  const { folder, shared, custom, conversationFiles, plan } = projectFixture(
+    ["/opt/tools", "/workspace", "/workspace/extra", "/project", "/project/extra", "/projects", "/opt/../project/sly"]
+      .filter((target) => !target.includes("..")).map((container) => ({ host: "", container })),
+  );
+  const { mounts, directories } = plan({ folder });
+  expect(targets(mounts)).toEqual({
+    "/project": [folder, "rw"],
+    "/workspace/files": [conversationFiles, "rw"],
+    "/shared": [shared, "rw"],
+    "/opt/tools": [custom, "ro"],
+    "/projects": [custom, "ro"],
+  });
+  // The gateway creates no folder in the person's folder.
+  expect(directories).toEqual([conversationFiles]);
+});
+
+it("mounts no project folder for a project without one", () => {
+  const { shared, conversationFiles, plan } = projectFixture();
+  expect(targets(plan({}).mounts)).toEqual({ "/workspace/files": [conversationFiles, "rw"], "/shared": [shared, "rw"] });
+});
+
+it("refuses a project folder that is gone, is now a link, or overlaps gateway data, and creates nothing", () => {
+  const { root, home, folder, plan } = projectFixture();
+  fs.rmdirSync(folder);
+  expect(() => plan({ folder })).toThrow(`The project folder ${folder} does not exist.`);
+  expect(fs.existsSync(folder)).toBe(false);
+  const other = path.join(root, "quince");
+  fs.mkdirSync(other);
+  fs.symlinkSync(other, folder);
+  expect(() => plan({ folder })).toThrow(`The project folder ${folder} now points to another place.`);
+  fs.rmSync(folder);
+  fs.symlinkSync(home, folder);
+  expect(() => plan({ folder })).toThrow("overlaps the data of Mage or the workspace of an agent");
+});

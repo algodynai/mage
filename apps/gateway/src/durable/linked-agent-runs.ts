@@ -12,7 +12,7 @@ import { agentGatewayName, fitRoomText, fitsRoomFrame, type RoomPeer, type RoomP
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { askedAgentName, callerAgentName, type AdditionAnswer, type AgentRunPeer, type AgentRunRecord, type AgentRunsService, type LinkedAgent,
   type KeptSteps, type LinkedAgentLinks, type RemoteAddition, type RemoteRun, type RemoteStart, type WireFile } from "./agent-runs.js";
-import { deliverRunFiles, discardRunFiles, fileBytes, incomingDir, keepRunFile, parseRunFiles, readRunFile, removeRunFiles, validIncoming, writeIncoming, type RunFile } from "./run-files.js";
+import { discardRunFiles, fileBytes, incomingDir, keepRunFile, parseRunFiles, readRunFile, removeRunFiles, validIncoming, writeIncoming, type RunFile } from "./run-files.js";
 import { MAX_APPROVAL_COMMAND_CHARS } from "../relay/device-approvals.js";
 import { agentConversationsOn } from "./hop-limit.js";
 import { LinkedAskGate, type AskDenial, type LinkedAskGateOptions } from "./linked-ask-gate.js";
@@ -450,7 +450,7 @@ export class LinkedAgentRuns implements LinkedAgentLinks {
     for (const staged of parseRunFiles(run.replyFiles).filter((file) => file.fileId && !file.path)) {
       for (let attempt = 1; ; attempt++) {
         try {
-          const delivered = await deliverRunFiles([staged], owner);
+          const delivered = await this.service.deliverReplyFiles(runId, [staged]);
           if (this.service.runById(runId)?.status === "stopped") {
             await discardRunFiles(delivered, owner);
             return false;

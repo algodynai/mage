@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-wor
 import { AgentDoc, defineExtension, hook, NestedCallDoc, ToolTask, type ConversationId, type HookApi, type Registry, type TaskId, type ToolNamespace } from "@earendil-works/pi-durable";
 import { renderToolSignature } from "@earendil-works/pi-codemode";
 import { createToolDeferralCatalog } from "@mage/shared/tool-deferral";
-import { DURABLE_MAIN_SESSION_ID, type ExtensionAgentTool, type ExtensionAgentToolContext, type McpAppViewReference } from "@mage/shared";
+import { DURABLE_MAIN_SESSION_ID, type ExtensionAgentTool, type ExtensionAgentToolContext, type McpAppViewReference, type PrivateThreadScope } from "@mage/shared";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { getAgent, loadConfig } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
@@ -27,7 +27,9 @@ import { durableCoreTools, executeDurableCoreTool } from "./core-tools.js";
 import { memoryToolDefinitions } from "./memory-tools.js";
 import { durableExtensionEnv } from "./env.js";
 import { ContainerExecutionEnv } from "./sandbox/container-env.js";
+import { sandboxWorkdir } from "./sandbox/launch.js";
 import { mainPrincipal } from "./principal.js";
+import { getConversationFiles } from "../media/conversation-files.js";
 import { claimToolDescriptor, defineGatewayTool, gatewayToolResult } from "./tool-definition.js";
 import { TURN_PLAN, turnPlanNudge } from "./turn-plan.js";
 
@@ -124,14 +126,15 @@ export function createDurableTools(
   openLoopsReader?: (id: ConversationId) => Promise<{ userId: string; roomId?: string } | undefined>,
   /** Whether a room conversation can also read the direct chat and private threads of the room owner. */
   ownerHistory?: (id: ConversationId) => boolean,
-  /** Throws `DurableAccessDenied` when the extension of a private thread refuses it. */
-  checkThreadScope?: (id: ConversationId) => Promise<void>,
+  /** The scope of a private thread of an extension. Throws `DurableAccessDenied` when the extension refuses it. */
+  checkThreadScope?: (id: ConversationId) => Promise<PrivateThreadScope | undefined>,
 ) {
   /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
   const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
 
   async function authority(id: ConversationId) {
     const owner = ownerOf(id);
+    const session = sessionRef(id);
     const agent = getAgent(agentId);
     const room = roomMembership(id);
     const team = room ?? teamMembership?.(id);
@@ -140,16 +143,19 @@ export function createDurableTools(
       : !team || !durableAgentEligible(agent))) {
       throw new DurableAccessDenied();
     }
-    await checkThreadScope?.(id);
+    const scope = await checkThreadScope?.(id);
     const config = loadConfig();
     const sessionId = sessionRef(id);
     const background = isBackground(id);
     const shared = team === true && !background;
     const sandboxed = agent.sandbox?.enabled === true;
     const caller = await askedBy?.(id);
+    // Set for a sandboxed agent in a thread with a sandbox scope: that thread keeps its files to itself.
+    const project = sandboxed ? scope?.sandbox : undefined;
     const principal = team
       ? mainPrincipal(agentId, "local", config, background, sessionId, sandboxed, caller)
       : { ...mainPrincipal(agentId, owner!, config, background, DURABLE_MAIN_SESSION_ID, sandboxed, caller), sessionId };
+    if (project) principal.conversationFiles = getConversationFiles(agentId, sessionId, principal.userId, true);
     if (principal.background) {
       await requireActorExecution(agentId, config, principal.userId, principal).catch(() => { throw new DurableAccessDenied(); });
     }
@@ -161,7 +167,9 @@ export function createDurableTools(
     const userId = owner === "local" ? undefined : owner;
     const userRooms = rooms && owner !== undefined && team === undefined && !background && isPersonal(id) && canUseRooms(userId)
       ? { rooms, userId: owner } : undefined;
-    return { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms };
+    // A thread can be deleted during the waits above. Without its mapping, its conversation reads as Main.
+    if (ownerOf(id) !== owner || sessionRef(id) !== session) throw new DurableAccessDenied();
+    return { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms, project };
   }
 
   async function describe(id: ConversationId) {
@@ -206,7 +214,7 @@ export function createDurableTools(
     sandboxFileAccess?: () => ReturnType<ContainerExecutionEnv["fileAccess"]> | undefined;
     inheritedBackground?: boolean;
   }) {
-    const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms } = await authority(id);
+    const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms, project } = await authority(id);
     const { kind, canonicalName, extensionId } = tool;
     const mayWrite = () => roomMembership(id) === true && !signal?.aborted;
     async function attachToRoom(input: unknown) {
@@ -299,7 +307,7 @@ export function createDurableTools(
         ...((extensionId === "webhooks" || extensionId === "subagents" || extensionId === "openLoops") && { reportConversationRef: await reportConversationRef?.(id) }),
         ...(extensionId === "subagents" && {
           reportConversationOwner: ownerOf(id),
-          subagent: { sandboxed, environment, parentTools: (mode: "sync" | "async") => inheritedTools(id, mode === "async", environment, signal) },
+          subagent: { sandboxed, environment, ...(sandboxed && { cwd: sandboxWorkdir(project), isolated: !!project }), parentTools: (mode: "sync" | "async") => inheritedTools(id, mode === "async", environment, signal) },
         }),
         ...(await runHasNonHumanInput?.(id) ? { nonHumanInput: true } : {}),
         // A background call can outlive its turn, so it has no person.

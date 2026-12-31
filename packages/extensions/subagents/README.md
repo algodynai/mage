@@ -20,7 +20,10 @@ Durable Web chat shows live progress for native starts and resumes in Main and p
 - Parent-scoped run filtering for chat sessions and other callers
 
 Host callers can choose an existing `cwd`. Sandboxed callers use the parent's
-container and always work in `/workspace`.
+container and its working directory, and cannot set `cwd`. The directory is
+`/workspace`. In the thread of a project it is `/project`, or `/workspace/files`
+for a project without a folder. A worker that a project thread started belongs
+to that thread: no other conversation can steer or resume it.
 
 ## Storage
 

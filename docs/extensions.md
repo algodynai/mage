@@ -320,6 +320,8 @@ async getPrivateThreadScope(agent, { owner, threadId }) {
 }
 ```
 
+The method can return a scope. For an agent with a sandbox, `{ sandbox: {} }` gives the thread its own conversation files and a container without the agent workspace. `{ sandbox: { folder } }` also mounts that folder at `/project`, which becomes the working directory. `folder` is a real host path, apart from the gateway data folder and agent workspaces. `undefined` keeps the usual mounts.
+
 The method is optional. The gateway calls it for a private thread that your extension created: before each run, model request and gateway tool call, and before it stores a send, a subagent report or an extension input. `owner` and `threadId` come from the thread record. Without the method, the thread works as usual.
 
 Throw to refuse. The message is for the person:

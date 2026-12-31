@@ -11,7 +11,7 @@ afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
 
 it("creates a missing folder and refuses a relative path or a file", async () => {
   const folder = path.join(root, "a", "b");
-  expect(await prepareFolder("local", folder)).toBe(folder);
+  expect(await prepareFolder("local", folder)).toBe(path.join(await fs.realpath(root), "a", "b"));
   expect((await fs.stat(folder)).isDirectory()).toBe(true);
   await expect(prepareFolder("local", "a/b")).rejects.toThrow("absolute path or start with ~/");
   await fs.writeFile(path.join(root, "file"), "");

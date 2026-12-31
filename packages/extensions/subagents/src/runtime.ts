@@ -53,6 +53,7 @@ export type StartSubagentInput = RunTarget & Partial<RunScope> & Partial<NativeA
   reasoningEffort?: string;
   profile?: string;
   reportBack?: ReportBack;
+  isolatedSession?: string;
 };
 
 export type ResumeSubagentInput = {
@@ -61,6 +62,7 @@ export type ResumeSubagentInput = {
   reportBack?: ReportBack;
   enableReportBack?: boolean;
   native?: NativeAttempt & { agentId: string };
+  isolatedSession?: string;
 };
 
 export class SubagentReportOwnerError extends Error {}
@@ -79,6 +81,8 @@ type StoredConfig = RunTarget & Partial<RunScope> & Partial<NativeAttempt> & {
   createdAt: string;
   archived?: boolean;
   reportBack?: ReportBack;
+  /** The conversation whose sandbox has its own files and started this run. */
+  isolatedSession?: string;
 };
 
 type StoredState = {
@@ -1203,11 +1207,16 @@ function assertReportOwner(config: StoredConfig, owner: string | undefined, acti
   }
 }
 
+/** A run carries what it read, and works in the folder of its caller, so it must not change conversations. */
+function assertSameIsolation(config: StoredConfig, isolatedSession: string | undefined) {
+  if (config.isolatedSession !== isolatedSession) throw new Error("This run belongs to another conversation.");
+}
+
 /** Put a message into a running Pi SDK attempt. It starts no run and changes no stored field. */
 export async function steerSubagentRun(
   options: RuntimeOptions,
   runId: string,
-  input: RunScope & { message: string }
+  input: RunScope & { message: string; isolatedSession?: string }
 ): Promise<{ runId: string; label: string; status: "running"; note: string }> {
   const scope = { owner: input.owner, agentId: input.agentId };
   if (!await getSubagentRun(options, runId, scope)) throw new Error("Subagent not found");
@@ -1216,6 +1225,7 @@ export async function steerSubagentRun(
     const config = await readJson<StoredConfig>(paths.config);
     if (!config) throw new Error("Subagent not found");
     assertReportOwner(config, input.owner, "steer");
+    assertSameIsolation(config, input.isolatedSession);
     const pi = activePiRuns.get(runId);
     if (pi) {
       const steer = await pi.steer;
@@ -1258,6 +1268,7 @@ export async function resumeSubagentRun(
       const config = await readJson<StoredConfig>(paths.config);
       if (!config) throw new Error(`Subagent not found: ${runId}`);
       assertReportOwner(config, input.owner, "resume");
+      assertSameIsolation(config, input.isolatedSession);
       const run = await toRun(options.dataDir, runId, scope);
       if (!run) throw new Error(`Subagent not found: ${runId}`);
       // A child can exit before its output and report have been collected.

@@ -11,19 +11,24 @@ export function assertLocalMachine(machine: string): void {
   if (machine !== "local") throw new Error(`Machine "${machine}" is not supported. Projects use the "local" machine only.`);
 }
 
-/** Returns the absolute folder, and creates it when it does not exist. */
-export async function prepareFolder(machine: string, folder: string): Promise<string> {
+/** The absolute path that the folder of a person names. It touches no file. */
+export function resolveFolder(machine: string, folder: string): string {
   assertLocalMachine(machine);
   const expanded = folder.startsWith("~/") ? path.join(os.homedir(), folder.slice(2)) : folder;
   if (!path.isAbsolute(expanded)) throw new Error("The folder must be an absolute path or start with ~/.");
-  const resolved = path.resolve(expanded);
+  return path.resolve(expanded);
+}
+
+/** Returns the real path of the folder, and creates the folder when it does not exist. */
+export async function prepareFolder(machine: string, folder: string): Promise<string> {
+  const resolved = resolveFolder(machine, folder);
   const stat = await fs.stat(resolved).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined;
     throw error;
   });
   if (stat && !stat.isDirectory()) throw new Error(`The folder ${resolved} is a file.`);
   await fs.mkdir(resolved, { recursive: true });
-  return resolved;
+  return fs.realpath(resolved);
 }
 
 /** The `origin` address of the git repo around the folder, without credentials. */

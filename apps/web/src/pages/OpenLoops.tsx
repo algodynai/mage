@@ -349,16 +349,17 @@ function leaveRow(state: State, leave: Awaited<ReturnType<State["close"]>>, item
   const focused = document.activeElement;
   const before = rowButtons(page);
   const button = entry(page, item.id)?.querySelector<HTMLButtonElement>(".open-loops-row");
-  const { ids, next, opened } = leave();
-  // The full-screen item moves to the next one and keeps the focus.
+  const { ids, next } = leave();
+  // The user went to another full-screen item: it keeps the focus.
   if (phone() && state.openItem()) return;
   const stayed = focused && focused !== document.body && focused.isConnected &&
     !ids.includes(focused.closest<HTMLElement>(".open-loops-item")?.dataset.id ?? "");
-  if (stayed && !opened) return;
-  if (opened && next !== undefined) return focusOpen(page, next);
+  if (stayed) return;
   const row = next === undefined ? undefined : entry(page, next)?.querySelector<HTMLButtonElement>(".open-loops-row");
   if (row) row.focus();
   else if (button) focusAfter(page, before, button);
+  // Both rows are below "Show more": the button that shows them.
+  else page.querySelector<HTMLButtonElement>(".open-loops-more")?.focus();
 }
 
 /** Takes the height of an element to nothing while `leaving`, so that all below it slides up. */

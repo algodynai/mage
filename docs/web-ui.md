@@ -285,7 +285,7 @@ A row that is open, or that holds unsent text or files, stays in its section whe
 
 A row of **Waiting for you** or **New replies** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
 
-**Send:** the page does not wait for the gateway. The row shows a full check and **Sent** at once, then it collapses, and the next item of the section opens. The message goes out in the background. A redirect works in the same way.
+**Send:** the page does not wait for the gateway. The row shows a full check and **Sent** at once, then it collapses. No other item opens. The next row gets the keyboard focus and stays closed. The message goes out in the background. A redirect works in the same way.
 
 **A send that fails:** the row comes back in its place with your text and the reason. A retry of the same text to the same agent gives one message only.
 
@@ -307,7 +307,7 @@ Above phone width, a row opens in place with the last exchange and a link to its
 
 **Close** takes an item off the list: the circle on a row, or **Close thread** or **Mark handled** in the open row. The close of a thread item closes the thread, with all its items. A room thread closes for all members. A Main or room item is only marked as handled, and its chat stays as it is. A question of a thread that is already closed is also only marked. A close waits for the gateway. Then the row says **Closed**, or **Handled** when the item is only marked, on each row of a closed thread. The rows collapse, and the rows below slide up. A close in a thread with a send that runs starts after that send, and does not run when the send failed. A failed close keeps the row and says why. With reduced motion, the word shows and nothing moves.
 
-After the close of an open row, the next item of the section opens, with the focus in its reply box. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
+After the close of an open row, no other item opens. The focus goes to the row below in the section, which stays closed. After the last row, it goes to the first row that remains in the section. A focus that you moved elsewhere stays there. A row that you opened meanwhile stays open. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
 
 Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** starts a task, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
 
@@ -328,7 +328,7 @@ A failed reopen keeps the item and says why. **Reopen** is off in an impersonate
 - The bar has **Back**, the position in the section ("1 of 27"), **Previous**, **Next** and the close action. **Previous** and **Next** stop at the ends of the section.
 - The agent, the place and the age come next, then the exchange and the links. A memory loop or a posted loop shows its text as a title.
 - The reply box stays at the bottom, above the on-screen keyboard.
-- After a reply or a close, the bar shows the check and the word in place of the close action. Then the next item of the section opens. After the last one, the list shows.
+- After a reply or a close, the bar shows the check and the word in place of the close action. Then the list shows. No other item opens, and the row below gets the focus.
 - A reply that you open here stays in **New replies** until you go back to the list, so **Previous** can return to it.
 - **Back** or **Escape** shows the list at the same scroll position. Unsent text stays.
 - The focus goes to **Back** when an item opens, and stays on **Previous** or **Next** after a step. **Back** gives it to the row.

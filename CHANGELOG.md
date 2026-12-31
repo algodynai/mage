@@ -21,6 +21,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Changed
 
 - Projects: a person who loses the right to use Projects cannot continue a project. A running lead stops, a new message gets a refusal, and the thread stays readable. While the `projects` extension is off, its threads are read-only. An extension can decide this for its own private threads with `getPrivateThreadScope` ([docs](docs/extensions.md#decide-if-a-thread-may-run)).
+- Open loops: after a reply, a redirect or a close, no other loop opens. The next row gets the keyboard focus and stays closed. A phone shows the list.
 
 ### Fixed
 

@@ -78,7 +78,8 @@ async function mount(path: string) {
   history.replaceState(null, "", path);
   const container = document.body.appendChild(document.createElement("div"));
   dispose = render(() => <><ToastHost /><Router><Route path={["/items/new", "/items/:extension/:type/:id", "/items/:gateway/:extension/:type/:id"]} component={() =>
-    <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><ExtensionItem /></>}</PageToolbarSlot>} /></Router></>, container);
+    <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><ExtensionItem /></>}</PageToolbarSlot>} />
+    <Route path="/chat/:agent" component={() => <p>Chat page</p>} /></Router></>, container);
   const view = within(container);
   const frame = () => container.querySelector("iframe");
   const framed = async (src: string) => vi.waitFor(() => expect(frame()?.getAttribute("src")).toBe(src));
@@ -320,5 +321,34 @@ describe("the page of a linked item", () => {
     expect(location.pathname).toBe("/items/Mac-Studio/pantry/jar/figs");
     expect(history.length).toBe(before);
     expect(writes.at(-1)!.groups[0]!.items).toEqual(["ext/Mac-Studio/pantry/jar/figs", "agent/connie"]);
+  });
+});
+
+describe("an item that opens a thread", () => {
+  const talk = (agentId: string) =>
+    ({ type: "jar", id: "talk", key: "ext//pantry/jar/talk", title: "Talk", thread: { agentId, id: "t-1" } });
+  const chat = () => location.pathname + location.search;
+
+  it("goes from its item address to its chat", async () => {
+    give(pantry([talk("cook")]));
+    history.pushState(null, "", "/items/pantry/jar/plum");
+    const before = history.length;
+    await mount("/items/pantry/jar/talk");
+    await vi.waitFor(() => expect(chat()).toBe("/chat/cook?thread=t-1"));
+    expect(history.length).toBe(before);
+  });
+
+  it("goes to the chat of a linked item with its qualified agent", async () => {
+    giveBoth([], studio([talk("cook@Mac-Studio")]));
+    await mount("/items/Mac-Studio/pantry/jar/talk");
+    await vi.waitFor(() => expect(chat()).toBe("/chat/cook%40Mac-Studio?thread=t-1"));
+  });
+
+  it.each(["mage:navigate", "mage:created"])("opens the chat on %s", async (type) => {
+    give(pantry([jar("plum", "Plum jam"), talk("cook")]));
+    const { framed, post } = await mount("/items/pantry/jar/plum");
+    await framed("/x/pantry/jar/plum");
+    post({ type, item: { type: "jar", id: "talk" } });
+    await vi.waitFor(() => expect(chat()).toBe("/chat/cook?thread=t-1"));
   });
 });

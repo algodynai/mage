@@ -15,7 +15,9 @@ export type ExtensionItem = {
   id: string;
   key: string;
   title: string;
-  path: string;
+  /** An item has exactly one of `path`, a page of the extension, and `thread`, a chat. */
+  path?: string;
+  thread?: { agentId: string; id: string; role?: string };
   lastMessage?: string;
   activityAt?: number;
   unread?: boolean;
@@ -49,8 +51,10 @@ export const extensionReadFailed = () => current()?.failed === true;
 export const awayGateways = () => current()?.away ?? [];
 export const answeredExtensions = () => (extensionAnswers() ?? []).filter((entry) => entry.status === "ok");
 
-export const extensionItemHref = (extension: string, type: string, id: string, gateway?: string) =>
-  `/items/${[...(gateway === undefined ? [] : [gateway]), extension, type, id].map(encodeURIComponent).join("/")}`;
+/** The address of an item: its chat, or else its page next to the sidebar. */
+export const extensionItemHref = (extension: string, { type, id, thread }: Pick<ExtensionItem, "type" | "id" | "thread">, gateway?: string) =>
+  thread ? `/chat/${encodeURIComponent(thread.agentId)}?thread=${encodeURIComponent(thread.id)}`
+    : `/items/${[...(gateway === undefined ? [] : [gateway]), extension, type, id].map(encodeURIComponent).join("/")}`;
 
 /** A key without a place would show at the top, then jump. So the order is read again before such a key shows. */
 async function placeNewKeys(extensions: ExtensionAnswer[]) {

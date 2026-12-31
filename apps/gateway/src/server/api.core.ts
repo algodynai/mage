@@ -758,6 +758,7 @@ api.route("/", createSidebarOrderRoutes({
   getVisibleAgentIds: async (c) => (await getVisibleAgents(c)).map((agent) => agent.id),
 }));
 const sidebarExtensions = createSidebarExtensions({
+  dataDir: CONFIG_DIR,
   getRuntime: getExtensionRuntime,
   getConfig: loadConfig,
   getUserId: getRequestUserId,

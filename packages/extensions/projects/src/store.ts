@@ -2,6 +2,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { UserFacingError } from "@mage/shared";
 
 export type Project = {
   id: string;
@@ -19,6 +20,7 @@ export type ProjectMemory = { rules: string[]; notes: string };
 export type NewProject = Omit<Project, "id" | "status" | "createdAt">;
 
 const SLUG = /^[a-z0-9-]+$/;
+export const MAX_TITLE = 120;
 const MAX_RULE = 500;
 const MAX_NOTES = 8000;
 /** One write at a time for each data folder, also across stores after an extension restart. */
@@ -135,6 +137,14 @@ export function createProjectStore(dir: string) {
     }),
     setArchived: (owner: string, id: string, archived: boolean) => write(async () => {
       const project: Project = { ...await get(owner, id), status: archived ? "archived" : "active" };
+      await save((await all()).map((item) => item.id === id && item.owner === owner ? project : item));
+      return project;
+    }),
+    rename: (owner: string, id: string, name: string) => write(async () => {
+      const title = name.trim();
+      if (!title) throw new UserFacingError("A project needs a name.");
+      if (title.length > MAX_TITLE) throw new UserFacingError(`A project name can have at most ${MAX_TITLE} characters.`);
+      const project: Project = { ...await get(owner, id), title };
       await save((await all()).map((item) => item.id === id && item.owner === owner ? project : item));
       return project;
     }),

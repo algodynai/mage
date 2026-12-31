@@ -446,7 +446,7 @@ export class DurableFeed {
       latest,
       lastRequest: read.find((item) => item.role === "user"),
       request,
-      finishedReply: done && { text: done.text, at: answerEndedAt.get(done) ?? done.timestamp },
+      finishedReply: done && { text: done.text, startedAt: done.timestamp, at: answerEndedAt.get(done) ?? done.timestamp },
       replyExcerpt: reply && (reply === latest ? excerpt : activityExcerpt(reply.text)),
     };
   }

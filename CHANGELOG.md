@@ -13,6 +13,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Projects: each active project is one row in the sidebar, with rename and archive. A click opens its chat. A linked project works in the same way. An older local gateway shows the projects of a newer linked gateway as not available.
+- Extensions can give a sidebar item that opens one of their private threads. Mage fills in the last message, the time, unread and working. See [Items that open a thread](docs/extensions.md#items-that-open-a-thread).
 - Projects: set `extensions.projects.enabled: true`, then ask an agent in a chat for a project. A lead (by default the new agent **Project Lead**) works in its own thread, knows the goal, folder and standing rules, and starts workers in the folder. It needs Natural conversations. On a multi-user gateway only admins can use it. See [Projects](packages/extensions/projects/README.md).
 - Extensions can create a private thread for a person and read its history in pages. They can mark it hidden: it is then in no list, and it opens by ID for its owner. See [Private threads](docs/extensions.md#private-threads).
 

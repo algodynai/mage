@@ -11,7 +11,7 @@ type Gateway = Awaited<ReturnType<typeof startGateway>>;
 type Options = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
 type User = "local" | "alice" | "bob" | "carol";
 
-async function startGateway({ multiUser = false, ...options }: Options = {}) {
+async function startGateway({ multiUser = false, dropReports = false, ...options }: Options & { dropReports?: boolean } = {}) {
   /** The lead of each private thread that Projects asked the gateway for. No list shows a hidden thread. */
   const threads: string[] = [];
   const gateway = await startDurableTestGateway({
@@ -44,6 +44,8 @@ async function startGateway({ multiUser = false, ...options }: Options = {}) {
       setExtensionActivator(async () => {}, buildInnerApi, buildInnerApi(extensions));
       for (const extension of extensions) {
         const bound = bindExtensionContext(context, extension);
+        // Without a report, no run of the Lead follows a worker.
+        if (dropReports && extension.id === "subagents") bound.submitSubagentReport = async () => ({ status: "admitted", duplicate: false });
         await extension.start(extension.id !== "projects" ? bound : { ...bound, createPrivateThread: (agentId, ...args) => {
           threads.push(agentId);
           return bound.createPrivateThread!(agentId, ...args);
@@ -311,6 +313,240 @@ it("does not bring a deleted Project Lead back, and says so on a create without 
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining("Project Lead was deleted") });
     const { loadConfig } = await import("../config/index.js");
     expect(loadConfig().agents.map((agent) => agent.id)).toEqual(["pilot"]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+// ALG-1267: the main seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+type Item = {
+  id: string; title: string; key: string; thread: { agentId: string; id: string; role?: string };
+  lastMessage?: string; activityAt?: number; unread?: boolean; working?: boolean; reply?: { startedAt: number; finishedAt: number };
+};
+
+/** The project items of one person, as the sidebar reads them. */
+async function sidebar(gateway: Gateway, user: User = "local") {
+  const body = await (await gateway.request(user, "/api/me/sidebar-extensions")).json() as { extensions: { id: string; types: unknown[]; items: Item[] }[] };
+  return body.extensions.find((extension) => extension.id === "projects")!;
+}
+
+const json = (body: unknown, method = "POST"): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+it("gives each active project as one sidebar item with its thread, and the gateway fills in the rest", async () => {
+  const gateway = await startGateway();
+  try {
+    const project = (await call(gateway, "project_create", { title: "Orchard" })).json();
+    const created = await sidebar(gateway);
+    expect(created.types).toEqual([{ id: "project", name: "Project", icon: "square-kanban" }]);
+    expect(created.items).toEqual([{
+      type: "project", id: project.id, title: "Orchard", key: "ext//projects/project/" + project.id,
+      thread: { agentId: "project-lead", id: project.threadId, role: "Lead" },
+      canRename: true, actions: [expect.objectContaining({ id: "archive", name: "Archive" })],
+      activityAt: expect.any(Number), unread: false, working: false,
+    }]);
+
+    gateway.script("I'll tell you when the first PR is up.");
+    const before = Date.now();
+    expect((await gateway.request("local", "/api/agents/project-lead/messages",
+      json({ message: "Start.", sessionId: "thread:" + project.threadId, clientSendId: "start" }))).status).toBe(202);
+    await vi.waitFor(async () => expect((await sidebar(gateway)).items[0]).toMatchObject({
+      lastMessage: "Lead: I'll tell you when the first PR is up.", unread: true, working: false,
+    }), { timeout: 10_000 });
+    const item = (await sidebar(gateway)).items[0]!;
+    expect(item.activityAt).toBeGreaterThanOrEqual(before);
+    expect(item.reply!.startedAt).toBeGreaterThanOrEqual(before);
+    expect(item.reply!.finishedAt).toBeGreaterThanOrEqual(item.reply!.startedAt);
+
+    const activity = await (await gateway.request("local", "/api/me/agent-activity")).json();
+    expect(activity.threads).toEqual([]);
+    expect(JSON.stringify(await (await gateway.request("local", "/api/agents/project-lead/threads")).json())).not.toContain(project.threadId);
+
+    expect((await gateway.request("local", "/api/me/agent-read",
+      json({ agentId: "project-lead", thread: project.threadId, seenAt: item.reply!.finishedAt }, "PUT"))).status).toBe(200);
+    expect((await sidebar(gateway)).items[0]!.unread).toBe(false);
+
+    // Another lead has no role, so the name of the agent comes first. The message of the person starts with "You: ".
+    const kiln = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
+    const own = async () => (await sidebar(gateway)).items.find((other) => other.id === kiln.id)!;
+    expect((await own()).thread).toEqual({ agentId: "pilot", id: kiln.threadId });
+    await request(gateway, "thread:" + kiln.threadId);
+    expect((await own()).lastMessage).toBe("pilot: Noted.");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+/** A CLI worker that runs until `release` exists. */
+async function slowWorker(gateway: Gateway) {
+  await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
+while [ ! -f "${gateway.home}/release" ]; do sleep 0.1; done
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwinkles."}}'
+`, { mode: 0o755 });
+  vi.stubEnv("PATH", gateway.home + path.delimiter + (process.env.PATH ?? ""));
+}
+
+/** The Lead starts a worker and answers, so only the worker still runs. */
+async function startWorker(gateway: Gateway, threadId: string) {
+  const id = `worker-${++sends}`;
+  gateway.script({ tool: "subagent", id, args: { action: "start", profile: "Counter", label: id, prompt: "Count.", cwd: gateway.home, mode: "async" } }, "Started.");
+  expect((await gateway.request("local", "/api/agents/pilot/messages",
+    json({ message: "Go.", sessionId: "thread:" + threadId, clientSendId: id }))).status).toBe(202);
+  await vi.waitFor(async () => expect((await sidebar(gateway)).items[0]!.lastMessage).toBe("pilot: Started."), { timeout: 10_000 });
+  const result = gateway.requests.at(-1)?.messages.find((item) => item.role === "toolResult" && item.toolCallId === id);
+  if (result?.role !== "toolResult" || result.content[0]?.type !== "text") throw new Error("Missing worker result");
+  return (JSON.parse(result.content[0].text) as { runId: string }).runId;
+}
+
+it("shows work while only a worker runs, and signals the owner when the worker ends or is stopped", async () => {
+  const gateway = await startGateway({ dropReports: true });
+  try {
+    await slowWorker(gateway);
+    const project = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
+    const socket = await gateway.socket("local");
+    socket.send({ type: "subscribeStatus" });
+    await socket.flush();
+    const signals = () => socket.events.filter((event) => event.type === "agent_activity").length;
+    // Until the reply starts, the row shows the message of the person.
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    gateway.script(async () => { await held; return "Counted."; });
+    expect((await gateway.request("local", "/api/agents/pilot/messages",
+      json({ message: "Count them.", sessionId: "thread:" + project.threadId, clientSendId: "held" }))).status).toBe(202);
+    try {
+      await vi.waitFor(async () => expect((await sidebar(gateway)).items[0]).toMatchObject({ lastMessage: "You: Count them.", working: true }), { timeout: 10_000 });
+    } finally {
+      answer();
+    }
+    await gateway.waitForIdle("local", "thread:" + project.threadId);
+    for (const end of ["stop", "finish"] as const) {
+      const runId = await startWorker(gateway, project.threadId);
+      expect((await sidebar(gateway)).items[0]).toMatchObject({ working: true, unread: true });
+      // The sidebar shows the reply, so the signals of the run of the Lead are sent. A short wait lets them arrive.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const before = signals();
+      if (end === "stop") {
+        expect((await gateway.request("local", `/api/agents/pilot/subagents/${runId}/interrupt`, { method: "POST" })).status).toBe(200);
+      } else {
+        await fs.writeFile(path.join(gateway.home, "release"), "");
+      }
+      await vi.waitFor(() => expect(signals()).toBeGreaterThan(before), { timeout: 10_000 });
+      await vi.waitFor(async () => expect((await sidebar(gateway)).items[0]!.working).toBe(false), { timeout: 10_000 });
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("renames, pins, groups and archives a project from the sidebar, and keeps that over a restart", async () => {
+  const gateway = await startGateway();
+  const act = (body: object) => gateway.request("local", "/api/me/sidebar-extensions/action", json({ extension: "projects", type: "project", ...body }));
+  const arrangement = async () => (await gateway.request("local", "/api/me/sidebar-arrangement")).json() as Promise<{ items: string[]; pinned: string[]; groups: { items: string[] }[] }>;
+  const titles = async () => (await sidebar(gateway)).items.map(({ title }) => title);
+  try {
+    const socket = await gateway.socket("local");
+    socket.send({ type: "subscribeStatus" });
+    await socket.flush();
+    const changes = () => socket.events.filter((event) => event.type === "sidebar_changed").length;
+    const changed = async (before: number) => vi.waitFor(() => expect(changes()).toBeGreaterThan(before), { timeout: 5_000 });
+
+    const kiln = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
+    await changed(0);
+    await sidebar(gateway);
+    // The saved order of the person, before the second project.
+    await arrangement();
+    const orchard = (await call(gateway, "project_create", { title: "Orchard", lead: "pilot", folder: path.join(gateway.home, "orchard") })).json();
+    await sidebar(gateway);
+    const keys = { kiln: "ext//projects/project/" + kiln.id, orchard: "ext//projects/project/" + orchard.id };
+    // The new project is at the top.
+    expect((await arrangement()).items[0]).toBe(keys.orchard);
+
+    const count = changes();
+    expect((await act({ id: orchard.id, rename: "a".repeat(121) })).status).toBe(502);
+    expect(await (await act({ id: orchard.id, rename: "a".repeat(121) })).json()).toEqual({ error: "A project name can have at most 120 characters." });
+    expect((await act({ id: orchard.id, rename: "Pear trees" })).status).toBe(200);
+    await changed(count);
+    expect(await titles()).toEqual(["Kiln", "Pear trees"]);
+    const thread = "thread:" + orchard.threadId;
+    await request(gateway, thread);
+    expect(gateway.prompt(-1)).toContain('the project "Pear trees"');
+    // A reopen of an open thread changes nothing and returns its description.
+    const threadTitle = async () => JSON.stringify(await (await gateway.request("local", `/api/agents/pilot/threads/${orchard.threadId}/reopen`, { method: "POST" })).json());
+    expect(await threadTitle()).toContain('"title":"Pear trees"');
+
+    const current = await arrangement();
+    const saved = {
+      items: ["group/trees", ...current.items.filter((key) => key !== keys.orchard)],
+      pinned: [keys.kiln], groups: [{ id: "trees", name: "Trees", items: [keys.orchard] }],
+    };
+    expect((await gateway.request("local", "/api/me/sidebar-arrangement", json(saved, "PUT"))).status).toBe(200);
+
+    await gateway.restart();
+    expect(await titles()).toEqual(["Kiln", "Pear trees"]);
+    expect(await arrangement()).toMatchObject({ pinned: [keys.kiln], groups: [{ items: [keys.orchard] }] });
+
+    const again = await gateway.socket("local");
+    again.send({ type: "subscribeStatus" });
+    await again.flush();
+    const main = async () => (await gateway.waitForIdle("local")).items.filter((item) => item.role === "event");
+    expect((await act({ id: orchard.id, action: "archive" })).status).toBe(200);
+    await vi.waitFor(() => expect(again.events.map(({ type }) => type)).toContain("sidebar_changed"));
+    expect(await titles()).toEqual(["Kiln"]);
+    expect(await exists(path.join(gateway.home, "extensions", "projects", orchard.id, "notes.md"))).toBe(true);
+    expect(await main()).toEqual([]);
+    expect(await request(gateway, thread)).toContain("Status?");
+    // A read of the order while the item is gone must not drop its place.
+    await arrangement();
+
+    await gateway.restart();
+    expect(await titles()).toEqual(["Kiln"]);
+    const last = await gateway.socket("local");
+    last.send({ type: "subscribeStatus" });
+    await last.flush();
+    expect((await call(gateway, "project_archive", { project: orchard.id, archived: false })).isError).toBe(false);
+    await vi.waitFor(() => expect(last.events.map(({ type }) => type)).toContain("sidebar_changed"));
+    expect(await titles()).toEqual(["Kiln", "Pear trees"]);
+    expect((await arrangement()).groups).toMatchObject([{ items: [keys.orchard] }]);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("gives no other person the sidebar item of a project, and a member gets none", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+    const role = (user: User, value: string) =>
+      getMultiUserRuntime()!.db.prepare("UPDATE user SET role = ? WHERE id = ?").run(value, gateway.accountId(user));
+    role("alice", "admin");
+    role("bob", "admin");
+    await gateway.setDurableMode("carol", true);
+    const project = (await call(gateway, "project_create", { title: "Orchard", lead: "pilot" }, { user: "alice" })).json();
+    expect((await sidebar(gateway, "alice")).items.map(({ id }) => id)).toEqual([project.id]);
+    expect((await sidebar(gateway, "bob")).items).toEqual([]);
+    expect((await sidebar(gateway, "carol")).items).toEqual([]);
+    const act = (user: User, body: object) => gateway.request(user, "/api/me/sidebar-extensions/action",
+      json({ extension: "projects", type: "project", id: project.id, ...body }));
+    for (const body of [{ rename: "Stolen" }, { action: "archive" }]) {
+      expect((await act("bob", body)).status).toBe(404);
+      expect((await act("carol", body)).status).toBe(404);
+    }
+    expect((await sidebar(gateway, "alice")).items[0]).toMatchObject({ title: "Orchard" });
+    // An admin who loses the role loses the items and the actions.
+    role("alice", "user");
+    expect((await sidebar(gateway, "alice")).items).toEqual([]);
+    expect((await act("alice", { action: "archive" })).status).toBe(404);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+// No test can show that a model follows the line. This one shows that the model gets it.
+it("tells the lead in the thread of a project to tell its workers not to push", async () => {
+  const gateway = await startGateway();
+  try {
+    const project = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
+    await request(gateway, "thread:" + project.threadId);
+    expect(gateway.prompt(-1)).toContain("Tell each worker in its brief not to push unless the person asked for it.");
   } finally {
     await gateway.close();
   }

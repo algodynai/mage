@@ -14,6 +14,11 @@ export async function projectOwner({ config, userId, sessionId, run }: RunContex
   // Main and private threads only: no rooms, shared channels, jobs or agent runs.
   if (sessionId !== "durable-main" && !sessionId?.startsWith("thread:")) return undefined;
   if (run?.background || run?.sender?.kind === "agent") return undefined;
+  return projectAccount(config, userId);
+}
+
+/** The account rule, also for a person without a run: the owner of their projects, or nothing. */
+export async function projectAccount(config: GatewayConfig, userId?: string): Promise<string | undefined> {
   if (!config.extensions?.multiUser?.enabled) return userId ?? "local";
   if (!userId) return undefined;
   const { getMultiUserRuntime, getEligibleAccount } = await import("@mage/extension-multi-user");

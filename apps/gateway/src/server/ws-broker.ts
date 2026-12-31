@@ -668,6 +668,10 @@ export class WsBroker {
         if (authAdapter.isMultiUserEnabled() && (!event.owner || this.authContexts.get(ws)?.session.userId !== event.owner)) continue;
         this.send(ws, event);
       }
+      // The end of a worker can stop the working sign of its thread, also without a report to the agent.
+      if (event.agentId && event.status !== "starting" && event.status !== "running") {
+        this.options.durableWeb?.activityChanged(event.agentId, event.owner ?? "local");
+      }
     };
     agentEventBus.on("subagent.changed", onSubagentChanged);
     this.disposers.push(() =>

@@ -485,3 +485,54 @@ it("loads the example of the extension docs from a folder, and it works as writt
     await fs.rm(folder, { recursive: true, force: true });
   }
 }, 30_000);
+
+// ALG-1267: an item can open a thread of its extension.
+it("shows a thread item only to the owner of the thread, from the extension that made it, with the values of the gateway", async () => {
+  const contexts = new Map<string, ExtensionContext>();
+  const answers = new Map<string, ExtensionSidebar["items"]>();
+  const extensions = [
+    fixture("garden", { getSidebar: async ({ userId }) => beds(...answers.get(userId) ?? []) }),
+    fixture("shed"),
+  ];
+  const gateway = await startDurableTestGateway({
+    multiUser: true,
+    fixtureExtensions: extensions,
+    async startChannels(context) {
+      const { bindExtensionContext } = await import("../extensions/context.js");
+      for (const extension of extensions) contexts.set(extension.id, bindExtensionContext(context, extension));
+    },
+  });
+  try {
+    await gateway.setDurableMode("alice", true);
+    await gateway.setDurableMode("bob", true);
+    const alice = gateway.accountId("alice");
+    const make = (extension: string, owner: string) =>
+      contexts.get(extension)!.createPrivateThread!("pilot", owner, { title: "Bed", hiddenFromSidebar: true });
+    const own = await make("garden", alice);
+    const item = (id: string, thread?: { agentId: string; id: string; role?: string }, path?: string) =>
+      ({ type: "bed", id, title: id, ...(thread && { thread }), ...(path && { path }) });
+    answers.set(alice, [
+      { ...item("good", { agentId: "pilot", id: own }), lastMessage: "Invented", activityAt: 1, unread: true, working: true },
+      item("other-extension", { agentId: "pilot", id: await make("shed", alice) }),
+      item("other-person", { agentId: "pilot", id: await make("garden", gateway.accountId("bob")) }),
+      item("no-thread", { agentId: "pilot", id: "no-such-thread" }),
+      item("no-agent", { agentId: "nobody", id: own }),
+      item("both", { agentId: "pilot", id: own }, "/x/garden/bed/both"),
+      item("neither"),
+      item("page", undefined, "/x/garden/bed/page"),
+    ]);
+    const items = (await (await gateway.request("alice", read)).json()).extensions[0].items;
+    expect(items.map(({ id }: { id: string }) => id)).toEqual(["good", "page"]);
+    expect(items[0]).toEqual({
+      type: "bed", id: "good", title: "good", key: "ext//garden/bed/good", thread: { agentId: "pilot", id: own },
+      activityAt: expect.any(Number), unread: false, working: false,
+    });
+    expect(items[0].activityAt).toBeGreaterThan(1);
+    // Without Natural conversations the person cannot use the agent in Durable mode.
+    await gateway.setDurableMode("alice", false);
+    const without = (await (await gateway.request("alice", read)).json()).extensions[0].items;
+    expect(without.map(({ id }: { id: string }) => id)).toEqual(["page"]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

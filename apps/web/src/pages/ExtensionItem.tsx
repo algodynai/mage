@@ -10,7 +10,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { Icon, iconName, type IconName } from "../components/ui/Icon";
 import { capabilities } from "../lib/capabilities";
 import { buildTitle } from "../lib/document-title";
-import { answeredExtensions, awayGateways, extensionAnswers, extensionItemHref, extensionReadFailed, readExtensionItems, watchExtensionItems } from "../lib/extension-items";
+import { answeredExtensions, awayGateways, extensionAnswers, extensionItemHref, extensionReadFailed, readExtensionItems, watchExtensionItems, type AnsweredExtension } from "../lib/extension-items";
 import { decodeRouteParam } from "../lib/path";
 import { putAtTopOfGroup, sidebarArrangement } from "../lib/sidebar-arrangement";
 import { showToast } from "../lib/toast";
@@ -52,6 +52,11 @@ function ItemPage() {
   };
   const address = () => JSON.stringify([gateway() ?? null,
     ...(entryPath() !== undefined ? [entryPath()] : [params.extension, params.type, params.id].map((part) => decodeRouteParam(part!)))]);
+  /** The item of the open address in an extension of the last answer. */
+  const openItem = (extension: AnsweredExtension) => extension.gateway === gateway() && entryPath() === undefined &&
+    extension.id === decodeRouteParam(params.extension!)
+    ? extension.items.find((other) => other.type === decodeRouteParam(params.type!) && other.id === decodeRouteParam(params.id!))
+    : undefined;
   /** The page of the open address in the last answer. */
   const answered = (): Page | undefined => {
     const path = entryPath();
@@ -63,10 +68,10 @@ function ItemPage() {
         if (impersonationStatus()?.active) return;
         const entry = extension.entries.find((other) => other.path === path);
         if (entry) return { ...shared, title: entry.name, icon: iconName(entry.icon), url: entry.path };
-      } else if (extension.id === decodeRouteParam(params.extension!)) {
-        const item = extension.items.find((other) => other.type === decodeRouteParam(params.type!) && other.id === decodeRouteParam(params.id!));
+      } else {
+        const item = openItem(extension);
         const type = item && extension.types.find(({ id }) => id === item.type);
-        if (item) return { ...shared, title: item.title, icon: iconName(type?.icon), url: item.path };
+        if (item?.path !== undefined) return { ...shared, title: item.title, icon: iconName(type?.icon), url: item.path };
       }
     }
   };
@@ -85,6 +90,13 @@ function ItemPage() {
   });
 
   const navigate = useNavigate();
+  // An item that opens a thread has no page here.
+  createEffect(() => {
+    for (const extension of answeredExtensions()) {
+      const item = openItem(extension);
+      if (item?.thread) navigate(extensionItemHref(extension.id, item, extension.gateway), { replace: true });
+    }
+  });
   let gone = false;
   onCleanup(() => { gone = true; });
 
@@ -110,7 +122,7 @@ function ItemPage() {
       if (group) await putAtTopOfGroup(item.key, group, item.title);
     }
     if (left()) return;
-    navigate(extensionItemHref(extension, item.type, item.id, gateway), { replace: message.created && fromEntry });
+    navigate(extensionItemHref(extension, item, gateway), { replace: message.created && fromEntry });
   }
 
   /** The header of the frame that shows. A linked page can expire or fail, so it can be loaded again. */

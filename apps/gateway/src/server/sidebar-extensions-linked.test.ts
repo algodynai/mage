@@ -351,3 +351,26 @@ it("keeps the agents, rooms and threads of an older linked gateway", async () =>
     await gateway.close();
   }
 }, 20_000);
+
+// ALG-1267: a linked gateway fills in its thread items. The local one only qualifies the agent.
+it("qualifies the agent of a linked thread item, and drops one with an agent that cannot be linked", async () => {
+  const gateway = await startDurableTestGateway({ fixtureExtensions: [garden()], additionalAgents: [{ id: "clash@studio" }] });
+  const row = (id: string, agentId: string) => ({
+    type: "bed", id, title: id, thread: { agentId, id: "t-" + id, role: "Lead" }, lastMessage: "Lead: Watered.",
+    activityAt: 5, unread: true, working: true, reply: { startedAt: 3, finishedAt: 4 },
+  });
+  const studio = await link("studio", items(() => ({ extensions: [theirs(
+    row("good", "lead"), row("unsupported", "lead/x"), row("empty", ""), row("clash", "clash"),
+    { ...row("both", "lead"), path: "/x/garden/bed/both" }, bed("page", "Page"),
+  )] })));
+  try {
+    const { linked } = await (await gateway.request("local", read)).json();
+    expect(linked[0].extensions[0].items).toEqual([
+      { ...row("good", "lead@studio"), key: "ext/studio/garden/bed/good" },
+      { ...bed("page", "Page"), key: "ext/studio/garden/bed/page" },
+    ]);
+  } finally {
+    studio.close();
+    await gateway.close();
+  }
+}, 20_000);

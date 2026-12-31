@@ -1,4 +1,5 @@
 import type { LoopChange } from "./memory.js";
+import { getActiveTurns } from "../agents/active-turns.js";
 import { assertCliRuntimeRun, isCliRuntimeAgent } from "../agent-management/cli-runtimes.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -611,6 +612,26 @@ export class DurableWeb {
   async activity(agent: AgentConfig, owner: string) {
     const host = await this.listedHost(agent);
     return host ? host.activity(owner) : { openThreads: [], mainReply: { running: false, finishedReply: undefined }, running: false, working: { main: false, threads: [] }, lastResponseAt: 0, lastResponseThread: null, replies: { main: 0, threads: {} }, replyStarts: { main: 0, threads: {} as Record<string, number> }, excerpt: "" };
+  }
+
+  /**
+   * One private thread of an extension, with the access check of `readPrivateThreadHistory`. It throws when this
+   * extension did not make the thread for this person, or the person cannot use the agent in Durable mode.
+   */
+  async extensionThread(extensionId: string, agentId: string, owner: string, threadId: string) {
+    const agent = await this.backgroundAgent(agentId, owner);
+    if (!agent) throw new ThreadError(404, "Thread not found");
+    const thread = await (await this.host(agent)).extensionThread(extensionId, owner, threadId);
+    // An async worker of the thread also counts, after the run of the agent ends.
+    const working = thread.running || getActiveTurns().some((work) =>
+      work.kind === "subagent" && work.agentId === agentId && work.sessionId === `thread:${threadId}`);
+    return { ...thread, agentName: agent.name, working };
+  }
+
+  async renameThread(agentId: string, owner: string, threadId: string, title: string) {
+    const agent = await this.backgroundAgent(agentId, owner);
+    if (!agent) throw new ThreadError(404, "Thread not found");
+    await (await this.host(agent)).renameThread(owner, threadId, title);
   }
 
   async conversationReplies(agent: AgentConfig, owner: string) {

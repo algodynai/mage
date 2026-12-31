@@ -320,6 +320,7 @@ it("keeps the places of extension items over a restart, until the items are read
   /** A new pair of modules on the same home, as after a gateway restart. */
   function start() {
     const sidebar = createSidebarExtensions({
+    dataDir: os.tmpdir(),
       getRuntime: () => runtime, getConfig: () => GatewayConfigSchema.parse({ agents: [] }),
       getUserId: async () => undefined, isMultiUser: () => false,
     });

@@ -117,3 +117,17 @@ it("refuses to remove text that cannot be a rule", async () => {
   await expect(store.removeRule("alice", id, "a\nb")).rejects.toThrow("one line");
   await expect(store.removeRule("alice", id, "a".repeat(501))).rejects.toThrow("500");
 });
+
+it("renames a project for its owner, with a name of 1 to 120 characters", async () => {
+  const store = createProjectStore(dir);
+  const { id } = await store.create(input);
+  expect((await store.rename("alice", id, "  Plum Orchard  ")).title).toBe("Plum Orchard");
+  expect((await createProjectStore(dir).get("alice", id)).title).toBe("Plum Orchard");
+  expect((await store.rename("alice", id, "a".repeat(120))).title).toHaveLength(120);
+  await expect(store.rename("alice", id, "a".repeat(121))).rejects.toMatchObject({
+    userFacing: true, message: "A project name can have at most 120 characters.",
+  });
+  await expect(store.rename("alice", id, "  ")).rejects.toThrow("A project needs a name.");
+  await expect(store.rename("bob", id, "Stolen")).rejects.toThrow("Project not found");
+  expect((await store.get("alice", id)).title).toHaveLength(120);
+});

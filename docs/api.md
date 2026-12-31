@@ -570,6 +570,12 @@ items, in parallel. It returns `{ extensions: [...] }`, one entry for each:
 - `{ id, name, status: "unavailable" }` when the extension failed, took more than
   2 s or returned data of the wrong shape.
 
+An item of an [item that opens a thread](extensions.md#items-that-open-a-thread)
+has `thread: { agentId, id, role? }` in place of `path`. The gateway gives its
+`lastMessage`, `activityAt`, `unread`, `working` and
+`reply: { startedAt, finishedAt }` (both in epoch milliseconds, absent before the
+first finished reply). Mark it read with `PUT /api/me/agent-read` and `thread`.
+
 An extension that is off, removed or without sidebar items is not in the list.
 `extensions` has the extensions of this gateway only.
 

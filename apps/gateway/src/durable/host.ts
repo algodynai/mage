@@ -98,6 +98,22 @@ function inLane<Key, Result>(lanes: Map<Key, Promise<void>>, key: Key, operation
 }
 
 /** When the newest reply of Main and of each open thread started, also while its run goes on. */
+/** One open thread of an agent, as the sidebar lists show it. */
+function openThread({ id, thread, activity }: {
+  id: string; thread: ThreadRecord; activity: Awaited<ReturnType<DurableFeed["activity"]>>;
+}) {
+  return {
+    id,
+    title: thread.title ?? (thread.summary?.title || "New thread"),
+    lastActivityAt: thread.lastActivityAt ?? activity.lastMessageAt ?? thread.createdAt,
+    running: activity.running,
+    finishedReply: activity.finishedReply,
+    lastMessage: activity.excerpt
+      ? { excerpt: activity.excerpt, ...(activity.ownExcerpt && { ownExcerpt: true as const }) }
+      : {},
+  };
+}
+
 function responseTimes({ mainActivity, threadActivities }: {
   mainActivity: { lastResponseAt: number };
   threadActivities: { id: string; activity: { lastResponseAt: number } }[];
@@ -725,8 +741,7 @@ export class DurableHost {
   ): Promise<PrivateThreadHistory> {
     // The bounds of the chat feed route.
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new ThreadError(400, "History limit must be between 1 and 200");
-    const thread = await this.requireThread(owner, threadId);
-    if (thread.ownerExtension !== extensionId) throw new ThreadError(404, "Thread not found");
+    const thread = await this.requireExtensionThread(extensionId, owner, threadId);
     const { items, detail } = await this.historyFeed(await this.threadConversation(thread));
     const messages = threadMessages(thread, items);
     const end = before === undefined ? messages.length : messages.findIndex(({ id }) => id === before);
@@ -744,6 +759,20 @@ export class DurableHost {
       }),
       ...(start > 0 && { before: page[0]!.id }),
     };
+  }
+
+  private async requireExtensionThread(extensionId: string, owner: string, threadId: string) {
+    const thread = await this.requireThread(owner, threadId);
+    if (thread.ownerExtension !== extensionId) throw new ThreadError(404, "Thread not found");
+    return thread;
+  }
+
+  /** The list values of one thread of an extension, also of a hidden one. */
+  async extensionThread(extensionId: string, owner: string, threadId: string) {
+    await this.requireExtensionThread(extensionId, owner, threadId);
+    const [found] = (await this.conversationActivity(owner, threadId))?.threadActivities ?? [];
+    if (!found) throw new ThreadError(404, "Thread not found");
+    return openThread(found);
   }
 
   private async submitTargetedWebInput(
@@ -3622,16 +3651,7 @@ export class DurableHost {
     const lastMessageAt = threadReply?.at ?? mainActivity.lastMessageAt;
     return {
       // The sidebar list of open threads. The activity route takes it out of the answer for the agent.
-      openThreads: threadActivities.map(({ id, thread, activity }) => ({
-        id,
-        title: thread.title ?? (thread.summary?.title || "New thread"),
-        lastActivityAt: thread.lastActivityAt ?? activity.lastMessageAt ?? thread.createdAt,
-        running: activity.running,
-        finishedReply: activity.finishedReply,
-        lastMessage: activity.excerpt
-          ? { excerpt: activity.excerpt, ...(activity.ownExcerpt && { ownExcerpt: true as const }) }
-          : {},
-      })),
+      openThreads: threadActivities.map(openThread),
       mainReply: { running: mainActivity.running, finishedReply: mainActivity.finishedReply },
       running: mainActivity.running || workingThread !== undefined,
       working: { main: mainActivity.running, threads: workingThreads },

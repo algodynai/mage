@@ -372,7 +372,7 @@ the row. The gateway serves the items on
 [`/api/me/sidebar-extensions`](api.md#sidebar-items-of-extensions). The web app
 shows the items of this gateway and of [linked gateways](linked-gateways.md#extension-items-of-a-linked-gateway)
 in the sidebar and on the group page. A click opens the page of the item in the
-frame of the main area.
+frame of the main area, or the chat of an [item that opens a thread](#items-that-open-a-thread).
 
 **A page on a linked gateway.** The local gateway loads it through the
 [proxy for linked pages](relay-configuration.md#extension-view-proxy), which is
@@ -415,7 +415,8 @@ gateway. During impersonation it is the viewed person.
 | `types[]` | `id`, `name`, `icon`. Each item has one of these types. |
 | `entries[]` | `name`, `icon`, `path`. One list for the New menu and for Add on a group page. |
 | `items[].type`, `id` | The type and the ID. They name the item and give its key. |
-| `items[].title`, `path` | The text of the row, and the page that a click opens. |
+| `items[].title` | The text of the row. |
+| `items[].path` or `thread` | What a click opens: a page, or a chat. An item has exactly one of them. |
 | `items[].lastMessage`, `activityAt`, `unread`, `working` | Optional. `activityAt` is in epoch milliseconds. |
 | `items[].canRename` | Optional. `true` offers Rename. |
 | `items[].actions[]` | Optional one-click actions: `id`, `name`, optional `icon`, optional `confirm`. `confirm` is the question text. Without it, the action runs at once. |
@@ -443,6 +444,40 @@ the action only when the item still offers it. To show your own error text, thro
 an error with `userFacing: true` (`UserFacingError` in `@mage/shared`). The
 gateway sends no signal after an action. Call `notifySidebarChanged` yourself,
 because only you know who else sees the item.
+
+### Items that open a thread
+
+An item can open a private thread of your extension in the normal chat view:
+
+```ts
+thread?: {
+  agentId: string;
+  id: string;    // the ID from createPrivateThread
+  role?: string; // what the agent is in this chat, for example "Lead". Default: the name of the agent.
+}
+```
+
+Do not give `lastMessage`, `activityAt`, `unread` or `working`. Mage fills them
+in and replaces your values:
+
+- `lastMessage` and `activityAt` are those of an open thread. The message starts
+  with `You: `, or with `role` for a reply.
+- `unread` follows the read marks of the list of open threads.
+- `working` is true while the agent runs in the thread, or an async subagent of
+  the thread runs.
+- The browser also gets `reply: { startedAt, finishedAt }` of the newest
+  finished reply.
+
+Mage shows the item only when this extension made the thread for this person, and
+the person can use the agent with Natural conversations. If not, it drops the
+item and logs a warning. It also drops an item with both `path` and `thread`, or
+none. After a rename of such an item, Mage also renames the thread (at most 80
+characters).
+
+For a [linked gateway](linked-gateways.md#extension-items-of-a-linked-gateway),
+the local gateway adds the gateway name to `agentId`. An older local gateway
+needs `path`, so it shows this extension of a newer linked gateway as not
+available. Other extensions are not affected.
 
 ### Pages in the frame
 

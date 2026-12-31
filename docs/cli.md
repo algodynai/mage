@@ -67,6 +67,8 @@ mage open-loops post --agent my-agent --key ORC-1 --question "Which gate should 
 mage open-loops withdraw --agent my-agent --key ORC-1 --reason "The east gate is chosen."
 ```
 
+`--no-waiting` posts a loop that does not show on the Open loops page of the person.
+
 `post` also takes `--suggested-answer`, `--due <YYYY-MM-DD>`, `--source-url`, `--source-title`, `--no-waiting` and `--person`. `withdraw` needs `--reason <text>`, which the person reads, and takes `--answered` and `--person`. Both take `--json`. The gateway checks the fields, see [posted items](api.md#posted-items). A refusal prints the message to stderr and exits with 1.
 
 - In a job script (`MAGE_TOOL_TOKEN` is set), the command calls the tool with the identity of the run. Leave `--agent` out, or give the agent of the run. A blank or refused token fails the command.

@@ -1,7 +1,14 @@
 import { rawAgentId, type GatewayName } from "../../api/gateway";
 import type { OpenLoop } from "../../api/open-loops";
 
-/** The calls of a linked item: its IDs and its failures. */
+/** What the link to the place of an item says, and the calls of a linked item: its IDs and its failures. */
+
+const memoryLinks = { chat: "Open chat", room: "Open room", runs: "Open runs" };
+
+export function linkLabel({ kind, opens }: OpenLoop["place"]) {
+  if (kind === "memory") return memoryLinks[opens!];
+  return kind === "main" ? "Open chat" : kind === "room" ? "Open room" : "Open thread";
+}
 
 /** The room of an item, as the room calls take it. */
 export const roomOf = ({ place, gateway }: OpenLoop) => ({ id: rawAgentId(place.room!.id, gateway), gateway });

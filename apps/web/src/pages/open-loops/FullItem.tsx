@@ -17,7 +17,6 @@ export function FullItem(props: {
   onBack: () => void;
   onClose: (item: OpenLoop) => void;
   onSend: (item: OpenLoop) => void;
-  onStatus: (item: OpenLoop) => void;
 }) {
   let dialog!: HTMLDialogElement;
   let backButton!: HTMLButtonElement;
@@ -125,7 +124,7 @@ export function FullItem(props: {
     <div class="open-loops-dock">
       {props.message}
       <Composer state={props.state} agents={props.agents} item={item()}
-        onSend={() => props.onSend(item())} onStatus={() => props.onStatus(item())}
+        onSend={() => props.onSend(item())}
         onEscape={() => props.onBack()} />
     </div>
   </dialog>;

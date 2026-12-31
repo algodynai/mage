@@ -237,6 +237,21 @@ describe("?panel= on a chat route", () => {
     expect(queryByRole(container, "region", { name: "Memory" })).toBeNull();
   });
 
+  it("reads the room and team run loops of the agent with the Memory panel, not with the chat", async () => {
+    setCapabilitiesForTests({ multiUser: true, user: { id: "panel-loops" } });
+    const reads: string[] = [];
+    const items = [{ id: "m_room", type: "loop", status: "quiet", agent: { id: "sage", name: "Sage" },
+      place: { kind: "memory", opens: "room" }, text: "Order rope", href: "/rooms/harbor" }];
+    options = { durable: true, durableMode: true, extraFetch: (path) => path === "/api/me/open-loops"
+      ? (reads.push(path), Response.json({ items, questionCheck: true })) : undefined };
+    mount("/chat/sage", { href: "/chat/sage?panel=memory", label: "Show memory" });
+    await waitFor(() => expect(getByRole(container, "button", { name: /^Extensions/ })).toBeTruthy());
+    expect(reads).toEqual([]);
+    fireEvent.click(getByRole(container, "link", { name: "Show memory" }));
+    await waitFor(() => expect(getByRole(container, "button", { name: "Mark done: Order rope" })).toBeTruthy());
+    expect(reads.length).toBeGreaterThan(0);
+  });
+
   it("waits for a delayed durable-mode answer before opening Artifacts", async () => {
     setCapabilitiesForTests({ multiUser: true, user: { id: "panel-delayed" } });
     options = { durable: true, durableMode: "hold" };

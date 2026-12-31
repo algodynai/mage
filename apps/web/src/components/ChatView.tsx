@@ -2102,9 +2102,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   let toolbarRef!: HTMLDivElement;
   const itemTitle = createMemo(() => itemPage()?.item.title);
   createEffect(() => {
-    const title = itemTitle();
+    // While the page is unresolved, the empty name keeps the agent out of the browser tab.
+    const title = unresolved() ? "" : itemTitle();
     setChatItemTitle(title);
-    if (title) document.title = documentTitle({ pathname: location.pathname, brandingName: capabilities.branding?.name, agentName: title });
+    if (title !== undefined) document.title = documentTitle({ pathname: location.pathname, brandingName: capabilities.branding?.name, agentName: title });
   });
   onCleanup(() => setChatItemTitle(undefined));
   const itemIcon = () => {
@@ -2301,7 +2302,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <DeviceApprovalCards
             agentName={agent()?.name ?? "The agent"}
             linked={!!agent()?.gateway}
-            items={session.deviceApprovals().filter(session.isDeviceApprovalShown)}
+            items={unresolved() ? [] : session.deviceApprovals().filter(session.isDeviceApprovalShown)}
             connectionLost={session.deviceConnectionLost()}
             onAnswer={session.answerDeviceApproval}
             onChangeAccess={() => panels.open("device", document.activeElement instanceof HTMLElement ? document.activeElement : undefined)}
@@ -2321,8 +2322,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <SubagentRunningStrip chat={chat} workers={!!itemPage()} onShow={(id) => void jumpToSubagentDispatch(id)} />
         }</Show>
         {/* In a chat of an agent of this computer, the oldest waiting request replaces the working line. */}
-        <Show when={!agent()?.gateway && oldestAsk()} fallback={
-          <Show when={feedChat()?.agentRuns} keyed>{(runs) =>
+        <Show when={!unresolved() && !agent()?.gateway && oldestAsk()} fallback={
+          <Show when={!unresolved() && feedChat()?.agentRuns} keyed>{(runs) =>
             <AgentsWorkingLine working={runs.working()} agentName={agent()?.name}
               onOpen={showsConversations() ? openRunList : undefined} />
           }</Show>
@@ -2516,7 +2517,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
                 canStop={!impersonationStatus()?.active} onClose={panels.closeFromSurface} />}
             </Show>
           </Show>}>
-            {(run) => <ChatSubagentLog chat={feedChat()!.subagents} run={run} />}
+            {(run) => <ChatSubagentLog chat={feedChat()!.subagents} run={run} workers={!!itemPage()} />}
           </Show>
         </ChatSidePanel>
       </Show>

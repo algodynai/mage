@@ -11,6 +11,15 @@ import { PageNavigationContext } from "../api/core";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 import { resetExtensionItemsForTests } from "../lib/extension-items";
 
+/** The callbacks of the open session, as the gateway socket calls them. */
+let socket: Parameters<typeof import("../api").subscribeToSession>[2];
+vi.mock("../api", async (original) => ({
+  ...await original<typeof import("../api")>(),
+  subscribeToSession: (_agentId: string, _key: string, callbacks: typeof socket) => {
+    socket = callbacks;
+    return Object.assign(() => {}, { send() {} });
+  },
+}));
 vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
 
 type Options = { agentId?: string; phone?: boolean; threadsAsTabs?: boolean; path?: string; respond?: (url: string) => Response | undefined };
@@ -115,8 +124,11 @@ it("shows nothing of the lead on a direct link until the items answer", async ()
   let answer!: (response: Response) => void;
   const held = new Promise<Response>((resolve) => { answer = resolve; });
   items = () => held;
+  // The app titles the tab with the agent of the address before the page knows what it is.
+  document.title = "Project Lead — Mage";
   const { header, view, shown } = await mount();
   await vi.waitFor(() => expect(view.getByText("Loading messages…")).toBeTruthy());
+  await vi.waitFor(() => expect(document.title).toBe("Mage"));
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(header().queryByText("Project Lead")).toBeNull();
   expect(header().queryByRole("button")).toBeNull();
@@ -284,7 +296,7 @@ it("names the log beside a project chat a worker log", async () => {
     disconnect() {}
   });
   const { view, shown } = await mount({ respond: (url) => {
-    if (url.includes("/subagents/run-1/logs")) return Response.json({ events: [], cursor: 0 });
+    if (url.includes("/subagents/run-1/logs")) return new Response(null, { status: 500 });
     if (url.includes("/subagents")) return Response.json({ items: [run] });
     if (url.includes("/messages/m_1")) return Response.json({ ...answer, reasoning: [], toolCalls: [call], parts: [{ type: "tool", call }] });
     if (url.includes("/feed?")) return Response.json({ items: [answer], hasBefore: false, hasAfter: false, live: null });
@@ -294,4 +306,47 @@ it("names the log beside a project chat a worker log", async () => {
   view.getByRole("button", { name: /Survey finished/ }).click();
   view.getByRole("button", { name: "View log" }).click();
   await vi.waitFor(() => expect(view.getByRole("complementary", { name: "Worker log" })).toBeTruthy());
+  await vi.waitFor(() => expect(view.getByRole("alert").textContent).toBe("Couldn’t load the worker log."));
+});
+
+it("shows a device request only when the page is known, so Change access always opens", async () => {
+  let answer!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => { answer = resolve; });
+  items = () => held;
+  const { view, shown } = await mount({ agentId: "lead@Mac-Studio" });
+  await vi.waitFor(() => expect(view.getByText("Loading messages…")).toBeTruthy());
+  /** The gateway sends each request that waits after each subscribe. */
+  const request = () => socket.onDeviceApprovalRequest?.({ type: "device_approval_request", approvalId: "a1", gateway: "Mac-Studio",
+    agentId: "lead@Mac-Studio", chat: "session:thread:t-1", toolCallId: "call-1", tool: "device_bash", cwd: "/tmp",
+    arguments: { command: "ls" } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  request();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(view.queryByRole("button", { name: "Change access" })).toBeNull();
+  answer(Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok",
+    extensions: [projects(project("Billing tests", {}, "lead@Mac-Studio"))] }] }));
+  await shown();
+  await vi.waitFor(() => { request(); expect(view.getByRole("button", { name: "Change access" })).toBeTruthy(); });
+  view.getByRole("button", { name: "Change access" }).click();
+  await vi.waitFor(() => expect(view.getByRole("region", { name: "Access to this Mac" })).toBeTruthy());
+});
+
+it("offers no Review line for a waiting request until the page shows its card", async () => {
+  let answer!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => { answer = resolve; });
+  items = () => held;
+  const { view, shown } = await mount();
+  await vi.waitFor(() => expect(view.getByText("Loading messages…")).toBeTruthy());
+  /** The gateway sends each request that waits after each subscribe. */
+  const request = () => socket.onDeviceApprovalRequest?.({ type: "device_approval_request", approvalId: "run-1", gateway: "",
+    agentId: "lead", chat: "session:thread:t-1", toolCallId: "call-1", tool: "ask_agent", cwd: "", arguments: {},
+    ask: { asking: { id: "lead", name: "Project Lead" }, asked: { id: "lode", name: "Lode" }, message: "Count.",
+      runId: "run-1", requestedAt: Date.now(), endsAt: Date.now() + 3_600_000, connected: true } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  request();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(view.queryByRole("button", { name: /Review/ })).toBeNull();
+  answer(Response.json({ extensions: [projects(project())] }));
+  await shown();
+  await vi.waitFor(() => { request(); expect(view.getByRole("button", { name: /Review/ })).toBeTruthy(); });
 });

@@ -2,8 +2,12 @@ import { platformName } from "@mage/shared/branding";
 import { createSignal } from "solid-js";
 import { stripBase } from "./path";
 
-/** The name of the extension item whose chat page is open. It titles the browser tab in place of the agent. */
-export const [chatItemTitle, setChatItemTitle] = createSignal<string>();
+/**
+ * The name of the extension item whose chat page is open. It titles the browser tab in place of the agent.
+ * A link to a thread starts empty, so the tab names no agent before the chat page knows what the thread is.
+ */
+export const [chatItemTitle, setChatItemTitle] = createSignal<string | undefined>(
+  new URLSearchParams(globalThis.location?.search).has("thread") ? "" : undefined);
 
 const sectionRoutes: Array<[RegExp, string]> = [
   [/^\/open-loops$/, "Open loops"],

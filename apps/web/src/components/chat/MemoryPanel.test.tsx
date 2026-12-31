@@ -217,6 +217,20 @@ it("closes a room loop from its circle with the same confirm step and the handle
   expect(getByText(document.body, "Open loops").textContent).toBe("Open loops 2");
 });
 
+it("shows the note of a team run loop and closes it after the confirm step", async () => {
+  mountShared();
+  await open("Count buoys");
+  await vi.waitFor(() => getByText(document.body, "The rope is frayed."));
+  expect(calls.map(({ url }) => url)).toContain("/api/me/open-loops/exchange?id=m_runs");
+  fireEvent.click(button("Mark done: Count buoys"));
+  expect(calls.some(({ url }) => url.endsWith("/handled"))).toBe(false);
+  fireEvent.click(button("Mark done"));
+  await vi.waitFor(() => expect(titles()).toEqual(["Lantern inspection", "Order rope"]));
+  expect(calls.filter(({ url }) => url.endsWith("/handled"))).toEqual([
+    { url: "/api/me/open-loops/handled", body: { id: "m_runs", at: 1, handled: true } },
+  ]);
+});
+
 it("keeps the private memory when the room and team run loops did not load, and reads them again", async () => {
   let fails = true;
   mountShared((url) => url.endsWith("/open-loops") && fails ? Response.json({}, { status: 500 }) : undefined);

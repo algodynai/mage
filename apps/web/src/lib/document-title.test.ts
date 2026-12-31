@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildTitle, documentTitle, sectionForPath } from "./document-title";
 
 describe("document titles", () => {
@@ -56,3 +56,12 @@ describe("document titles", () => {
     ).toBe("[DEV :3000] Agents — Acme");
   });
 });
+
+it.each([["/chat/lead?thread=t-1", "Mage"], ["/chat/lead", "Lead — Mage"]])(
+  "titles the tab of %s before the chat page is there: %s", async (address, title) => {
+    vi.stubGlobal("location", new URL(address, "http://localhost"));
+    vi.resetModules();
+    const { chatItemTitle, documentTitle } = await import("./document-title");
+    expect(documentTitle({ pathname: "/chat/lead", agentName: chatItemTitle() ?? "Lead", devPrefix: "" })).toBe(title);
+    vi.unstubAllGlobals();
+  });

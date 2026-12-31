@@ -44,6 +44,8 @@ export type FrameViewProps = {
   onNavigate?: (next: { id: string; query: string }) => void;
   /** A message that the window of this frame sends. Its origin is opaque, so the window is the check. A linked dashboard sends none. */
   onMessage?: (data: unknown) => void;
+  /** With a custom header: a linked page that could not be prepared offers Reload below its error. */
+  errorReload?: boolean;
 };
 
 /** A frame with a `gateway` uses the linked gateway’s viewer transport. */
@@ -63,7 +65,7 @@ export function FrameView(props: FrameViewProps) {
       </Match>
       <Match when={remoteExtension()}>
         {(target) => <RemoteExtensionFrameView target={target()} mode={props.mode} onExpand={props.onExpand} onCollapse={props.onCollapse}
-          renderHeader={props.renderHeader} onMessage={props.onMessage} />}
+          renderHeader={props.renderHeader} onMessage={props.onMessage} errorReload={props.errorReload} />}
       </Match>
     </Switch>
   );

@@ -4,13 +4,14 @@ import { createEffect, createMemo, Match, onCleanup, Show, Switch } from "solid-
 import { durableModeSettled, useDurableMode } from "../api/durable-mode";
 import { FrameView, type FrameControls } from "../components/chat/FrameView";
 import { impersonationStatus } from "../components/ImpersonationBanner";
+import { ItemTitle } from "../components/ItemTitle";
 import { PageToolbar } from "../components/PageToolbar";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
-import { Icon, iconName, type IconName } from "../components/ui/Icon";
+import { iconName, type IconName } from "../components/ui/Icon";
 import { capabilities } from "../lib/capabilities";
 import { buildTitle } from "../lib/document-title";
-import { answeredExtensions, awayGateways, extensionAnswers, extensionItemHref, extensionReadFailed, readExtensionItems, watchExtensionItems, type AnsweredExtension } from "../lib/extension-items";
+import { answeredExtensions, extensionAnswers, extensionItemHref, extensionMissedRead, extensionReadFailed, readExtensionItems, watchExtensionItems, type AnsweredExtension } from "../lib/extension-items";
 import { decodeRouteParam } from "../lib/path";
 import { putAtTopOfGroup, sidebarArrangement } from "../lib/sidebar-arrangement";
 import { showToast } from "../lib/toast";
@@ -79,9 +80,7 @@ function ItemPage() {
   const page = createMemo((previous: Page | undefined): Page | undefined => {
     const next = answered();
     if (next || previous?.address !== address()) return next;
-    const missed = (previous.gateway !== undefined && awayGateways().includes(previous.gateway)) ||
-      extensionAnswers()?.some((entry) => entry.gateway === previous.gateway && entry.id === previous.extension && entry.status === "unavailable");
-    return missed ? previous : undefined;
+    return extensionMissedRead({ gateway: previous.gateway, id: previous.extension }) ? previous : undefined;
   });
 
   createEffect(() => {
@@ -130,13 +129,11 @@ function ItemPage() {
     <Show when={page()}>{(shown) =>
       <PageToolbar>
         <div class="item-toolbar">
-          <span class="item-tile" aria-hidden="true"><Icon name={shown().icon} /></span>
-          <h1>{shown().title}</h1>
-          <Show when={shown().gateway}>{(host) => <>
-            <span class="item-gateway">{"@" + host()}</span>
+          <ItemTitle icon={shown().icon} title={shown().title} gateway={shown().gateway} />
+          <Show when={shown().gateway}>
             <Button variant="ghost" class="item-reload" icon="rotate-cw" aria-label="Reload" title="Reload"
               disabled={controls.loading()} onClick={controls.reload}>{null}</Button>
-          </>}</Show>
+          </Show>
         </div>
       </PageToolbar>
     }</Show>

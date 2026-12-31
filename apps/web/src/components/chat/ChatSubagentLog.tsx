@@ -6,7 +6,7 @@ import { fetchChatSubagentLogs } from "../../api/subagents";
 import { SubagentLogEntries } from "../SubagentLogEntries";
 import type { ChatSubagents } from "./chat-subagents";
 
-export function ChatSubagentLog(props: { chat: ChatSubagents; run: SubagentRun }) {
+export function ChatSubagentLog(props: { chat: ChatSubagents; run: SubagentRun; workers?: boolean }) {
   const [events, setEvents] = createSignal<SubagentLogEvent[]>();
   const [failed, setFailed] = createSignal(false);
   const lifetime = new AbortController();
@@ -52,7 +52,7 @@ export function ChatSubagentLog(props: { chat: ChatSubagents; run: SubagentRun }
       </button>
     </header>
     <div class="panel-surface-body subagent-log-entries">
-      <Show when={failed()}><div class="feed-subagent-error" role="alert">Couldn’t load the subagent log.</div></Show>
+      <Show when={failed()}><div class="feed-subagent-error" role="alert">Couldn’t load the {props.workers ? "worker" : "subagent"} log.</div></Show>
       <Show when={events()?.length} fallback={<Show when={!failed()}>
         <p role="status">{events() ? "No log entries yet." : "Loading log…"}</p>
       </Show>}>

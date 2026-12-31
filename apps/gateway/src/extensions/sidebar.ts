@@ -102,6 +102,11 @@ function checkAnswer(id: string, name: string, gateway: string, answer: unknown)
     drop("an item with a wrong agent", { agentId: thread.agentId });
     return [];
   }
+  /** A wrong path of a panel drops the panel only. */
+  function withCheckedPanel(item: Item): Item {
+    const { thread } = item;
+    return thread?.panel && !inPages(thread.panel) ? { ...item, thread: { ...thread, panel: undefined } } : item;
+  }
   const declared = new Set(types.map((type) => type.id));
   const seen = new Set<string>();
   return {
@@ -110,6 +115,7 @@ function checkAnswer(id: string, name: string, gateway: string, answer: unknown)
     items: items.filter(opensOne)
       .filter(({ path }) => path === undefined || inPages({ path }))
       .flatMap(named)
+      .map(withCheckedPanel)
       .filter(({ type }) => declared.has(type) || drop("an item of an unknown type", { type }))
       .map((item) => ({ ...item, key: itemKey(gateway, id, item.type, item.id) }))
       .filter(({ key }) => (!seen.has(key) && !!seen.add(key)) || drop("a repeated item", { key })),

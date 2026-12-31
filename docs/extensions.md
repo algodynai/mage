@@ -475,8 +475,20 @@ thread?: {
   agentId: string;
   id: string;    // the ID from createPrivateThread
   role?: string; // what the agent is in this chat, for example "Lead". Default: the name of the agent.
+  panel?: { name: string; icon: string; path: string }; // a page of your extension beside the chat
 }
 ```
+
+The chat of the item is the page of the item: its header has the icon of the
+type, the title, the gateway and the agent, and the agent's own tabs and panels
+are not there. See [web UI](web-ui.md#chat-of-an-item).
+
+`panel` adds one button that opens your page beside the chat, or over it on a
+phone. `path` follows the rules for the `path` of an item. With a wrong path,
+Mage drops only the panel and logs a warning. The page runs in the same
+[frame](#pages-in-the-frame) as an item page, but Mage ignores its messages.
+The page loads again only for a new path or gateway. An older local gateway drops
+`panel` from the items of a linked gateway.
 
 Do not give `lastMessage`, `activityAt`, `unread` or `working`. Mage fills them
 in and replaces your values:

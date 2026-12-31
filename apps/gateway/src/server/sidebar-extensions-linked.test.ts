@@ -395,3 +395,26 @@ it("lists hiddenFromSidebar only for an agent that has it, local or linked", asy
     await gateway.close();
   }
 }, 20_000);
+
+// ALG-1278: the panel of a linked thread item passes the same check as its path.
+it("passes the panel of a linked thread item, and drops only a panel that the proxy does not accept", async () => {
+  const gateway = await startDurableTestGateway({ fixtureExtensions: [garden()] });
+  const row = (id: string, path: string) => ({
+    type: "bed", id, title: id, thread: { agentId: "lead", id: "t-" + id, panel: { name: "Board", icon: "square-kanban", path } },
+  });
+  const studio = await link("studio", items(() => ({ extensions: [theirs(
+    row("good", "/x/garden/board"), row("away", "/x/shed/board"), row("long", "/x/garden/" + "a".repeat(2048)),
+  )] })));
+  try {
+    const { linked } = await (await gateway.request("local", read)).json();
+    expect(linked[0].extensions[0].items.map(({ id, thread }: { id: string; thread: { agentId: string; panel?: unknown } }) =>
+      [id, thread.agentId, thread.panel])).toEqual([
+      ["good", "lead@studio", { name: "Board", icon: "square-kanban", path: "/x/garden/board" }],
+      ["away", "lead@studio", undefined],
+      ["long", "lead@studio", undefined],
+    ]);
+  } finally {
+    studio.close();
+    await gateway.close();
+  }
+}, 20_000);

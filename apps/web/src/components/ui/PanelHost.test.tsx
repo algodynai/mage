@@ -124,3 +124,69 @@ it.each([false, true])("shows a back button for a nested view and goes back befo
     expect(queryByRole(root, "region", { name: "Extensions" })).toBeNull();
   } finally { dispose(); root.remove(); }
 });
+
+it.each([false, true])("opens a quiet panel only from the page, without a button or a key, phone %s", (phone) => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const [full, setFull] = createSignal(false);
+  const device: PanelDefinition = { id: "device", label: "Device access", title: () => "Device access", icon: () => null,
+    content: () => "Ask every time", quiet: true, warningLabel: () => full() ? "Full access" : undefined };
+  const board: PanelDefinition = { id: "board", label: "Board", title: () => "Board", icon: () => null, content: () => "Three cards",
+    named: true, bare: true };
+  let host!: ReturnType<typeof createPanelHost>;
+  const dispose = render(() => {
+    host = createPanelHost(() => [device, board]);
+    return <><PanelButtons host={host} phone={phone} /><PanelSurface host={host} phone={phone} /></>;
+  }, root);
+  const view = within(root);
+  try {
+    expect(view.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Board"]);
+    if (!phone) expect(view.getByRole("button", { name: "Board" }).textContent).toBe("Board");
+    fireEvent.keyDown(window, { key: ".", metaKey: true });
+    expect(view.getByRole("region", { name: "Board" })).toBeTruthy();
+    if (phone) {
+      expect(view.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Board"]);
+      expect(view.getByRole("button", { name: "Close panel" })).toBeTruthy();
+    } else {
+      expect(view.queryByRole("heading")).toBeNull();
+      expect(view.queryByRole("button", { name: "Close panel" })).toBeNull();
+    }
+    fireEvent.keyDown(window, { key: ".", metaKey: true });
+    expect(view.queryByRole("region")).toBeNull();
+    host.open("device");
+    expect(view.getByRole("region", { name: "Device access" })).toBeTruthy();
+    expect(view.queryByRole("tab")).toBeNull();
+    expect(view.getByRole("heading", { name: "Device access" })).toBeTruthy();
+    // The last open panel was quiet, so the key does not bring it back.
+    fireEvent.keyDown(window, { key: ".", metaKey: true });
+    fireEvent.keyDown(window, { key: ".", metaKey: true });
+    expect(view.getByRole("region", { name: "Board" })).toBeTruthy();
+    setFull(true);
+    if (!phone) expect(view.getByRole("button", { name: "Device access, Full access" })).toBeTruthy();
+  } finally { dispose(); root.remove(); }
+});
+
+it("opens the named panel from the phone button while a quiet panel is open", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const device: PanelDefinition = { id: "device", label: "Device access", title: () => "Device access", icon: () => null,
+    content: () => "Ask every time", quiet: true };
+  const board: PanelDefinition = { id: "board", label: "Board", title: () => "Board", icon: () => null, content: () => "Three cards",
+    named: true };
+  let host!: ReturnType<typeof createPanelHost>;
+  const dispose = render(() => {
+    host = createPanelHost(() => [device, board]);
+    return <><PanelButtons host={host} phone /><PanelSurface host={host} phone /></>;
+  }, root);
+  const view = within(root);
+  try {
+    host.open("device");
+    const button = view.getByRole("button", { name: "Board" });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    button.click();
+    expect(view.getByRole("region", { name: "Board" })).toBeTruthy();
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    button.click();
+    expect(view.queryByRole("region")).toBeNull();
+  } finally { dispose(); root.remove(); }
+});

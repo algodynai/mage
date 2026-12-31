@@ -21,6 +21,7 @@ type Props = {
   renderHeader?: (controls: FrameControls) => JSX.Element;
   /** A message that the window of this frame sends. Its origin is opaque, so the window is the check. */
   onMessage?: (data: unknown) => void;
+  errorReload?: boolean;
 };
 
 export function RemoteExtensionFrameView(props: Props) {
@@ -99,6 +100,9 @@ export function RemoteExtensionFrameView(props: Props) {
       </Show>
       <Show when={error()}>
         <p class="frame-view-error" role="status">{error()}</p>
+        <Show when={props.errorReload}>
+          <Button size="sm" icon="rotate-cw" class="frame-view-reload" onClick={reload}>Reload</Button>
+        </Show>
       </Show>
       <Show when={!loaded() && !error()}>
         <p class="frame-view-notice" role="status">Loading view…</p>

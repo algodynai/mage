@@ -169,6 +169,17 @@ With Natural conversations on, [items of extensions](extensions.md#sidebar-items
 
 A click opens `/items/<extension>/<type>/<id>`: the page of the item in the main area. An entry opens `/items/new?entry=<page path>&group=<group ID>`, with the group only from **Add**. For a linked gateway, the addresses are `/items/<gateway>/<extension>/<type>/<id>` and `/items/new?entry=<page path>&gateway=<name>`. The header of a linked page has the gateway name and **Reload**, for a page that expired or did not load. An item or entry that the gateway does not list shows "This item is not available". An open page stays when its extension or its gateway misses one read. While an extension does not answer, or you have linked items or a linked gateway that does not answer, Mage reads again every 15 seconds. It hides the items that do not answer. They come back to their old places.
 
+### Chat of an item
+
+A chat whose agent and thread are those of an [item that opens a thread](extensions.md#items-that-open-a-thread) is the page of that item.
+
+- The header has the icon of the item, its name, `@gateway` for a linked one and `Led by <agent>`. The browser tab has the name. There are no thread tabs, thread menu or agent panels.
+- Each reply has the avatar and the `role` of the item, or else the name of the agent. It shows again above text that follows worker rows. The message box says `Message the Lead…`.
+- Subagents are called workers in the strip, the rows and the reports.
+- A `panel` of the item has one button. The panel starts closed, is about 384 px wide on the desktop with no title row, and covers the chat on a phone. Device access and Agent Conversations open only from their cards and rows; the "Full access" warning button stays.
+- On a phone the header has a back arrow to `/` and a More menu with Device access and Reply sound.
+- On a direct link, the header and transcript wait until the thread list has the thread or the items answer. When the items cannot be read, the page is the thread page of the agent until a later read has the item. A page stays while its gateway or extension misses a read.
+
 ### Show threads as tabs
 
 **Show threads as tabs** is in Settings > General, under **Natural conversations**. It shows only with Natural conversations on, and it is on by default. The gateway saves it for each person. Another open browser gets a change after a reload.

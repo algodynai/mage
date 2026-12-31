@@ -2,7 +2,9 @@ import { createEffect, createUniqueId, For, onCleanup, Show, createSignal } from
 import { ThreadWorking } from "./ThreadWorking";
 import { subagentElapsed, type ChatSubagents } from "./chat-subagents";
 
-export function SubagentRunningStrip(props: { chat: ChatSubagents; onShow: (toolCallId: string) => void }) {
+export function SubagentRunningStrip(props: { chat: ChatSubagents; onShow: (toolCallId: string) => void;
+  /** The page of an item calls them workers. */
+  workers?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const runs = () => props.chat.background();
   const single = () => runs().length === 1 ? runs()[0] : undefined;
@@ -40,7 +42,10 @@ export function SubagentRunningStrip(props: { chat: ChatSubagents; onShow: (tool
   return <Show when={runs().length}>
     <div ref={wrap} class="subagent-strip-wrap">
       <div class="subagent-strip">
-        <Show when={single()} fallback={<span><b>{runs().length} subagents</b> running</span>}>{(run) => <>
+        <Show when={!props.workers && single()} fallback={<>
+          <Show when={props.workers}><ThreadWorking decorative /></Show>
+          <span><b>{runs().length} {props.workers ? "worker" : "subagent"}{runs().length === 1 ? "" : "s"}</b> running</span>
+        </>}>{(run) => <>
           <span class="subagent-strip-label"><b>{run().label}</b> running</span>
           <span class="subagent-elapsed">{elapsed(run().startedAt)}</span>
         </>}</Show>
@@ -53,7 +58,7 @@ export function SubagentRunningStrip(props: { chat: ChatSubagents; onShow: (tool
           }}>{open() ? "Hide" : "Show"}</button>
       </div>
       <Show when={open()}>
-        <div id={popover} class="subagent-strip-popover" role="dialog" aria-label="Running subagents">
+        <div id={popover} class="subagent-strip-popover" role="dialog" aria-label={props.workers ? "Running workers" : "Running subagents"}>
           <ul><For each={runs()}>{(run) =>
             <li><button type="button" class="subagent-strip-run" onClick={() => run.toolCallId && show(run.toolCallId)}>
               <ThreadWorking decorative /><b>{run.label}</b>{" "}

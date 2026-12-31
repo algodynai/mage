@@ -1,1 +1,1 @@
-export const retiredExtensionIds = ["board", "projects", "threadit"] as const;
+export const retiredExtensionIds = ["board", "threadit"] as const;

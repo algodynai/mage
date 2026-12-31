@@ -13,7 +13,7 @@ import type { createModelAccess } from "../desktop/model-access.js";
 import { writeJsonAtomic } from "../util/atomic-write.js";
 
 import { agentIdFromName } from "@mage/shared/ribbon-avatar";
-import { AgentManagementError, creatorFile, avatarChoiceSchema, isReservedText, matchesModelChoice, modelChoiceSchema, modelSelection, readAgentOwner, stageAvatar, withAgentsLock, writeAvatarState, type UploadedAvatar } from "./files.js";
+import { AgentManagementError, creatorFile, avatarChoiceSchema, isReservedText, matchesModelChoice, modelChoiceSchema, modelSelection, readAgentOwner, stageAvatar, withAgentsLock, writeAvatarState, type ModelChoice, type UploadedAvatar } from "./files.js";
 import { trashedAgentIds } from "./trash.js";
 
 const bodySchema = z.object({
@@ -118,8 +118,8 @@ async function appendDiscoveryRule(rule: string) {
   };
 }
 
-async function pickSlug(parent: string, name: string, reserved: string[], access?: CreateAccess): Promise<string> {
-  const base = agentIdFromName(name);
+async function pickSlug(parent: string, name: string, reserved: string[], access?: CreateAccess, exactId?: string): Promise<string> {
+  const base = exactId ?? agentIdFromName(name);
   const config = loadConfig(getConfigPath());
   const taken = new Set([
     ...(await fs.readdir(parent)).map((entry) => entry.toLowerCase()),
@@ -132,6 +132,7 @@ async function pickSlug(parent: string, name: string, reserved: string[], access
     const slug = i === 1 ? base : `${base}-${i}`;
     if (!slugPattern.test(slug)) throw new Error("The agent ID is invalid.");
     if (!taken.has(slug) && !access?.hasRow(slug)) return slug;
+    if (exactId) throw new AgentCreateError("agent_id_used");
   }
 }
 
@@ -225,11 +226,13 @@ type CreateOptions = {
   onboarding?: boolean;
   upload?: UploadedAvatar;
   access?: CreateAccess;
+  /** Use exactly this ID, and fail when it is not free. */
+  id?: string;
 };
 
 export function createAgentWriter(
   home: string,
-  listModels: ReturnType<typeof createModelAccess>["listModels"],
+  listModels: (options: Parameters<ReturnType<typeof createModelAccess>["listModels"]>[0]) => Promise<ModelChoice[]>,
   writeInstructions: ReturnType<typeof createInstructionWriter>,
 ) {
   const parent = path.join(home, "agents");
@@ -241,7 +244,8 @@ export function createAgentWriter(
     if ([body.name, body.role, body.purpose].some(isReservedText)) throw new AgentCreateError("reserved_prefix");
     try {
       const find = (custom?: CustomFolder) => {
-        if (!custom) return findRequest(parent, body.requestId, options);
+        // With an exact ID, only that agent counts as an earlier result of this request.
+        if (!custom) return options.id ? readRequest(path.join(parent, options.id), body.requestId, options) : findRequest(parent, body.requestId, options);
         const hasFile = (name: string) => custom.entries.some((entry) => entry.name === name && entry.isFile());
         if (hasFile(markerFile) && hasFile(creatorFile)) return readRequest(custom.finalDir, body.requestId, options);
       };
@@ -266,7 +270,7 @@ export function createAgentWriter(
         if (found) return { agent: await recoverAgent(target?.finalDir ?? path.join(parent, found.id), found, false), status: 200 } as const;
         const reserved = (await trashedAgentIds(home)).map((id) => id.toLowerCase());
         if (target) await checkCustomFolder(target, reserved, options.access);
-        const id = target?.id ?? await pickSlug(parent, body.name, reserved, options.access);
+        const id = target?.id ?? await pickSlug(parent, body.name, reserved, options.access, options.id);
         const finalDir = target?.finalDir ?? path.join(parent, id);
         const stagingDir = path.join(home, "run", `.desktop-agent-${randomUUID()}`);
         if (!isAgentActive(id)) throw new AgentCreateError("discovery_refused");

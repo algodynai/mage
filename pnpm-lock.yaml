@@ -236,6 +236,9 @@ importers:
       '@mage/extension-orchestrator':
         specifier: workspace:*
         version: link:../../packages/extensions/orchestrator
+      '@mage/extension-projects':
+        specifier: workspace:*
+        version: link:../../packages/extensions/projects
       '@mage/extension-scheduler':
         specifier: workspace:*
         version: link:../../packages/extensions/scheduler
@@ -584,6 +587,18 @@ importers:
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
+
+  packages/extensions/projects:
+    dependencies:
+      '@mage/extension-multi-user':
+        specifier: workspace:*
+        version: link:../multi-user
+      '@mage/shared':
+        specifier: workspace:*
+        version: link:../../shared
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
 
   packages/extensions/scheduler:
     dependencies:

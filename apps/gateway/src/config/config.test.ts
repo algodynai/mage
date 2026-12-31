@@ -47,9 +47,9 @@ describe("config validation", () => {
       const { resolveStartupConfig } = await import("./validate.js");
       const resolved = await resolveStartupConfig(loadConfig());
 
-      expect(resolved.extensions).toEqual({ scheduler: { enabled: false } });
+      expect(resolved.extensions).toEqual({ projects: { root: "old-project-root" }, scheduler: { enabled: false } });
       expect(resolved.agents[0]?.extensions).not.toHaveProperty("threadit");
-      expect(warn.mock.calls).toEqual([["[config] Ignoring retired extensions: board, projects, threadit"]]);
+      expect(warn.mock.calls).toEqual([["[config] Ignoring retired extensions: board, threadit"]]);
       expect(await fs.readFile(configPath, "utf8")).toBe(original);
       expect(await fs.readFile(agentPath, "utf8")).toContain("$env:RETIRED_AGENT_TOKEN");
     } finally {

@@ -20,6 +20,7 @@
     { "path": "../../packages/extensions/mattermost" },
     { "path": "../../packages/extensions/webhooks" },
     { "path": "../../packages/extensions/orchestrator" },
-    { "path": "../../packages/extensions/subagents" }
+    { "path": "../../packages/extensions/subagents" },
+    { "path": "../../packages/extensions/projects" }
   ]
 }

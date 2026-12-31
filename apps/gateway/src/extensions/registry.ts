@@ -243,6 +243,15 @@ const EXTENSION_REGISTRY: Record<string, ExtensionRegistration> = {
       "/api/agents/:id/subagents/:runId/interrupt",
     ],
   },
+  projects: {
+    load: () =>
+      import("@mage/extension-projects").then(
+        (module) => module.projectsExtension
+      ),
+    // Only an explicit `true`: a block of the older Projects feature does not turn it on.
+    getConfig: (config) => getRootExtensionConfig(config, "projects")?.enabled === true ? config.extensions?.projects : undefined,
+    routePrefixes: [],
+  },
   orchestrator: builtInExtension(
     "@mage/extension-orchestrator",
     "orchestratorExtension",
@@ -414,6 +423,17 @@ export function assertOutsideExtensionMutation(): void {
   if (mutation && mutationOwner.getStore() === mutation) {
     throw new Error("Cannot change config during an extension operation from the same call.");
   }
+}
+
+/**
+ * Run a task that reloads the config after the current extension operation ends. The task leaves the
+ * async context of that operation, so a caller inside it must not await the task.
+ */
+export function afterExtensionMutation<T>(run: () => Promise<T>): Promise<T> {
+  return mutationOwner.exit(async () => {
+    while (mutation) await mutation.done.catch(() => undefined);
+    return run();
+  });
 }
 
 export async function withExtensionMutation<T>(run: () => Promise<T>, wait = false): Promise<T> {

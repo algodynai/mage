@@ -9,8 +9,11 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ## [Unreleased]
 
+**Upgrade (Projects):** `extensions.projects` belonged to a removed feature and was ignored. A leftover block with `enabled: true` now turns the new Projects feature on. Remove the block if you do not want it.
+
 ### Added
 
+- Projects: set `extensions.projects.enabled: true`, then ask an agent in a chat for a project. A lead (by default the new agent **Project Lead**) works in its own thread, knows the goal, folder and standing rules, and starts workers in the folder. It needs Natural conversations. On a multi-user gateway only admins can use it. See [Projects](packages/extensions/projects/README.md).
 - Extensions can create a private thread for a person and read its history in pages. They can mark it hidden: it is then in no list, and it opens by ID for its owner. See [Private threads](docs/extensions.md#private-threads).
 
 ## v0.35.0 — Unified sidebar and improved Open Loops

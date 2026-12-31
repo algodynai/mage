@@ -24,6 +24,7 @@
     "@mage/extension-orchestrator": "workspace:*",
     "@mage/extension-scheduler": "workspace:*",
     "@mage/extension-slack": "workspace:*",
+    "@mage/extension-projects": "workspace:*",
     "@mage/extension-subagents": "workspace:*",
     "@mage/extension-telegram": "workspace:*",
     "@mage/extension-webhooks": "workspace:*",

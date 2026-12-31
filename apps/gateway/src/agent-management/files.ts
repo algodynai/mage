@@ -18,7 +18,7 @@ export const modelChoiceSchema = z.object({
   source: ModelSourceSchema.optional(),
   runtime: z.string().min(1).optional(),
 }).strict();
-type ModelChoice = z.infer<typeof modelChoiceSchema>;
+export type ModelChoice = z.infer<typeof modelChoiceSchema>;
 export function matchesModelChoice(row: ModelChoice, choice: ModelChoice) {
   return row.provider === choice.provider && row.model === choice.model && row.runtime === choice.runtime
     && (!choice.source || row.source === choice.source);

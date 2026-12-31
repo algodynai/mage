@@ -447,6 +447,8 @@ The default notify surface, `all`, sends to every surface with an ID on the chan
 
 Root `extensions.<id>` configures and loads extension. Tool-style extensions additionally require agent `extensions.<id>` opt-in unless documented otherwise.
 
+`"projects": { "enabled": true }` turns on [Projects](../packages/extensions/projects/README.md). Only an explicit `true` loads it, and a config reload applies it. No agent opt-in is needed; `extensions.projects.enabled: false` in `agent.yaml` turns it off for that agent. Project data is in `$MAGE_HOME/extensions/projects/`.
+
 ```json
 {
   "extensions": {

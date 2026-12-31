@@ -119,11 +119,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// The row ages count from `now`: a slow run must not add a minute to them.
+function atNow() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+}
+
 // The circle of a row has a name and no text.
 const rows = (section: HTMLElement) =>
   within(section).getAllByRole("button").map((button) => button.textContent).filter(Boolean);
 
 it("lists the new replies, the working agents and the quiet threads, from a rail entry above Chats", async () => {
+  atNow();
   routes();
   const page = start();
   await page.findByText("No agent is waiting for you.");
@@ -172,6 +179,7 @@ const listRead = () => window.dispatchEvent(new Event("room-activity"));
 const agentMarks = () => writes.filter((call) => call.url === "/api/me/agent-read").map((call) => call.body);
 
 it("opens a reply row in place, marks only that conversation and keeps the row until it closes", async () => {
+  atNow();
   exchanges["i-main"] = exchange("Twelve crates:\n\n- pears", main.at);
   routes();
   const page = start();
@@ -392,6 +400,7 @@ it("says that question detection is off, below the count of new replies", async 
 });
 
 it("shows the question while its exchange loads and after, marks it and keeps the row after it closes", async () => {
+  atNow();
   atMonday();
   const asked = question(1, 12 * min);
   items = [asked];
@@ -2261,6 +2270,7 @@ it.each([
   "Order 7, 12 minutes ago", "Open Order 7", "Mark handled"],
   ["a room item", { ...roomReply }, "OrchardCrate sizes, 1 hour ago", "Open thread", "Close thread"],
 ])("opens %s full screen with its head, link and close word", async (_name, item, head, link, closeName) => {
+  atNow();
   atPhone();
   items = [item];
   routes();
@@ -2397,6 +2407,7 @@ function linked(items: unknown[]) {
 }
 
 it("shows linked and local items in one order, also with equal raw IDs", async () => {
+  atNow();
   items = [localQuestion, main, roomReply, run, quiet];
   linked([farQuestion, farReply, farRun, farQuiet]);
   const page = start();

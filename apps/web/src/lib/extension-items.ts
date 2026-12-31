@@ -22,6 +22,8 @@ export type ExtensionItem = {
   activityAt?: number;
   unread?: boolean;
   working?: boolean;
+  /** The text of a question that waits for the person. */
+  question?: string;
   /** When the newest finished reply of the thread started and ended. */
   reply?: { startedAt: number; finishedAt: number };
   canRename?: boolean;

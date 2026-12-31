@@ -308,6 +308,17 @@ describe("the page of a linked item", () => {
     expect(location.pathname).toBe("/items/Mac-Studio/pantry/jar/figs");
   });
 
+  it("does nothing for the two messages of a panel page", async () => {
+    giveBoth([pantry()], studio());
+    const { view, framed, post } = await mount(path);
+    await framed(viewOf(1, "/x/pantry/jar/plum"));
+    post({ type: "mage:open-log", run: "run-1", item: { type: "jar", id: "figs" } });
+    post({ type: "mage:answer", item: { type: "jar", id: "figs" } });
+    await settle();
+    expect(location.pathname).toBe(path);
+    expect(view.queryByText("This log is not available.")).toBeNull();
+  });
+
   it("replaces the entry page of a gateway with a created item, first in the group", async () => {
     giveBoth([pantry()], studio([{ ...jar("figs", "Studio figs"), key: "ext/Mac-Studio/pantry/jar/figs" }]));
     history.pushState(null, "", path);

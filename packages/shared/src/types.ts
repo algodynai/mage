@@ -1918,6 +1918,8 @@ export const ExtensionSidebarSchema = z.object({
     activityAt: z.number().finite().optional(),
     unread: z.boolean().optional(),
     working: z.boolean().optional(),
+    /** The text of a question that waits for the person. A panel button of the item has a dot then. */
+    question: z.string().optional(),
     canRename: z.boolean().optional(),
     /** `confirm` is the question text. Without it, the action runs at once. */
     actions: z.array(z.object({ id: sidebarId, name: z.string(), icon: z.string().optional(), confirm: z.string().optional() })).optional(),

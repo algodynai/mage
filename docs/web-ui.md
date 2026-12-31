@@ -177,6 +177,9 @@ A chat whose agent and thread are those of an [item that opens a thread](extensi
 - Each reply has the avatar and the `role` of the item, or else the name of the agent. It shows again above text that follows worker rows. The message box says `Message the Lead…`.
 - Subagents are called workers in the strip, the rows and the reports.
 - A `panel` of the item has one button. The panel starts closed, is about 384 px wide on the desktop with no title row, and covers the chat on a phone. Device access and Agent Conversations open only from their cards and rows; the "Full access" warning button stays.
+- The panel button has a dot while the item has a `question`. The desktop tooltip shows the text.
+- On a phone the page of the panel draws the only row, and Mage puts the close button at its right end.
+- The page can [open the log of a worker or send you to the message box](extensions.md#messages-of-a-panel-page).
 - On a phone the header has a back arrow to `/` and a More menu with Device access and Reply sound.
 - On a direct link, the header and transcript wait until the thread list has the thread or the items answer. When the items cannot be read, the page is the thread page of the agent until a later read has the item. A page stays while its gateway or extension misses a read.
 

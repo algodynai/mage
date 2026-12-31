@@ -12,6 +12,8 @@ export type PanelDefinition = {
   warningLabel?: () => string | undefined;
   detail?: () => string | undefined;
   attention?: () => string | undefined;
+  /** A question that waits for the person. The button has an accent dot, and the desktop tooltip shows the text. */
+  question?: () => string | undefined;
   dirty?: () => boolean;
   /** A nested view of the panel: the header shows a way back in place of the title, and Escape runs it. */
   back?: () => { label: string; run: () => void } | undefined;
@@ -31,6 +33,7 @@ export type PanelDefinition = {
   content: () => JSX.Element;
 };
 
+const needsAttention = (panel: PanelDefinition) => !!(panel.question?.() || panel.attention?.());
 const lastUsedPanels = new Map<string, string>();
 
 export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, sessionKey?: string) {
@@ -121,24 +124,28 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
     isOpen: (id: string) => active()?.id === id,
     toggle: (id: string, trigger?: HTMLElement) => active()?.id === id ? close() : open(id, trigger),
     closeFromSurface: () => close(() => { if (opener?.isConnected) opener.focus(); }),
-    anyAttention: () => tools().some((panel) => !!panel.attention?.()),
+    anyAttention: () => tools().some(needsAttention),
+    anyQuestion: () => tools().some((panel) => !!panel.question?.()),
   };
 }
 
 type PanelHost = ReturnType<typeof createPanelHost>;
+function AttentionDot(props: { shown: boolean; question: boolean }) {
+  return <Show when={props.shown}><span class="panel-attention" classList={{ "panel-attention-question": props.question }} aria-hidden="true" /></Show>;
+}
 const attentionLabel = (label: string, attention: boolean) => attention ? label + ", needs attention" : label;
 
 export function PanelButtons(props: { host: PanelHost; phone?: boolean; leading?: boolean }) {
   return <Show when={props.phone} fallback={
-    <For each={props.host.panels().filter((panel) => !!panel.leading === !!props.leading && (!panel.quiet || !!panel.warningLabel?.()))}>{(panel) => <Tooltip label={panel.label} detail={panel.detail?.()} warning={panel.attention?.()} placement="bottom">
+    <For each={props.host.panels().filter((panel) => !!panel.leading === !!props.leading && (!panel.quiet || !!panel.warningLabel?.()))}>{(panel) => <Tooltip label={panel.label} detail={panel.question?.() || panel.detail?.()} warning={panel.attention?.()} placement="bottom">
       <button type="button" class="chat-toolbar-button panel-tool-button"
         classList={{ "panel-tool-leading": panel.leading, "panel-tool-warning": !!panel.warningLabel?.(), "panel-tool-named": panel.named }}
-        aria-label={attentionLabel([panel.label, panel.warningLabel?.()].filter(Boolean).join(", "), !!panel.attention?.())} aria-pressed={props.host.isOpen(panel.id)}
+        aria-label={attentionLabel([panel.label, panel.warningLabel?.()].filter(Boolean).join(", "), needsAttention(panel))} aria-pressed={props.host.isOpen(panel.id)}
         onClick={(event) => props.host.toggle(panel.id, event.currentTarget)}>
         {panel.icon()}
         <Show when={panel.named}><span>{panel.label}</span></Show>
         <Show when={panel.warningLabel?.()}>{(label) => <span>{label()}</span>}</Show>
-        <Show when={panel.attention?.()}><span class="panel-attention" aria-hidden="true" /></Show>
+        <AttentionDot shown={needsAttention(panel)} question={!!panel.question?.()} />
       </button>
     </Tooltip>}</For>
   }>
@@ -146,7 +153,7 @@ export function PanelButtons(props: { host: PanelHost; phone?: boolean; leading?
       <button type="button" class="chat-toolbar-button panel-tool-button" aria-label={attentionLabel(props.host.toolsLabel(), props.host.anyAttention())}
         aria-pressed={props.host.toolsPressed()} onClick={(event) => props.host.toggleTools(event.currentTarget)}>
         <Icon name="panel-right" aria-hidden="true" />
-        <Show when={props.host.anyAttention()}><span class="panel-attention" aria-hidden="true" /></Show>
+        <AttentionDot shown={props.host.anyAttention()} question={props.host.anyQuestion()} />
       </button>
     </Show>
   </Show>;
@@ -160,15 +167,21 @@ function BackButton(props: { label: string; onClick: () => void }) {
 
 export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
   const id = createUniqueId();
+  const tabbed = (panel: PanelDefinition) => props.phone && !panel.quiet && !panel.bare;
+  const closeButton = (floating?: boolean) => <button type="button" class="chat-toolbar-button" classList={{ "panel-surface-close": floating }}
+    aria-label="Close panel" onClick={props.host.closeFromSurface}>
+    <Icon name="x" aria-hidden="true" />
+  </button>;
   return <Show when={props.host.active()}>{(panel) =>
-    <section class="panel-surface" aria-label={panel().label} onKeyDown={(event) => {
+    <section class="panel-surface" classList={{ "panel-surface-page-row": props.phone && panel().bare }} aria-label={panel().label} onKeyDown={(event) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
       if (panel().back?.()) props.host.back();
       else props.host.closeFromSurface();
     }}>
-      <Show when={props.phone || !panel().bare}>
+      {/* A bare page on a phone draws the only row, and keeps its right end free for the close button. */}
+      <Show when={!panel().bare} fallback={<Show when={props.phone}>{closeButton(true)}</Show>}>
       <header class="panel-surface-header">
         <Show when={props.phone && !panel().quiet} fallback={
           <Show when={panel().back?.()} fallback={<h2>{panel().title()}</h2>}>
@@ -192,17 +205,15 @@ export function PanelSurface(props: { host: PanelHost; phone: boolean }) {
               onClick={() => props.host.open(tab.id)}>{tab.label}</button>}</For>
           </div>
         </Show>
-        <button type="button" class="chat-toolbar-button" aria-label="Close panel" onClick={props.host.closeFromSurface}>
-          <Icon name="x" aria-hidden="true" />
-        </button>
+        {closeButton()}
       </header>
       </Show>
       <Show when={props.phone && panel().back?.()}>
         {(way) => <div class="panel-surface-back-row"><BackButton label={way().label} onClick={props.host.back} /></div>}
       </Show>
       <div class="panel-surface-body" classList={{ "panel-surface-home-body": panel().homeTab, "panel-surface-bare-body": panel().bare }} id={id}
-        role={props.phone && !panel().quiet ? "tabpanel" : undefined}
-        aria-labelledby={props.phone && !panel().quiet ? id + "-" + panel().id : undefined}><Show when={panel()} keyed>{(active) => active.content()}</Show></div>
+        role={tabbed(panel()) ? "tabpanel" : undefined}
+        aria-labelledby={tabbed(panel()) ? id + "-" + panel().id : undefined}><Show when={panel()} keyed>{(active) => active.content()}</Show></div>
     </section>
   }</Show>;
 }

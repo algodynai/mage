@@ -33,31 +33,45 @@ export function createChatSubagents(agentId: string, conversation: string, showR
     const run = byCall().get(call.id);
     return run ? subagentIsRunning(run) : call.running;
   })));
-  let fetching = false;
-  let queued = false;
+  let reading: Promise<boolean> | undefined;
+  let next: Promise<boolean> | undefined;
+  let askNext = false;
 
-  async function refresh() {
-    if (lifetime.signal.aborted || disabled()) return;
-    if (fetching) {
-      queued = true;
-      return;
+  /**
+   * One read at a time. It resolves after a read that starts after the call, with false when that read failed.
+   * A failed read keeps the last list. After subagents are off, only a call with `ask` reads again.
+   */
+  function refresh(ask = false): Promise<boolean> {
+    if (lifetime.signal.aborted || (disabled() && !ask)) return Promise.resolve(false);
+    if (reading) {
+      askNext ||= ask;
+      return next ??= reading.then(() => {
+        const asked = askNext;
+        next = undefined;
+        askNext = false;
+        return refresh(asked);
+      });
     }
-    fetching = true;
+    return reading = read().finally(() => { reading = undefined; });
+  }
+
+  /** A run of this chat. A run that the list does not have yet needs one more read, which must not fail. */
+  async function find(id: string) {
+    if (byId().has(id) || await refresh(true)) return byId().get(id);
+  }
+
+  async function read() {
     try {
       const result = await fetchChatSubagents(agentId, conversation, AbortSignal.any([
         lifetime.signal, AbortSignal.timeout(4500),
       ]));
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted) return false;
       setDisabled(result === null);
       setRuns(result?.items ?? []);
+      return true;
     } catch {
       // Keep the last snapshot while the gateway reconnects.
-    } finally {
-      fetching = false;
-      if (queued) {
-        queued = false;
-        void refresh();
-      }
+      return false;
     }
   }
 
@@ -72,7 +86,7 @@ export function createChatSubagents(agentId: string, conversation: string, showR
   onCleanup(() => lifetime.abort());
 
   return {
-    agentId, byCall, byId, disabled, background, now, log, openLog, logRevision, showReport, refresh,
+    agentId, byCall, byId, disabled, background, now, log, openLog, logRevision, showReport, refresh, find,
     firstSeen(id: string) {
       const at = firstSeen.get(id) ?? Date.now();
       firstSeen.set(id, at);

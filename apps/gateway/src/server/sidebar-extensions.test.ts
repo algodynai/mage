@@ -28,6 +28,7 @@ it("serves the types, entries, items and row actions of an extension on a single
     ...beds({
       ...bed("north bed/1", "North bed"), lastMessage: "Watered.", activityAt: 1_700_000_000_000, unread: true, working: false,
       canRename: true, actions: [{ id: "clear", name: "Clear", icon: "trash", confirm: "Clear this bed?" }],
+      question: "Which bed first?",
     }),
     entries: [{ name: "New bed", icon: "plus", path: "/x/garden/new" }],
   };

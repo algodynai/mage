@@ -145,7 +145,10 @@ it.each([false, true])("opens a quiet panel only from the page, without a button
     fireEvent.keyDown(window, { key: ".", metaKey: true });
     expect(view.getByRole("region", { name: "Board" })).toBeTruthy();
     if (phone) {
-      expect(view.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Board"]);
+      // The page draws the only row, so the app adds the close button alone.
+      expect(view.queryByRole("tab")).toBeNull();
+      expect(view.queryByRole("tabpanel")).toBeNull();
+      expect(view.queryByRole("heading")).toBeNull();
       expect(view.getByRole("button", { name: "Close panel" })).toBeTruthy();
     } else {
       expect(view.queryByRole("heading")).toBeNull();

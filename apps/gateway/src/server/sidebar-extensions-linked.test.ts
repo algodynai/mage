@@ -60,7 +60,7 @@ const items = (body: () => unknown): RequestListener => (request, response) =>
 it("gives the items of a linked gateway under its name, with its own keys", async () => {
   const gateway = await startDurableTestGateway({ fixtureExtensions: [garden(bed("roses", "Roses"))] });
   const studio = await link("Mac Studio", items(() => ({ extensions: [{
-    ...theirs({ ...bed("roses", "Studio roses"), canRename: true, actions: [{ id: "clear", name: "Clear" }] }),
+    ...theirs({ ...bed("roses", "Studio roses"), canRename: true, actions: [{ id: "clear", name: "Clear" }], question: "Which roses?" }),
     entries: [{ name: "New bed", icon: "plus", path: "/x/garden/new" }],
   }] })));
   try {
@@ -70,7 +70,7 @@ it("gives the items of a linked gateway under its name, with its own keys", asyn
     expect(body.linked).toEqual([{ gateway: "Mac Studio", status: "ok", extensions: [{
       id: "garden", name: "Garden", status: "ok", types: [{ id: "bed", name: "Bed", icon: "sprout" }],
       entries: [{ name: "New bed", icon: "plus", path: "/x/garden/new" }],
-      items: [{ ...bed("roses", "Studio roses"), canRename: true, actions: [{ id: "clear", name: "Clear" }],
+      items: [{ ...bed("roses", "Studio roses"), canRename: true, actions: [{ id: "clear", name: "Clear" }], question: "Which roses?",
         key: "ext/Mac%20Studio/garden/bed/roses" }],
     }] }]);
   } finally {

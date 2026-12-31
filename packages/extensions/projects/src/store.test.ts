@@ -173,3 +173,30 @@ it("refuses a broken or symlinked task file of one project only", async () => {
   await fs.symlink(path.join(dir, "registry.json"), file);
   await expect(store.tasks("alice", broken.id)).rejects.toThrow("symlink");
 });
+
+it("keeps one key of 32 bytes for the board, readable only by the gateway", async () => {
+  const [first, second] = await Promise.all([createProjectStore(dir).boardKey(), createProjectStore(dir).boardKey()]);
+  expect(first).toHaveLength(32);
+  expect(second).toEqual(first);
+  expect(await createProjectStore(dir).boardKey()).toEqual(first);
+  expect((await fs.stat(path.join(dir, "board.key"))).mode & 0o777).toBe(0o600);
+  await fs.rm(path.join(dir, "board.key"));
+  await fs.symlink(path.join(dir, "elsewhere"), path.join(dir, "board.key"));
+  await expect(createProjectStore(dir).boardKey()).rejects.toThrow("symlink");
+});
+
+it("saves the newest rule with its time, and forgets it when the rule goes", async () => {
+  const store = createProjectStore(dir);
+  const { id } = await store.create(input);
+  const before = new Date().toISOString();
+  await store.addRule("alice", id, "One PR per area.");
+  const { newRule } = await createProjectStore(dir).get("alice", id);
+  expect(newRule).toMatchObject({ text: "One PR per area." });
+  expect(newRule!.addedAt >= before).toBe(true);
+  // A rule that is there already is not new.
+  await store.addRule("alice", id, "Keep PRs small.");
+  await store.addRule("alice", id, "One PR per area.");
+  expect((await store.get("alice", id)).newRule!.text).toBe("Keep PRs small.");
+  await store.removeRule("alice", id, "Keep PRs small.");
+  expect(await store.get("alice", id)).not.toHaveProperty("newRule");
+});

@@ -309,6 +309,8 @@ export async function startDurableTestGateway({
     cacheRetentions: faux.cacheRetentions,
     offeredTools: faux.offeredTools,
     prompt: faux.prompt,
+    /** The address of a path, for a request without the cookies of a person. */
+    url: (pathname: string) => base + pathname,
     request: (user: TestUser, pathname: string, init?: RequestInit) => fetch(base + pathname, {
       ...init, headers: { ...init?.headers, Cookie: cookie(user) },
     }),

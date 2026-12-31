@@ -16,6 +16,8 @@ export type Project = {
   repoUrl?: string;
   /** Mage made the folder in the Projects folder. A path alone does not show this. */
   folderMade?: boolean;
+  /** The rule that was added last, for the mark on the board. */
+  newRule?: { text: string; addedAt: string };
   status: "active" | "archived";
   createdAt: string;
 };
@@ -128,11 +130,20 @@ export function createProjectStore(dir: string) {
     }
   }
 
+  /** Saves a change of the record. It runs inside the write queue. */
+  const saveRecord = async (project: Project) =>
+    save((await all()).map((item) => item.id === project.id && item.owner === project.owner ? project : item));
+
   function changeRules(owner: string, id: string, change: (rules: string[]) => string[]) {
     return write(async () => {
       const current = await memory(owner, id);
       const rules = change(current.rules);
       await replaceFile(rulesFile(id), rules.map((rule) => `${rule}\n`).join(""));
+      const { newRule, ...project } = await get(owner, id);
+      const added = rules.find((rule) => !current.rules.includes(rule));
+      // Mage does not know the source of a rule, only when it came.
+      if (added) await saveRecord({ ...project, newRule: { text: added, addedAt: new Date().toISOString() } });
+      else if (newRule && !rules.includes(newRule.text)) await saveRecord(project);
       return { ...current, rules };
     });
   }
@@ -140,6 +151,22 @@ export function createProjectStore(dir: string) {
   return {
     get,
     memory,
+    /** The time of the last change of the rules and of the notes. */
+    changed: async (owner: string, id: string) => {
+      await get(owner, id);
+      const [rules, notes] = await Promise.all([rulesFile(id), notesFile(id)].map((file) =>
+        fs.stat(file).then((stat) => stat.mtime.toISOString(), () => undefined)));
+      return { ...(rules && { rules }), ...(notes && { notes }) };
+    },
+    /** The key that signs the board tokens. It stays, so an open board continues after a restart. */
+    boardKey: () => write(async () => {
+      const file = path.join(dir, "board.key");
+      const saved = Buffer.from(await readText(file) ?? "", "hex");
+      if (saved.length === 32) return saved;
+      const key = randomBytes(32);
+      await replaceFile(file, key.toString("hex"));
+      return key;
+    }),
     /** The records of all owners, only to keep a new folder apart from the folders that they name. */
     folders: async () => (await all()).map(({ owner, projectDir, folderMade }) => ({ owner, projectDir, folderMade })),
     list: async (owner: string) => (await usable()).filter((project) => project.owner === owner),
@@ -188,7 +215,7 @@ export function createProjectStore(dir: string) {
     /** `saved` runs before the next write of this store. */
     setArchived: (owner: string, id: string, archived: boolean, saved?: (project: Project) => Promise<void>) => write(async () => {
       const project: Project = { ...await get(owner, id), status: archived ? "archived" : "active" };
-      await save((await all()).map((item) => item.id === id && item.owner === owner ? project : item));
+      await saveRecord(project);
       await saved?.(project);
       return project;
     }),
@@ -197,7 +224,7 @@ export function createProjectStore(dir: string) {
       if (!title) throw new UserFacingError("A project needs a name.");
       if (title.length > MAX_TITLE) throw new UserFacingError(`A project name can have at most ${MAX_TITLE} characters.`);
       const project: Project = { ...await get(owner, id), title };
-      await save((await all()).map((item) => item.id === id && item.owner === owner ? project : item));
+      await saveRecord(project);
       return project;
     }),
     addRule: async (owner: string, id: string, rule: string) => {

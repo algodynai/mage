@@ -270,7 +270,10 @@ it("gives each active project as one sidebar item with its thread, and the gatew
     expect(created.types).toEqual([{ id: "project", name: "Project", icon: "square-kanban" }]);
     expect(created.items).toEqual([{
       type: "project", id: project.id, title: "Orchard", key: "ext//projects/project/" + project.id,
-      thread: { agentId: "project-lead", id: project.threadId, role: "Lead" },
+      thread: {
+        agentId: "project-lead", id: project.threadId, role: "Lead",
+        panel: { name: "Board", icon: "square-kanban", path: "/x/projects/board/" + project.id },
+      },
       canRename: true, actions: [expect.objectContaining({ id: "archive", name: "Archive" })],
       activityAt: expect.any(Number), unread: false, working: false,
     }]);
@@ -298,7 +301,7 @@ it("gives each active project as one sidebar item with its thread, and the gatew
     // Another lead has no role, so the name of the agent comes first. The message of the person starts with "You: ".
     const kiln = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
     const own = async () => (await sidebar(gateway)).items.find((other) => other.id === kiln.id)!;
-    expect((await own()).thread).toEqual({ agentId: "pilot", id: kiln.threadId });
+    expect((await own()).thread).toEqual({ agentId: "pilot", id: kiln.threadId, panel: expect.anything() });
     await request(gateway, "thread:" + kiln.threadId);
     expect((await own()).lastMessage).toBe("pilot: Noted.");
   } finally {

@@ -115,6 +115,28 @@ Mage refuses a project folder that is, is inside or contains the gateway data fo
 
 Each active project is one row in the sidebar, with the type "Project". A click opens the chat of the project. The row shows the last message, the unread state and the work, also while only workers run. Rename it (1 to 120 characters) or archive it from the row. An archive keeps the files and the thread. To bring a project back, ask an agent (`project_archive` with `archived: false`). The owner rules above also apply here. A project has no row when you cannot use its lead agent, but `project_list` still shows it.
 
+## Board
+
+The sidebar item of a project has a panel, **Board**, and the field `question` with the first question that waits. The page is `GET /x/projects/board/<project ID>` and has the tabs **Board** and **Files**. It is read only.
+
+| Group | Second line | Right side |
+| --- | --- | --- |
+| Needs you | the question, then the note | |
+| Not running, failed | the first sentence of the error (at most 200 characters), then the note | "Failed", the time |
+| Not running, stopped | the note, or "The worker was stopped." | "Stopped", the time |
+| Working | the last progress text of the worker, or else the note | the time since the start |
+| To do | the note | |
+| Done | the PR link, then the note | |
+
+A failed or stopped task shows its note only when the task changed after the worker ended. An older note is about the time before.
+
+The page reads `POST /x/projects/board/<project ID>/data` every 5 seconds while it is visible. It sends no cookies, only its token.
+
+- The token names the owner and the project and ends after 8 hours. Its key is `board.key` (mode 0600), so an open board continues after a restart.
+- Each call of the page and of the data route checks the right to use Projects, the owner of the project and the access to its lead. Each refusal is the same 404. A wrong or old token is 401.
+- While an admin views the app as another person, the page has its data and no token. It does not update.
+- A person who cannot choose a folder gets no server path on the board and in `question`.
+
 ## Project Lead
 
 The default lead is the agent `project-lead`, created when Projects is on with the model of an existing agent. It is a normal agent: change its model and connections in its settings. It has no row in the sidebar, because its file has `hiddenFromSidebar: true`. On a multi-user gateway it is Private and needs a superadmin; other admins get access through a team. A deleted Project Lead is not created again: restore it, or choose another lead.
@@ -123,7 +145,8 @@ The default lead is the agent `project-lead`, created when Projects is on with t
 
 ```text
 $MAGE_HOME/extensions/projects/
-  registry.json
+  registry.json                 # also the newest rule of each project and its time
+  board.key                     # signs the board tokens
   <project-id>/preferences.md   # standing rules, one line each
   <project-id>/notes.md         # goal, state, decisions, open questions
   <project-id>/tasks.json       # the task list

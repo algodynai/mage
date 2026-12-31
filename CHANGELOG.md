@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Projects: the chat of a project has a **Board**. It shows the tasks by state and updates while workers run, opens the log of a worker, and on a phone takes you from a question to the message box. **Files** shows the rules and notes of the project. It works for linked projects too. See [Project board](docs/web-ui.md#project-board).
 - Projects: the Lead keeps a task list for its project (`project_task`). Each task is to do, in progress, needs you or done, and can name a worker and a PR. A failed or stopped worker shows as not running. `project_get` gives the tasks. See [Task list](packages/extensions/projects/README.md#task-list).
 - Projects: a task that needs you puts one question in Open loops. An answer there goes to the chat of the project. **Mark handled** and **Undo** work, and the thread stays open.
 - Extensions can put a question of their own private thread into Open loops, and take it away. `GET /api/me/open-loops` gives `place.thread.hidden` for an item of a hidden thread. See [Questions of a private thread](docs/extensions.md#questions-of-a-private-thread).

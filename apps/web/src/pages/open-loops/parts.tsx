@@ -1,13 +1,15 @@
 import { A } from "@solidjs/router";
-import { Show, type JSX } from "solid-js";
+import { createContext, Show, useContext, type JSX } from "solid-js";
 import type { OpenLoop } from "../../api/open-loops";
 import { AgentAvatarFill } from "../../components/AgentAvatarFill";
 import { impersonationStatus } from "../../components/ImpersonationBanner";
 import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
+import { createChatAttachmentRuntime } from "../../lib/chat-runtime";
 import { renderMarkdownCached } from "../../lib/markdown";
 import type { createAgents } from "./agents";
 import type { createOpenLoops } from "./list-state";
+import { unsent } from "./outbox";
 import { ReplyBox } from "./ReplyBox";
 
 /** The parts that the open row of desktop and the full-screen item of a phone share. */
@@ -100,18 +102,24 @@ export function Exchange(props: { state: State; item: OpenLoop }) {
   </>;
 }
 
+/** What a box without a draft shows: no file is ever added to it. */
+const noFiles = createChatAttachmentRuntime();
+
+/** The form that gets the files which are dragged over the page: "task", or the ID of an item. */
+export const DropForm = createContext<() => string | undefined>(() => undefined);
+
 /** The reply box of an item, with its notice, its error, the agent picker and "Ask for status". */
 export function Composer(props: {
   state: State; agents: Agents; item: OpenLoop;
   onSend: () => void; onStatus: () => void; onEscape: () => void;
 }) {
   const draft = () => props.state.draft(props.item.id);
-  const own = () => draft()?.text ? draft()!.agent : props.item.agent;
+  const dropForm = useContext(DropForm);
+  const own = () => draft() && unsent(draft()!) ? draft()!.agent : props.item.agent;
   const to = () => draft()?.to;
   const agent = () => to() ?? own();
   const memory = () => props.item.place.kind === "memory";
-  /** A send runs, or a close takes the row away. */
-  const locked = () => draft()?.sending || !!props.state.going(props.item.id);
+  const locked = () => props.state.locked(props.item.id);
   return <ReplyBox room={to() ? undefined : props.item.place.room?.name}
     agent={agent()} agents={props.agents.with(own(), props.item.gateway)}
     name={`Message to ${agent().name}`}
@@ -119,12 +127,14 @@ export function Composer(props: {
     notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}
     actions={<Show when={props.state.isQuiet(props.item.id) && !to()}>
       <Button variant="ghost" size="md" class="open-loops-status"
-        disabled={impersonationStatus()?.active || locked() || !!draft()?.text}
+        disabled={impersonationStatus()?.active || locked() || (!!draft() && unsent(draft()!))}
         onClick={() => props.onStatus()}>Ask for status</Button>
     </Show>}
     text={draft()?.text ?? ""} sending={locked()} error={draft()?.error}
     readOnly={impersonationStatus()?.active}
     onEscape={props.onEscape}
+    attach={{ files: draft()?.files ?? noFiles, dropText: "Drop files into the reply.",
+      add: (files) => props.state.attach(props.item, files), drop: dropForm() === props.item.id }}
     onPick={(other) => props.state.pick(props.item, other)}
     onInput={(text) => props.state.type(props.item, text)}
     onSend={props.onSend} />;

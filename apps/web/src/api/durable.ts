@@ -57,8 +57,10 @@ export const sendThreadMessage = (
 ) => request<{ status: "accepted"; submissionId: number; inTurn?: InTurnMode }>(agentId, "/messages", {
   sessionId: "thread:" + threadId, clientSendId, message, ...(attachments?.length ? { attachments } : {}),
 }, 5 * 60_000);
-export const sendMainMessage = (agentId: string, message: string, clientSendId: string) =>
-  request<{ status: "accepted" }>(agentId, "/messages", { sessionId: "durable-main", clientSendId, message }, 5 * 60_000);
+export const sendMainMessage = (agentId: string, message: string, clientSendId: string, attachments?: FileAttachment[]) =>
+  request<{ status: "accepted" }>(agentId, "/messages", {
+    sessionId: "durable-main", clientSendId, message, ...(attachments?.length ? { attachments } : {}),
+  }, 5 * 60_000);
 /** A new thread that starts with this message. The send ID is a UUID: a retry gives the same thread. */
 export const startThreadWithMessage = (
   agentId: string, message: string, clientSendId: string, attachments?: FileAttachment[],

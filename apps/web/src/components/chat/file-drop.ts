@@ -9,6 +9,8 @@ export function createFileDrop(options: {
   onRefusal: (message: string) => void;
 }) {
   const [isFileDragActive, setIsFileDragActive] = createSignal(false);
+  // The element under the drag or the drop, for a page with more than one place for files.
+  const [dragTarget, setDragTarget] = createSignal<EventTarget | null>(null);
   let fileDragDepth = 0;
 
   const isFileDragEvent = (event: DragEvent) =>
@@ -33,6 +35,7 @@ export function createFileDrop(options: {
       if (!isFileDragEvent(dragEvent) || !options.canAttach() || options.ignore?.(event.target)) return;
       dragEvent.preventDefault();
       fileDragDepth += 1;
+      setDragTarget(event.target);
       setIsFileDragActive(true);
     };
 
@@ -43,6 +46,7 @@ export function createFileDrop(options: {
       if (!options.canAttach()) return;
       dragEvent.preventDefault();
       if (dragEvent.dataTransfer) dragEvent.dataTransfer.dropEffect = "copy";
+      setDragTarget(event.target);
       setIsFileDragActive(true);
     };
 
@@ -58,6 +62,7 @@ export function createFileDrop(options: {
       if (!isFileDragEvent(dragEvent)) return;
       dragEvent.preventDefault();
       resetFileDragState();
+      setDragTarget(event.target);
       if (options.ignore?.(event.target)) return;
       const files = dragEvent.dataTransfer?.files;
       const dropError = options.refusal();
@@ -81,5 +86,5 @@ export function createFileDrop(options: {
     });
   });
 
-  return { isFileDragActive };
+  return { isFileDragActive, dragTarget };
 }

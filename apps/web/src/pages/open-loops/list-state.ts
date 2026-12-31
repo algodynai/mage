@@ -9,7 +9,7 @@ import { refreshRooms } from "../../lib/rooms";
 import { closeItem, closeWord, inClosedThreads, reopenItem, sameThread } from "./close";
 import { createGatewayReads } from "./gateway-reads";
 import { roomOf } from "./linked";
-import { connect, drafts, drop, hushed, patch, post, running, setDrafts, threadKey, type Draft, type Open, type Section } from "./outbox";
+import { connect, createDraftFiles, drafts, drop, hushed, keepFiles, patch, post, running, setDrafts, threadKey, unsent, type Draft, type Open, type Section } from "./outbox";
 import { refuseStop, type Recipient } from "./reply";
 
 /** The message after a close or an undo. */
@@ -105,8 +105,10 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
   const [notice, setNotice] = createSignal<Notice>();
   const [announcement, setAnnouncement] = createSignal("");
   const [threadClosed, setThreadClosed] = createSignal<ReadonlySet<string>>(new Set());
+  createEffect(() => keepFiles([...going().values()].flatMap(({ draft }) => draft?.files ?? [])));
+  onCleanup(() => keepFiles([]));
   /** A row with unsent text, or with a send that runs, stays in its section. */
-  const holds = (draft: Draft) => draft.text !== "" || !!draft.sending || draft.error !== undefined;
+  const holds = (draft: Draft) => unsent(draft) || !!draft.sending || draft.error !== undefined;
   const word = (item: OpenLoop) => closeWord(item, threadClosed().has(item.id));
   const sent = new Map<string, number>();
   let request = 0;
@@ -248,6 +250,7 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
       forget(gateway);
     },
     answered,
+    drafted: () => [...drafts().values()].flatMap(({ item }) => item.gateway ?? []),
     done: () => setNow(Date.now()),
   });
   const refresh = () => {
@@ -473,6 +476,8 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
       other.id !== item.id && inThread(other) && !going().has(other.id));
     const mine = [item, ...others].map(({ id }) => id);
     const before = drafts();
+    // A draft keeps one object for its files, so the files of now are read here.
+    const filesBefore = new Map([...before].map(([id, draft]) => [id, draft.files.pendingFiles()]));
     batch(() => {
       for (const other of others) {
         hold(other.id, { ...leavingRow(other, sectionFor(other)), close: true, phase: "held" });
@@ -496,7 +501,8 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
         // Not a text or a send of a later visit: this close can end after the page went and came back.
         drop(left.filter((id) => {
           const was = before.get(id), now = drafts().get(id);
-          return was?.born === now?.born && was?.text === now?.text && was?.ids === now?.ids && was?.to === now?.to;
+          return was?.born === now?.born && was?.text === now?.text && was?.ids === now?.ids && was?.to === now?.to
+            && filesBefore.get(id) === now?.files.pendingFiles();
         }));
       });
       if (!await confirm(leaving, done.word)) return;
@@ -549,9 +555,18 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     const section = open()?.item.id === item.id ? open()!.section : sectionOf(item);
     setDrafts((current) => {
       const draft = current.get(item.id);
-      const agent = draft?.text ? draft.agent : item.agent;
-      return new Map(current).set(item.id, { ...draft, born: draft?.born ?? {}, item, section, agent, text });
+      const agent = draft && unsent(draft) ? draft.agent : item.agent;
+      const files = draft?.files ?? createDraftFiles();
+      return new Map(current).set(item.id, { ...draft, born: draft?.born ?? {}, item, section, agent, text, files });
     });
+  };
+
+  /** A send runs, or a close takes the row away. */
+  const locked = (id: string) => !!(going().get(id)?.draft ?? drafts().get(id))?.sending || going().has(id);
+
+  const attach = (item: OpenLoop, added: FileList) => {
+    type(item, drafts().get(item.id)?.text ?? "");
+    drafts().get(item.id)!.files.attachFiles(added);
   };
 
   /** A failed row comes back: it shows in its group, and opens when no other row is open above phone width. */
@@ -581,10 +596,12 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
   const send = async (item: OpenLoop, fixed?: string): Promise<(() => Leaving) | undefined> => {
     if (fixed && !drafts().has(item.id)) type(item, "");
     const draft = drafts().get(item.id);
-    const text = fixed ?? draft?.text.trim();
+    const text = fixed ?? draft?.text.trim() ?? "";
     // A close of the thread takes this item too.
     const thread = threadKey(item);
-    if (!draft || !text || draft.sending || [...going()].some(([id, row]) =>
+    // A fixed text, as **Ask for status**, never takes the files.
+    const files = fixed ? [] : draft?.files.pendingFiles() ?? [];
+    if (!draft || (!text && !files.length) || draft.sending || [...going()].some(([id, row]) =>
       id === item.id || (row.close && !!thread && threadKey(row.item) === thread))) return;
     // Here, before the word: such a text shows its error and never "Sent".
     try {
@@ -601,7 +618,7 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     batch(() => {
       const snapshot = { ...draft, sending: true, error: undefined };
       hold(item.id, { ...leavingRow(item, section), phase: "confirm", word: "Sent", draft: snapshot });
-      post({ ...draft, item, section }, { text, agent, to, fixed: !!fixed, shown });
+      post({ ...draft, item, section }, { text, files, agent, to, fixed: !!fixed, shown });
     });
     if (!await confirm([item.id], "Sent")) return;
     return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, section);
@@ -611,6 +628,8 @@ export function createOpenLoops({ full, restored, showQuiet, answered, unlinked 
     send,
     draft: (id: string) => going().get(id)?.draft ?? drafts().get(id),
     type,
+    attach,
+    locked,
     askStatus: (item: OpenLoop) => send(item, statusQuestion),
     /** The agent of the item brings the normal reply back. */
     pick: (item: OpenLoop, agent: Recipient) => {

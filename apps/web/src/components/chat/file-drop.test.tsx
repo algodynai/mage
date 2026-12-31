@@ -42,3 +42,36 @@ it("uses one banner across drop targets, hands over the files and reports a refu
     root.remove();
   }
 });
+
+it("tells the element under the drag, and ends when the drag leaves the page", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => {
+    let host: HTMLElement | undefined;
+    const drop = createFileDrop({ root: () => host, canAttach: () => true, onFiles: () => {}, onRefusal: () => {}, refusal: () => "" });
+    return <main ref={host}>
+      <textarea aria-label="Reply" /><textarea aria-label="Task" />
+      <p role="status">{drop.isFileDragActive() ? "Over " + (drop.dragTarget() as HTMLElement).ariaLabel : "No drag"}</p>
+    </main>;
+  }, root);
+  try {
+    const view = within(root);
+    const reply = root.querySelector("textarea")!;
+    const task = root.querySelectorAll("textarea")[1]!;
+    reply.ariaLabel = "Reply";
+    task.ariaLabel = "Task";
+    const dataTransfer = { types: ["Files"], files: [] };
+    fireEvent.dragEnter(reply, { dataTransfer });
+    expect(view.getByRole("status").textContent).toBe("Over Reply");
+    // The browser enters the next element before it leaves the last one.
+    fireEvent.dragEnter(task, { dataTransfer });
+    fireEvent.dragLeave(reply, { dataTransfer });
+    expect(view.getByRole("status").textContent).toBe("Over Task");
+    fireEvent.dragOver(reply, { dataTransfer });
+    expect(view.getByRole("status").textContent).toBe("Over Reply");
+    fireEvent.dragLeave(task, { dataTransfer });
+    expect(view.getByRole("status").textContent).toBe("No drag");
+  } finally {
+    dispose();
+    root.remove();
+  }
+});

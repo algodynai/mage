@@ -42,6 +42,7 @@ import { createRoomDraft, RoomComposer } from "../components/rooms/RoomComposer"
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { createChatAttachmentRuntime, type PendingFile } from "../lib/chat-runtime";
 import { createFileDrop } from "../components/chat/file-drop";
+import { uploadRoomAttachments, type RoomUploadError } from "../lib/room-upload";
 import { Tooltip } from "../components/ui/Tooltip";
 import { Button } from "../components/ui/Button";
 import { refreshRooms, removeSidebarRoom, sidebarRooms } from "../lib/rooms";
@@ -163,7 +164,6 @@ function RoomView(props: { room: RoomRef }) {
     if (unsentDraftCleanups.has(key)) return;
     unsentDraftCleanups.set(key, registerDraftSource(`${draftKeyPrefix}${key}`, draft.text.text));
   };
-  const uploaded = new WeakMap<PendingFile, string>();
   const [chatColumn, setChatColumn] = createSignal<HTMLElement>();
   onCleanup(() => {
     for (const draft of unsent.values()) draft.files.clearFiles();
@@ -343,19 +343,11 @@ function RoomView(props: { room: RoomRef }) {
     } finally { setUploading(false); }
   }
   async function sendWithFiles(scope: () => RoomScope | Promise<RoomScope>, id: string, message: string, selected: PendingFile[]) {
-    const results = await Promise.allSettled(selected.map(async (item) => {
-      const fileId = uploaded.get(item) ?? (await uploadRoomFile(room, item.file)).id;
-      uploaded.set(item, fileId);
-      return { fileId };
-    }));
-    const failed = selected.filter((_, index) => results[index]?.status === "rejected");
-    if (failed.length) {
-      if (failed.length < selected.length) void refreshFiles();
-      const error = "Could not upload " + failed.map(({ name }) => name).join(", ") + ".";
-      showToast(error, "error");
-      throw new Error(error);
-    }
-    const attachments = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+    const attachments = await uploadRoomAttachments(room, selected).catch((error: RoomUploadError) => {
+      if (error.partial) void refreshFiles();
+      showToast(error.message, "error");
+      throw error;
+    });
     const target = await scope();
     await postRoomMessage(target, id, message, attachments.length ? attachments : undefined);
     if (attachments.length) void refreshFiles();

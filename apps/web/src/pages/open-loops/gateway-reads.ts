@@ -33,6 +33,8 @@ export function createGatewayReads(on: {
   silent: (gateway: string) => void;
   /** The link is gone. */
   removed: (gateway: string) => void;
+  /** The linked gateways of the drafts: an earlier visit of the page can have left them. */
+  drafted: () => string[];
   /** A linked gateway answered for the first time, or after a failure. */
   answered: (gateway: string) => void;
   done: () => void;
@@ -110,7 +112,9 @@ export function createGatewayReads(on: {
     const known = [...links()?.keys() ?? []];
     const names = found ?? known;
     setLinks((current) => new Map(names.map((name) => [name, current?.get(name) ?? {}])));
-    for (const name of known.filter((name) => !names.includes(name))) {
+    // A failed read says nothing about the links of the drafts.
+    const before = new Set([...known, ...found ? on.drafted() : []]);
+    for (const name of [...before].filter((name) => !names.includes(name))) {
       agents.delete(name);
       again.delete(name);
       on.removed(name);

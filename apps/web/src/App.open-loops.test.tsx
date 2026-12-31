@@ -576,6 +576,11 @@ const inRoomThread = (n: number) => ({ ...ask(n), place: roomReply.place });
 const handledBody = (item: { id: string; at: number }, handled: boolean) =>
   ({ method: "PUT", url: "/api/me/open-loops/handled", body: { id: item.id, at: item.at, handled } });
 const press = (key: string, more: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...more });
+/** The row has the focus and stays closed. */
+const focusedClosed = (button: HTMLElement) => {
+  expect(document.activeElement).toBe(button);
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+};
 const gone = (page: ReturnType<typeof start>, name: RegExp) =>
   waitFor(() => expect(page.queryAllByRole("button", { name })).toEqual([]));
 
@@ -597,11 +602,9 @@ it.each([
   expect(page.getByRole("region", { name: "Waiting for you 10" })).toBeTruthy();
   await waitFor(() => expect(status(page).textContent).toBe("Thread closed"));
   expect(changes()).toEqual([{ method: "POST", url: `${path}/${threadId}/close`, body: { generation: 3 } }]);
-  // The next item of the section opens and takes the focus.
-  const next = page.getByRole("button", { name: /^Orla/ });
-  expect(next.getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(box());
-  expect(within(box().closest("li")!).getByText("Question 2?")).toBeTruthy();
+  // The next row of the section takes the focus, and no row opens.
+  focusedClosed(row(page, /^Question 2\?/));
+  expect(within(root).queryByRole("textbox")).toBeNull();
 
   fireEvent.click(page.getByRole("button", { name: "Undo" }));
   await page.findByRole("region", { name: "Waiting for you 12" });
@@ -740,7 +743,7 @@ it("moves with J and K over all sections, closes with E, collapses with Escape a
   expect(changes().at(-1)).toEqual(handledBody(main, false));
 });
 
-it("opens the first remaining item after the last one of the section", async () => {
+it("gives the focus to the first remaining row after the last one of the section", async () => {
   atMonday();
   items = [ask(1), ask(2), main];
   closing();
@@ -749,10 +752,8 @@ it("opens the first remaining item after the last one of the section", async () 
   page.getAllByRole("button", { name: /^Orla/ })[0]!.focus();
   press("e");
   await gone(page, /Question 2\?/);
-  const open = page.getAllByRole("button", { name: /^Orla/ })[0]!;
-  expect(open.getAttribute("aria-expanded")).toBe("true");
-  expect(within(open.closest("li")!).getByText("Question 1?")).toBeTruthy();
-  expect(document.activeElement).toBe(box());
+  focusedClosed(row(page, /^Question 1\?/));
+  expect(within(root).queryByRole("textbox")).toBeNull();
 });
 
 it("keeps the item of a failed close and says what went wrong, also for a failed Undo", async () => {
@@ -828,9 +829,10 @@ const type = (field: HTMLTextAreaElement, text: string) => fireEvent.input(field
 const posts = () => requests.filter(({ method, url }) => method === "POST" && url.endsWith("/messages"));
 const anyId = expect.stringMatching(/.+/);
 
-it("answers a Main question in its row: the item leaves and the next one opens with the focus in its box", async () => {
+it("answers a Main question in its row: the item leaves, and the next row gets the focus and stays closed", async () => {
   atMonday();
   items = [ask(1), ask(2)];
+  exchanges = { q_1: exchange("Question 1?", ask(1).at), q_2: exchange("Question 2?", ask(2).at) };
   closing();
   const page = start();
   fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
@@ -852,10 +854,15 @@ it("answers a Main question in its row: the item leaves and the next one opens w
       body: { sessionId: "durable-main", message: "Green, please.", clientSendId: anyId } },
     handledBody(ask(1), true),
   ]);
-  expect(document.activeElement).toBe(box());
-  expect(within(box().closest("li")!).getByText("Question 2?")).toBeTruthy();
+  expect(document.activeElement).toBe(row(page, /^Question 2\?/));
+  expect(row(page, /^Question 2\?/).getAttribute("aria-expanded")).toBe("false");
+  expect(within(root).queryByRole("textbox")).toBeNull();
   await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
   expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+  // The user did not open the next loop: nothing reads it or marks it.
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.includes("exchange?id=")))
+    .toEqual(["/api/me/open-loops/exchange?id=q_1"]);
+  expect(agentMarks()).toEqual([{ agentId: "orla", thread: null, seenAt: ask(1).at }]);
 });
 /** Opens one row, types a reply and sends it with Enter. */
 async function answer(page: ReturnType<typeof start>, row: RegExp, text: string, name?: string) {
@@ -1137,7 +1144,7 @@ it("collapses with Escape and gives the row the focus, and leaves the keys of a 
   expect(document.activeElement).toBe(collapsed);
 });
 
-it("gives the focus to Back and not to the box at phone width, also on the next item after a reply", async () => {
+it("gives the focus to Back and not to the box at phone width, also when a reply shows the list again", async () => {
   atPhone();
   atMonday();
   items = [ask(1), ask(2)];
@@ -1149,8 +1156,8 @@ it("gives the focus to Back and not to the box at phone width, also on the next 
   box().focus();
   press("Enter");
   await gone(page, /Question 1\?/);
-  expect(page.getByRole("dialog", { name: "Question 2?" })).toBeTruthy();
-  expect(document.activeElement).toBe(back());
+  expect(fullItem()).toBeNull();
+  focusedClosed(row(page, /^Question 2\?/));
   expect(posts()).toHaveLength(1);
 });
 
@@ -1284,7 +1291,7 @@ const newTaskButton = () => within(root).getByRole("button", { name: "New task" 
 const taskBox = () => within(root).queryByRole("textbox", { name: "New task" }) as HTMLTextAreaElement | null;
 const origin = () => window.location.origin;
 
-it("redirects a question to another agent in a new thread that quotes it, and opens the next item", async () => {
+it("redirects a question to another agent in a new thread that quotes it, and opens no other item", async () => {
   atMonday();
   items = [ask(1), ask(2)];
   exchanges = { q_1: { request: { author: "Sam", self: true, text: "Count them.\nAll of them.", at: now },
@@ -1326,7 +1333,8 @@ it("redirects a question to another agent in a new thread that quotes it, and op
     ].join("\n") } },
     handledBody(ask(1), true),
   ]);
-  expect(document.activeElement).toBe(box());
+  expect(within(root).queryByRole("textbox")).toBeNull();
+  expect(document.activeElement?.matches(".open-loops-row")).toBe(true);
   await waitFor(() => expect(status(page).textContent).toBe("Sent to Bram"));
   expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
 });
@@ -1344,6 +1352,8 @@ it("redirects two replies of threads, with the name of the person and the place 
   type(box(), "Check this.");
   press("Enter");
   await gone(page, /large crates/);
+  // The user opens the next reply, which has the focus.
+  fireEvent.click(document.activeElement!);
   await page.findByText("The ladder waits.");
   pickAgent("Orla", "Bram");
   type(box("Bram"), "Finish it.");
@@ -1954,33 +1964,38 @@ it("goes through one section with Previous and Next, keeps the read reply and th
   expect(page.queryByRole("button", { name: /^Use the large crates/ })).toBeNull();
 });
 
-it("closes from the top bar, opens the next item, shows the list after the last one, and takes it all back with Undo", async () => {
+it("closes from the top bar, shows the list after each close, and takes it all back with Undo", async () => {
   atPhone();
   items = [main, roomReply];
   closing();
   const page = start();
   fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
+  const openItem = async (name: RegExp) => {
+    fireEvent.click(await page.findByRole("button", { name }));
+    await waitFor(() => expect(fullItem()).toBeTruthy());
+  };
   fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
-  await waitFor(() => expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy());
-  expect(inFull().getByText("1 of 1")).toBeTruthy();
-  expect(document.activeElement).toBe(back());
-  // Control Z works from the dialog, the other keys of the list do not.
+  await waitFor(() => expect(fullItem()).toBeNull());
+  focusedClosed(row(page, /^Use the large crates/));
+  // The message with Undo is inside the next dialog that the user opens. Control Z works from it, and E does not.
+  await openItem(/^Use the large crates/);
+  expect(inFull().getByRole("button", { name: "Undo" })).toBeTruthy();
   press("e");
   press("z", { ctrlKey: true });
   await waitFor(() => expect(page.getByRole("dialog", { name: main.text })).toBeTruthy());
+  expect(document.activeElement).toBe(back());
   expect(changes()).toEqual([handledBody(main, true), handledBody(main, false)]);
   fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
-  await waitFor(() => expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy());
-  // The message with Undo is inside the dialog, so that it can be used from it.
-  expect(inFull().getByRole("button", { name: "Undo" })).toBeTruthy();
+  await waitFor(() => expect(fullItem()).toBeNull());
 
-  fireEvent.click(inFull().getByRole("button", { name: "Undo" }));
+  fireEvent.click(page.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(page.getByRole("dialog", { name: main.text })).toBeTruthy());
   expect(document.activeElement).toBe(back());
-
-  // Close both: the section is empty and the list shows. Undo opens the last closed item again.
   fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
-  await waitFor(() => expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy());
+  await waitFor(() => expect(fullItem()).toBeNull());
+
+  // Close both: the section is empty. Undo opens the last closed item again.
+  await openItem(/^Use the large crates/);
   closing([{ id: "th_1", closed: false, generation: 1 }]);
   fireEvent.click(inFull().getByRole("button", { name: /^(Close thread|Mark handled)$/ }));
   await waitFor(() => expect(fullItem()).toBeNull());
@@ -2132,7 +2147,12 @@ it("opens the closed item again on Undo, also when I went to another one while i
   fireEvent.click(await page.findByRole("button", { name: /^Twelve crates/ }));
   fireEvent.click(inFull().getByRole("button", { name: "Mark handled" }));
   fireEvent.click(step("Next"));
-  fireEvent.click(await within(root).findByRole("button", { name: "Undo" }));
+  const undo = await within(root).findByRole("button", { name: "Undo" });
+  // The other item stays open, and the message with Undo is inside its dialog.
+  expect(page.getByRole("dialog", { name: roomReply.text })).toBeTruthy();
+  expect(inFull().getByRole("button", { name: "Undo" })).toBe(undo);
+  expect(document.activeElement).toBe(back());
+  fireEvent.click(undo);
   await waitFor(() => expect(page.getByRole("dialog", { name: main.text })).toBeTruthy());
 });
 
@@ -2438,7 +2458,9 @@ it("redirects a local item to a linked agent, and a linked item to a local agent
     { method: "PUT", url: "/api/me/open-loops/handled", body: { id: "q_1", at: localQuestion.at, handled: true } },
   ]));
   outgoing = [];
-  // The next item of the section is the linked one, and it opens.
+  // The user opens the linked item, the next one of the section.
+  await waitFor(() => expect(within(root).queryByRole("textbox")).toBeNull());
+  fireEvent.click(document.activeElement!);
   await waitFor(() => expect(box("Grug")).toBeTruthy());
   await choices("Grug");
   fireEvent.click(within(root).getByRole("menuitemradio", { name: "Orla" }));
@@ -3983,7 +4005,7 @@ const itemOf = (page: ReturnType<typeof start>, name: RegExp) => page.getByRole(
 /** The word of a row that leaves, at the right of the row. */
 const rowText = (page: ReturnType<typeof start>, name: RegExp) => page.getByRole("button", { name }).textContent;
 
-it("shows Sent in the row at once and opens the next item while the send still runs", async () => {
+it("shows Sent in the row at once, and the row leaves while the send still runs", async () => {
   atMonday();
   items = [ask(1), ask(2)];
   const { route } = heldSend();
@@ -3994,8 +4016,7 @@ it("shows Sent in the row at once and opens the next item while the send still r
   expect(itemOf(page, /^Orla.*Sent/).querySelector(".done")).toBeTruthy();
   expect(box().readOnly).toBe(true);
   await gone(page, /Question 1\?|Sent/);
-  expect(document.activeElement).toBe(box());
-  expect(within(box().closest("li")!).getByText("Question 2?")).toBeTruthy();
+  focusedClosed(row(page, /^Question 2\?/));
   await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
 });
 
@@ -4012,6 +4033,7 @@ it("brings a row that left back in its place when its send fails, and leaves the
   const page = start();
   await answer(page, /^Question 1\?/, "Yes.");
   await gone(page, /Question 1\?|Sent/);
+  fireEvent.click(page.getByRole("button", { name: /^Question 2\?/ }));
   const other = box();
   type(other, "Later.");
   release(refused());
@@ -4025,6 +4047,91 @@ it("brings a row that left back in its place when its send fails, and leaves the
   fireEvent.click(page.getByRole("button", { name: /^Question 1\?/ }));
   expect(box().value).toBe("Yes.");
   expect(page.getAllByRole("alert").map((alert) => alert.textContent)).toContain(couldNot);
+});
+
+it("opens the row again after a failed send, when the row left and no other row is open", async () => {
+  atMonday();
+  items = [ask(1), ask(2)];
+  const { release, route } = heldSend();
+  closing([], route);
+  const page = start();
+  await answer(page, /^Question 1\?/, "Yes.");
+  await gone(page, /Question 1\?|Sent/);
+  release(refused());
+  await waitFor(() => expect(box().value).toBe("Yes."));
+  // In the message, and above the box of the row that opened again.
+  expect(page.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([couldNot, couldNot]);
+  expect(within(box().closest("li")!).getByText("Question 1?")).toBeTruthy();
+});
+
+it("leaves a focus in New task where it is when the open row leaves", async () => {
+  atMonday();
+  items = [ask(1), ask(2)];
+  closing();
+  const page = start();
+  await answer(page, /^Question 1\?/, "Yes.");
+  fireEvent.click(newTaskButton());
+  const task = taskBox()!;
+  task.focus();
+  await gone(page, /Question 1\?|Sent/);
+  expect(document.activeElement).toBe(task);
+});
+
+it("moves with J and K, opens with Enter and closes with E from the row that has the focus after a reply", async () => {
+  atMonday();
+  items = [ask(1), ask(2), ask(3)];
+  closing();
+  const page = start();
+  await answer(page, /^Question 1\?/, "Yes.");
+  await gone(page, /Question 1\?/);
+  focusedClosed(row(page, /^Question 2\?/));
+  press("j");
+  focusedClosed(row(page, /^Question 3\?/));
+  press("k");
+  focusedClosed(row(page, /^Question 2\?/));
+  // Enter on a button is its click.
+  fireEvent.click(document.activeElement!);
+  expect(document.activeElement).toBe(box());
+  press("Escape");
+  press("e");
+  await gone(page, /Question 2\?/);
+  expect(changes().at(-1)).toEqual(handledBody(ask(2), true));
+});
+
+it("gives the focus to Show more when the full-screen row and the next one are both below it", async () => {
+  atPhone();
+  atMonday();
+  items = Array.from({ length: 12 }, (_, n) => ask(n + 1));
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 10\?/ }));
+  fireEvent.click(step("Next"));
+  type(box(), "Yes.");
+  box().focus();
+  press("Enter");
+  await waitFor(() => expect(fullItem()).toBeNull());
+  expect(document.activeElement).toBe(page.getByRole("button", { name: /^Show \d+ more/ }));
+});
+
+it("stays on the phone list when a send fails late, and keeps the text and the reason in the row", async () => {
+  atPhone();
+  atMonday();
+  items = [ask(1), ask(2)];
+  const { release, route } = heldSend();
+  closing([], route);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  type(box(), "Yes.");
+  box().focus();
+  press("Enter");
+  await gone(page, /Question 1\?|Sent/);
+  release(refused());
+  expect((await page.findByRole("alert")).textContent).toBe(couldNot);
+  expect(fullItem()).toBeNull();
+  expect(rowText(page, /^Question 1\?/)).toBe("Question 1?OrlaNot sent");
+  fireEvent.click(row(page, /^Question 1\?/));
+  expect(box().value).toBe("Yes.");
+  expect(inFull().getAllByRole("alert").map((alert) => alert.textContent)).toContain(couldNot);
 });
 
 const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -4178,7 +4285,8 @@ it("starts a close in a thread after the send that runs there, and not when that
   expect(circle.closest("li")!.querySelector(".done")).toBeTruthy();
   expect(closes()).toEqual([]);
   send.release(refused());
-  await page.findByRole("alert");
+  // The row of the failed send opens again, so the reason shows twice.
+  await page.findAllByRole("alert");
   await later(600);
   expect(closes()).toEqual([]);
   expect(page.getByRole("button", { name: "Close thread: Question 2?" }).closest("li")!.querySelector(".done")).toBeNull();
@@ -4186,7 +4294,6 @@ it("starts a close in a thread after the send that runs there, and not when that
   send = heldSend();
   fireEvent.click(page.getByRole("button", { name: "Close thread: Question 1?" }).closest("li")!
     .querySelector(".open-loops-row")!);
-  press("Escape");
   await answer(page, /^Question 1\?/, "Yes.");
   await gone(page, /Question 1\?/);
   fireEvent.click(page.getByRole("button", { name: "Close thread: Question 2?" }));
@@ -4212,7 +4319,7 @@ it.each([
   expect(page.queryByRole("button", { name: /Still open/ })).toBeNull();
 });
 
-it("says in the full-screen item that the reply is sent, then shows the next item", async () => {
+it("says in the full-screen item that the reply is sent, then shows the list", async () => {
   atPhone();
   atMonday();
   items = [ask(1), ask(2)];
@@ -4226,7 +4333,7 @@ it("says in the full-screen item that the reply is sent, then shows the next ite
   expect(inFull().getByRole("button", { name: "Sent" })).toBeTruthy();
   expect(inFull().queryByRole("button", { name: "Mark handled" })).toBeNull();
   await gone(page, /Question 1\?/);
-  expect(inFull().getByRole("button", { name: "Mark handled" })).toBeTruthy();
+  expect(fullItem()).toBeNull();
 });
 
 it("shows the word with reduced motion too", async () => {
@@ -4410,7 +4517,7 @@ it.each([
   const page = start();
   await answer(page, /^Question 1\?/, "Yes.");
   await confirmsAndLeaves(page);
-  expect(within(box().closest("li")!).getByText("Question 2?")).toBeTruthy();
+  focusedClosed(row(page, /^Question 2\?/));
   expect(requests.map(({ url }) => url)).toEqual([path]);
 });
 
@@ -4450,8 +4557,8 @@ it("shows Sent at once for a redirect to an agent of a linked gateway", async ()
   type(box("Grug"), "Take this.");
   press("Enter");
   await confirmsAndLeaves(page);
-  // The next item of the section opens.
-  expect(box("Grug").closest("li")!.textContent).toContain("Which disk?");
+  // The next row of the section takes the focus, and does not open.
+  focusedClosed(row(page, /^Which disk/));
 });
 
 it("shows the list after the reply to the last item in the full-screen item", async () => {

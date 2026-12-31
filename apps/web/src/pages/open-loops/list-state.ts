@@ -15,7 +15,7 @@ import { refuseStop, type Recipient } from "./reply";
 /** The message after a close, an undo or a reopen. */
 export type Notice = { text: string; failed?: boolean; undo?: () => void; link?: { label: string; href: string } };
 /** A closed row leaves: the items that go, and the row below in the same section. */
-export type Leaving = { ids: string[]; next?: string; opened: boolean };
+export type Leaving = { ids: string[]; next?: string };
 /** The items that are done with, and the message. A close has an Undo, a reply has none. */
 type Done = { text: string; left: OpenLoop[]; undo?: () => Promise<void> };
 
@@ -424,9 +424,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     const before = sectionIds(section);
     const at = before.indexOf(item.id);
     const next = [...before.slice(at + 1), ...before.slice(0, at)].find((id) => !ids.includes(id) && !going().has(id));
-    const nextItem = next === undefined ? undefined : rows().byId.get(next);
     const row = open();
-    const opened = row?.item.id === item.id;
     const restore = () => {
       // The link can end while the undo runs: its items do not come back.
       if (item.gateway !== undefined && !reads.linked(item.gateway)) return;
@@ -447,8 +445,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       if (undo) hide(left);
       release(ids);
       setKept((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
-      if (opened) openRow(nextItem && { item: nextItem, section });
-      else if (row && ids.includes(row.item.id)) openRow(undefined);
+      if (row && ids.includes(row.item.id)) openRow(undefined);
     });
     show({ text, undo: undo && (() => {
       setNotice(undefined);
@@ -456,7 +453,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
         (error) => show({ text: `Couldn’t undo. ${reason(error)}`, failed: true }));
     }) });
     void refresh();
-    return { ids, next, opened };
+    return { ids, next };
   };
 
   /**

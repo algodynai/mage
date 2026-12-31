@@ -422,7 +422,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     markAgentRead(params.agentId, current.items(), threadId(), item?.reply);
   });
   // The sidebar is not on screen on a phone or in zen mode, so an open thread reads the items too.
-  const threadOpen = createMemo(() => !!threadId());
+  // The `?thread=` of the address, because a direct link needs the items before the agent says that it has threads.
+  const threadOpen = createMemo(() => !!searchParams.thread);
   createEffect(() => { if (threadOpen()) watchExtensionItems(() => true); });
   const selectedSessionId = () => {
     const thread = threadId();
@@ -465,7 +466,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   });
   /** The `?thread=` of the address, also before the agent says that this chat has threads. */
   const linkThread = () => typeof searchParams.thread === "string" && searchParams.thread || undefined;
-  watchExtensionItems(() => !!linkThread());
   /** The agent says whether this chat has threads, and it has none. The `?thread=` then opens nothing. */
   const ignoresThread = () => {
     const known = !agent.error && agent.latest?.id === params.agentId ? agent.latest : undefined;

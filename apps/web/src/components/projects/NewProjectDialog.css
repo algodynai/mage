@@ -1,0 +1,65 @@
+/* Screens 3 to 5 of New project: a 520px dialog with 24px of padding, and a bottom sheet on a phone. */
+.ui-modal.ui-modal--sheet.new-project-dialog { width: min(520px, 100%); }
+/* The mockup puts the dialog near the top, so it does not move when a gateway adds fields. */
+@media (min-width: 761px) {
+  .ui-modal-overlay:has(> .new-project-dialog) { align-items: flex-start; padding-top: clamp(16px, 9vh, 72px); }
+  .ui-modal.ui-modal--sheet.new-project-dialog { max-height: calc(100dvh - clamp(16px, 9vh, 72px) - 24px); }
+}
+.new-project-dialog .ui-modal__header { padding: 24px 24px 0; }
+.new-project-dialog .ui-modal__header h2 { font: 600 18px/24px var(--font); }
+.new-project-dialog .ui-modal__body { padding: 20px 24px 0; }
+.new-project-dialog .ui-modal__footer { padding: 20px 24px 24px; }
+.new-project-dialog .ui-button { height: 36px; border: 0; }
+.new-project-dialog .ui-button--secondary { background: var(--field); }
+.new-project-dialog .ui-button--secondary:hover:not(:disabled) { background: var(--selected); }
+.new-project-dialog .ui-button--primary { background: var(--ink); color: var(--on-ink); }
+.new-project-dialog .ui-button:disabled { background: var(--field); color: var(--ink-faint); cursor: not-allowed; opacity: 1; }
+
+.np { display: grid; gap: 20px; }
+.np-label { display: block; margin: 0 0 6px; padding: 0; font: 500 13px/18px var(--font); }
+.np-label i { color: var(--ink-faint); font-style: normal; font-weight: 400; }
+.np-input {
+  box-sizing: border-box; width: 100%; height: 40px; padding: 0 12px;
+  border: 0; border-radius: var(--r-md); background: var(--field); color: var(--ink); font: 400 14px/20px var(--font);
+}
+.np-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.np-help { margin: 6px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.np-error { margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--danger-wash); color: var(--danger); font: 400 13px/18px var(--font); }
+.np-field { min-width: 0; margin: 0; padding: 0; border: 0; }
+.np-gateways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.np-gateway {
+  position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; height: 44px; padding: 0 12px;
+  border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line-control); font: 400 14px/20px var(--font); cursor: pointer;
+}
+.np-gateway:hover { background: var(--hover); }
+.np-gateway input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.np-gateway span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-gateway .lucide { flex: none; width: 16px; height: 16px; color: var(--ink-muted); }
+.np-gateway .np-check { margin-left: auto; visibility: hidden; }
+.np-gateway:has(:checked) { background: none; box-shadow: inset 0 0 0 2px var(--ink); font-weight: 500; }
+.np-gateway:has(:checked) .lucide { color: var(--ink); visibility: visible; }
+.np-gateway:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.np-folder { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.np-folder .projects-folder-choose { min-width: 0; }
+.np-remove {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px; border: 0; border-radius: var(--r-md);
+  background: transparent; color: var(--ink-muted); cursor: pointer;
+}
+.np-remove:hover { background: var(--hover); color: var(--ink); }
+.np-remove .lucide { width: 16px; height: 16px; }
+.np .ui-select-trigger { min-height: 40px; font-weight: 400; }
+.np .ui-select-trigger:disabled { opacity: 1; }
+.np-loading { display: flex; align-items: center; height: 40px; margin: 0; padding: 0 12px; border-radius: var(--r-md); background: var(--field); color: var(--ink-faint); font: 400 14px/20px var(--font); }
+.np-problem p { margin: 0; }
+.np-problem { margin: 0; color: var(--ink); font: 400 14px/21px var(--font); }
+.np-problem .ui-button { margin-top: 12px; }
+
+@media (max-width: 760px) {
+  /* 16px of side padding on a phone (Jony on ALG-1269), so a picked gateway stays on one line. */
+  .ui-modal.ui-modal--sheet.new-project-dialog { width: 100%; }
+  .new-project-dialog .ui-modal__header { padding: 20px 16px 0; }
+  .new-project-dialog .ui-modal__body { padding: 20px 16px 0; }
+  .new-project-dialog .ui-modal__footer { padding: 20px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .np-input, .np .ui-select-trigger, .new-project-dialog .ui-button { height: 44px; min-height: 44px; }
+  .np-input, .np .ui-select-trigger { font-size: 16px; }
+}

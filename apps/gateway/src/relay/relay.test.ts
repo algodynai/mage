@@ -2348,6 +2348,27 @@ describe("desktop relay: chat relay", () => {
     }
   });
 
+  it("forwards the two routes of the New project form, only under their prefix", async () => {
+    const relayed = localBase + "/api/relay/gateways/shed";
+    const body = JSON.stringify({ title: "Orchard", lead: "project-lead" });
+    const send = (base: string) => fetch(base + "/api/projects", {
+      method: "POST", headers: { "content-type": "application/json", Origin: "http://localhost:3000" }, body,
+    });
+    await withFakeGateway("shed", (req, res) => {
+      res.writeHead(req.method === "GET" ? 200 : 400, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.method === "GET" ? { chooseFolder: true, leads: [] } : { error: "No." }));
+    }, async (fake) => {
+      const offered = await fetch(relayed + "/api/projects/new");
+      expect([offered.status, await offered.json()]).toEqual([200, { chooseFolder: true, leads: [] }]);
+      const made = await send(relayed);
+      expect([made.status, await made.json()]).toEqual([400, { error: "No." }]);
+      expect(fake.requests.map((request) => [request.method, request.url, request.body])).toEqual([
+        ["GET", "/api/projects/new", ""],
+        ["POST", "/api/projects", body],
+      ]);
+    }, "shed-token");
+  });
+
   it("passes \"sidebar changed\" of a linked gateway to a page that subscribed to status", async () => {
     await withFakeGateway("shed", undefined, async (fake) => {
       const page = await openPage(localBase);

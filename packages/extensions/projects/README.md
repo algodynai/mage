@@ -85,6 +85,10 @@ In the project's thread, `project` is optional. A rule is one line of at most 50
 
 `project_create` does not wake the lead. Give the goal, or say "start", in the project's thread (`/chat/<lead>?thread=<id>`).
 
+## New project form
+
+**New → New project** and **Add** on a group page create the same project as `project_create`, without an agent. See [New project](../../../docs/web-ui.md#new-project). A lead must pass one check, in the form and in the tool: you can use the agent, it is active, Projects is not off for it, and a sandboxed agent has `sandbox.durable: true` and the Pi runtime.
+
 ## Task list
 
 The Lead keeps one task list for its project. The instructions of the Lead tell it to list each piece of work before it starts.

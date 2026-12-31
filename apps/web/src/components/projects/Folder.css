@@ -1,0 +1,35 @@
+/* The folder block, from the Settings view of the folder-picker mockup. */
+.projects-folder-choose {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.projects-folder-choose:hover { background: var(--hover); }
+.projects-folder-choose:active { background: var(--selected); }
+.projects-folder-choose:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.projects-folder-choose .lucide { flex: none; width: 16px; height: 16px; color: var(--ink-muted); }
+.projects-folder-choose .lucide-chevron-right { margin-left: auto; }
+.projects-folder-choose:disabled { box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-faint); background: transparent; cursor: not-allowed; }
+
+.projects-folder-chosen { min-height: 56px; }
+.projects-folder-names { flex: 1; min-width: 0; }
+.projects-folder-name, .projects-folder-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projects-folder-name { font-weight: 500; }
+.projects-folder-path { color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.projects-folder-change { flex: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
+
+.projects-folder-form { display: flex; flex-direction: column; gap: 6px; }
+.projects-folder-form label { font: 500 13px/18px var(--font); }
+.projects-folder-form .setting-input { width: 100%; }
+.projects-folder-form p { margin: 0; color: var(--danger); font: 400 13px/18px var(--font); }

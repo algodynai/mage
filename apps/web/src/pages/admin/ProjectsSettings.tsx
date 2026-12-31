@@ -2,10 +2,9 @@ import { Navigate } from "@solidjs/router";
 import { Show, createSignal, createUniqueId, type Accessor } from "solid-js";
 import type { GatewayName } from "../../api/gateway";
 import { saveProjectsSettings, type ProjectsSettingsData } from "../../api/projects-settings";
+import { FolderBox, FolderPathDialog } from "../../components/projects/Folder";
 import { PermissionRow, permissionRank, SettingsPage, SettingsSection, type PermissionLevel } from "../../components/settings";
-import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
-import { Modal } from "../../components/ui/Modal";
 import { Notice } from "../../components/ui/Notice";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { createCachedRead } from "../../lib/cached-read";
@@ -86,68 +85,20 @@ function ProjectsFolder(props: { settings: ProjectsSettingsData; choose(path: st
   const short = () => props.settings.projectsFolderShort ?? props.settings.projectsFolder;
   return <SettingsSection title="Projects folder"
     help="People who can’t choose a folder get a new one in here for each project. They can’t reach anything outside it.">
-    <Show when={short()} fallback={<>
-      <button type="button" class="projects-folder-choose" aria-describedby={noteId} onClick={() => setChoosing(true)}>
-        <Icon name="folder" aria-hidden="true" />Choose a folder<Icon name="chevron-right" aria-hidden="true" />
-      </button>
+    <FolderBox folder={short()} changeLabel={`Change the Projects folder, now ${short()}`} describedBy={noteId} onChoose={() => setChoosing(true)} />
+    <Show when={short()} fallback={
       <p id={noteId} class="projects-folder-note" classList={{ "projects-folder-note--warning": !!blocked(props.settings) }} aria-live="polite">
         <Show when={blocked(props.settings)} fallback="Not needed yet. Everyone who uses Projects can choose a folder.">
           {(who) => <><Icon name="triangle-alert" aria-hidden="true" /><span>{who()} can’t start projects until you choose one.</span></>}
         </Show>
       </p>
-    </>}>{(folder) => <>
-      <button type="button" class="projects-folder-choose projects-folder-chosen" aria-describedby={noteId}
-        aria-label={`Change the Projects folder, now ${folder()}`} onClick={() => setChoosing(true)}>
-        <Icon name="folder" aria-hidden="true" />
-        <span class="projects-folder-names">
-          <span class="projects-folder-name">{folder().split("/").filter(Boolean).pop() ?? folder()}</span>
-          <span class="projects-folder-path">{folder()}</span>
-        </span>
-        <span class="projects-folder-change">Change</span>
-      </button>
+    }>{(folder) =>
       <p id={noteId} class="projects-folder-note">
         A project called Pricing page, started by Maria, goes in <span class="projects-folder-example">{folder().replace(/\/$/, "")}/maria/pricing-page</span>. If you change the folder, existing projects stay where they are.
       </p>
-    </>}</Show>
+    }</Show>
     <Show when={choosing()}>
-      <ProjectsFolderDialog folder={props.settings.projectsFolder} choose={props.choose} onClose={() => setChoosing(false)} />
+      <FolderPathDialog title="Choose the Projects folder" folder={props.settings.projectsFolder} choose={props.choose} onClose={() => setChoosing(false)} />
     </Show>
   </SettingsSection>;
-}
-
-function ProjectsFolderDialog(props: { folder?: string; choose(path: string): Promise<void>; onClose(): void }) {
-  const id = createUniqueId();
-  const [path, setPath] = createSignal(props.folder ?? "");
-  const [error, setError] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
-  const [input, setInput] = createSignal<HTMLInputElement>();
-
-  async function submit(event: SubmitEvent) {
-    event.preventDefault();
-    if (saving() || !path().trim()) return;
-    setError("");
-    setSaving(true);
-    try {
-      await props.choose(path().trim());
-      props.onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Couldn't save. Try again.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return <Modal sheet title="Choose the Projects folder" initialFocus={input()} onClose={props.onClose} dismissible={!saving()}
-    footer={<>
-      <Button size="md" disabled={saving()} onClick={props.onClose}>Cancel</Button>
-      <Button size="md" variant="primary" type="submit" form={id} disabled={saving() || !path().trim()} loading={saving()}>Use this folder</Button>
-    </>}>
-    <form id={id} class="projects-folder-form" onSubmit={(event) => void submit(event)}>
-      <label for={`${id}-path`}>Folder path</label>
-      <input ref={setInput} id={`${id}-path`} class="setting-input" value={path()} disabled={saving()} spellcheck={false} autocapitalize="off"
-        onInput={(event) => { setPath(event.currentTarget.value); setError(""); }}
-        aria-invalid={!!error() || undefined} aria-describedby={error() ? `${id}-error` : undefined} />
-      <Show when={error()}><p id={`${id}-error`} role="alert">{error()}</p></Show>
-    </form>
-  </Modal>;
 }

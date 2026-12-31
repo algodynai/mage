@@ -27,6 +27,9 @@ const rules: Rule[] = [
   { methods: ["PUT"], path: /^\/api\/me\/open-loops\/handled$/, json: true, prefixOnly: true },
   // A rename or a row action of an extension item. The remote asks its extension again and checks it.
   { methods: ["POST"], path: /^\/api\/me\/sidebar-extensions\/action$/, json: true, prefixOnly: true },
+  // The New project form: the leads of the account of the link key, and its create.
+  { methods: ["GET"], path: /^\/api\/projects\/new$/, prefixOnly: true },
+  { methods: ["POST"], path: /^\/api\/projects$/, json: true, prefixOnly: true },
   { methods: ["GET"], path: /^\/api\/agent-management\/(?:permissions|models)$/ },
   { methods: ["POST"], path: /^\/api\/agent-management\/agents$/, json: true, multipart: true },
   { methods: ["GET"], path: /^\/api\/agents\/[^/]+\/settings$/, agent: "path" },

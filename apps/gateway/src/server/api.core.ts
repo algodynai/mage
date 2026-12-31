@@ -159,6 +159,7 @@ import { deviceCookie, isDeviceRequest, requestAccess, type RemoteAccessBindings
 import { userRemoteAccess } from "../remote-access/user-routes.js";
 import { createAgentConversationsSettingsRoutes, createSubagentsSettingsRoutes } from "./subagents-settings.js";
 import { createProjectsSettingsRoutes } from "./projects-settings.js";
+import { createProjectFormRoutes } from "./projects-new.js";
 import { createFeaturesRoutes } from "./features.js";
 import { createGatewayUpdateRoutes } from "./gateway-update.js";
 import { createMultiUserSetupRoutes } from "./multi-user-setup.js";
@@ -1076,6 +1077,8 @@ api.route("/", createMultiUserSetupRoutes({ isSuperadmin: isSuperadminRequest, c
 api.route("/", createAgentConversationsSettingsRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 
 api.route("/", createProjectsSettingsRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
+
+api.route("/", createProjectFormRoutes({ getUserId: getRequestUserId, checkWriteOrigin: checkManagementWriteOrigin }));
 
 api.route("/", createSubagentsSettingsRoutes({
   isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin, showsLocalClis, listModels: modelAccess.listModels,

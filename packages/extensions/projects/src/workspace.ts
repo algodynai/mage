@@ -23,14 +23,22 @@ export function resolveFolder(machine: string, folder: string): string {
 /** Returns the real path of the folder, and creates the folder when it does not exist. */
 export async function prepareFolder(machine: string, folder: string): Promise<string> {
   const resolved = resolveFolder(machine, folder);
-  const stat = await fs.stat(resolved).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined;
+  try {
+    const stat = await fs.stat(resolved).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (stat && !stat.isDirectory()) throw new Error(`The folder ${resolved} is a file.`);
+    await fs.mkdir(resolved, { recursive: true });
+    return await fs.realpath(resolved);
+  } catch (error) {
+    // An error of the disk has a code, which a person cannot read.
+    if ((error as NodeJS.ErrnoException).code) throw new Error(cannotCreate(resolved));
     throw error;
-  });
-  if (stat && !stat.isDirectory()) throw new Error(`The folder ${resolved} is a file.`);
-  await fs.mkdir(resolved, { recursive: true });
-  return fs.realpath(resolved);
+  }
 }
+
+const cannotCreate = (folder: string) => `Mage cannot create the folder ${folder}. Choose another folder.`;
 
 /** A path that a sandbox can mount: apart from the data of Mage and from the workspaces. It creates nothing. */
 export function checkFolder(folder: string, roots: ProjectFolderRoots): string {
@@ -38,20 +46,14 @@ export function checkFolder(folder: string, roots: ProjectFolderRoots): string {
   try {
     return checkProjectFolder(resolved, roots);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code) throw new Error(`Mage cannot create the folder ${resolved}. Choose another folder.`);
+    if ((error as NodeJS.ErrnoException).code) throw new Error(cannotCreate(resolved));
     throw error;
   }
 }
 
 /** Checks the Projects folder, creates it when it is missing, and returns its real path. */
 export async function prepareProjectsFolder(folder: string, roots: ProjectFolderRoots): Promise<string> {
-  const checked = checkFolder(folder, roots);
-  try {
-    return await prepareFolder("local", checked);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code) throw new Error(`Mage cannot create the folder ${checked}. Choose another folder.`);
-    throw error;
-  }
+  return prepareFolder("local", checkFolder(folder, roots));
 }
 
 /** A folder name from the name of a person or the title of a project. */

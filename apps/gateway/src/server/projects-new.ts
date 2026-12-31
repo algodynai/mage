@@ -1,0 +1,49 @@
+// The two routes of the New project form. The person comes from the request only.
+import { createProjectFor, newProjectOptions, newProjectRefusal } from "@mage/extension-projects";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { z } from "zod";
+import { durableModeEnabledFor } from "../durable-mode/resolve.js";
+import { isExtensionLoaded } from "../extensions/registry.js";
+
+const CreateSchema = z.object({ title: z.string(), lead: z.string().min(1), folder: z.string().optional() }).strict();
+
+export function createProjectFormRoutes(deps: {
+  getUserId: (c: Context) => Promise<string | undefined>;
+  checkWriteOrigin: MiddlewareHandler;
+}) {
+  const routes = new Hono();
+
+  /** The account of the request, or the refusal for it. A single-user gateway needs no account. */
+  async function person(c: Context): Promise<{ userId: string | undefined } | Response> {
+    const userId = await deps.getUserId(c);
+    if (isExtensionLoaded("multiUser") && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
+    if (!isExtensionLoaded("projects")) return c.json({ error: "not_found" }, 404);
+    const refusal = await newProjectRefusal(userId);
+    if (refusal) return c.json({ error: refusal }, 403);
+    // A project is a private thread, which needs Natural conversations.
+    if (!await durableModeEnabledFor(userId)) {
+      return c.json({ error: "Turn on Natural conversations on this gateway to start a project." }, 403);
+    }
+    return { userId };
+  }
+
+  routes.get("/projects/new", async (c) => {
+    const found = await person(c);
+    return found instanceof Response ? found : c.json(await newProjectOptions(found.userId));
+  });
+
+  routes.post("/projects", deps.checkWriteOrigin, async (c) => {
+    const found = await person(c);
+    if (found instanceof Response) return found;
+    const body = CreateSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Send a title, a lead and, when you want one, a folder." }, 400);
+    try {
+      return c.json(await createProjectFor(found.userId, body.data));
+    } catch (error) {
+      if (error instanceof z.ZodError) return c.json({ error: "Give a name of 1 to 120 characters." }, 400);
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  });
+
+  return routes;
+}

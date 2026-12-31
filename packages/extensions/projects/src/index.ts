@@ -212,6 +212,16 @@ export const projectsExtension: Extension = {
     else await store.setArchived(owner, action.id, true);
     context.notifySidebarChanged?.(owner);
   },
+  // The switch of one agent does not count here: it takes the tools away, not the thread.
+  async getPrivateThreadScope(agent, { owner, threadId }) {
+    if (!await projectAccount(running().context.getConfig(), owner)) {
+      throw new Error("You cannot use Projects now. Ask an admin for access.");
+    }
+    const project = await threadProject(agent, owner, `thread:${threadId}`).catch(() => {
+      throw new Error("Projects cannot read its project list. Ask an admin for help.");
+    });
+    if (!project) throw new Error("This thread has no project.");
+  },
   async getSystemPromptContributions(agent, hook) {
     if (!hook || optedOut(agent)) return [];
     const sessionId = hook.run?.sessionId;

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vitest";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { fixtureThreadOwner, startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
 import type { ExtensionContext, RuntimeMcp } from "@mage/shared";
 import { bindExtensionContext } from "../extensions/context.js";
@@ -1145,7 +1145,9 @@ it("lets a signed-in person post only to their own list with an agent that they 
 
 it("runs no question check for a reply in a hidden thread of an extension", async () => {
   let context!: ExtensionContext;
-  const gateway = await start({ startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); } });
+  const gateway = await start({
+    fixtureExtensions: [fixtureThreadOwner], startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); },
+  });
   try {
     const check = await stubCheck(() => ({ kind: "question", question: "Which colour should the shed get?" }));
     const hidden = await context.createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });

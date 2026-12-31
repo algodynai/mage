@@ -62,7 +62,7 @@ import { createMemoryTools, runMemoryTool, type KeeperRunArgs, type MemoryAccess
 import { editTopic, emptyMemory, MemoryDoc, putThreadDigest, recordMemorySource, renderMemory, setLoopClosed, threadDigest, type Topic, recentClosed, CLOSED_MS, type ClosedTopic, changeLoop, type LoopChange } from "./memory.js";
 import { durableHistoryIds, durableSessionHistory, type ReadableConversation } from "./session-history.js";
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
-import { createDurableTools, DurableAccessDenied } from "./tools.js";
+import { createDurableTools, DurableAccessDenied, ThreadScopeRefused } from "./tools.js";
 import { inputsFromRequester, isHumanInput, requesterOwner } from "./requester.js";
 import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, closeRequested, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type ThreadSummary, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
 import { describeThread, firstLine, SURFACE_THREAD_IDLE_MS, summarizeInput, summarizeThread, threadMessages, threadOrder, threadPreview, threadRef, updateSummary } from "./threads.js";
@@ -404,6 +404,7 @@ export class DurableHost {
       const id = sessionId && providerConversations.get(sessionId);
       if (harness && id) {
         if ((host?.rooms?.mayRun(id) ?? host?.teamMayRun(id) ?? host?.sharedMayRun(id)) === false) throw new DurableAccessDenied();
+        await host?.checkConversationScope(id);
         const [policy] = await Promise.all([getModelPolicy(harness, id), preventRuntimeReplay(harness, id)]);
         return policy;
       }
@@ -491,7 +492,7 @@ export class DurableHost {
         if (!host) throw new Error("Durable host is not open.");
         return host.threadCloseTool(id, args);
       }, async (id) => host?.rooms?.requester(id), async (id) => host?.openLoopsReader(id),
-      (id) => host?.rooms?.ownerHistoryOffered(id) === true);
+      (id) => host?.rooms?.ownerHistoryOffered(id) === true, async (id) => host?.checkConversationScope(id));
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;
@@ -822,17 +823,36 @@ export class DurableHost {
     if (!subagent) await assertCliRuntimeRun(getAgent(this.agent.id) ?? this.agent, { actorKind: "user", actorUserId: sender.id });
     const thread = threadId === undefined ? undefined : await this.requireThread(sender.id, threadId);
     if (thread?.closed) throw new ThreadError(409, "Thread is closed");
+    // Before the message is stored, also while a run is live.
+    const checkScope = async () => {
+      if (threadId === undefined) return;
+      await this.checkThreadScope(threadId, thread).catch((error: unknown) => {
+        throw error instanceof DurableAccessDenied ? new ThreadError(403, error.message) : error;
+      });
+    };
+    await checkScope();
     const conversation = thread ? await this.threadConversation(thread) : await this.openMain(sender.id);
     if (thread) await this.registerProviderSession(conversation.id);
-    const checkThread = threadId === undefined ? undefined : () => {
-      if (this.threadIds.get(conversation.id) !== threadId) throw new ThreadError(404, "Thread not found");
+    const checkThread = () => {
+      if (threadId !== undefined && this.threadIds.get(conversation.id) !== threadId) throw new ThreadError(404, "Thread not found");
+    };
+    // Asked again just before the commit: admission can wait for a review, and the right can go in that time.
+    const eligible = threadId === undefined ? undefined : async () => {
+      checkThread();
+      await checkScope();
       return true;
     };
     const admitted = await this.admit(conversation, {
       surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, deviceTurnToken, subagent, extension,
-    }, checkThread).catch((error: unknown) => {
+    }, eligible, undefined, threadId === undefined ? undefined : () => {
+      checkThread();
+      return true;
+    }).catch(async (error: unknown) => {
       // Thread deletion can also revoke access while idle model configuration is in flight.
-      checkThread?.();
+      checkThread();
+      // The first refusal counts, also when the extension allows the thread a moment later.
+      if (error instanceof ThreadScopeRefused) throw new ThreadError(403, error.message);
+      await checkScope();
       throw error;
     });
     return { conversation, ...admitted };
@@ -1242,7 +1262,10 @@ export class DurableHost {
     if (ref.startsWith("thread:")) {
       const thread = await this.threadOrGone(owner, ref);
       if (!thread || thread.closed) return { conversation: await this.openMain(owner), threadGone: true };
-      return { conversation: await this.threadConversation(thread) };
+      const conversation = await this.threadConversation(thread);
+      // An idle thread has no registered session after a restart: without it, no model request has a scope check.
+      await this.registerProviderSession(conversation.id);
+      return { conversation };
     }
     const conversation = await this.reportingChild(ref);
     return conversation && { conversation, child: true };
@@ -1440,6 +1463,8 @@ export class DurableHost {
     if (!target) return { state: "unavailable" };
     const { conversation, child, threadGone } = target;
     const id = conversation.id;
+    // As after lost agent access: the report stays with the asked agent and does not go to Main.
+    if (!await this.threadMayRun(id)) return { state: "unavailable" };
     const requestId = child ? delivery.requestId : "web:" + delivery.requestId + (threadGone ? ":main" : "");
     const text = threadGone ? `Thread ${ref.slice("thread:".length)}:\n${delivery.text}` : delivery.text;
     const find = () => conversation.commit((tx) => tx.submissionByRequest(id, requestId), context);
@@ -1453,6 +1478,8 @@ export class DurableHost {
       const later = request && !threadGone
         ? feedItems((await this.feed.read(conversation)).records).filter((item) => item.role === "user").at(-1)?.id !== request.id
         : false;
+      // The right can go while the turn is prepared.
+      await this.checkConversationScope(id);
       return conversation.commit(async (tx) => {
         const live = await tx.doc(LiveDoc, id);
         if (live.run || (await tx.doc(InboxDoc, id)).items.some(({ mode }) => mode !== "write") || !due()) return;
@@ -1478,7 +1505,12 @@ export class DurableHost {
         });
         return { submissionId, duplicate: false };
       }, context);
+    }).catch((error: unknown) => {
+      // Not "busy": a right that comes back before the next try must not deliver a refused report.
+      if (!(error instanceof ThreadScopeRefused)) throw error;
+      return "refused" as const;
     });
+    if (result === "refused") return { state: "unavailable" };
     if (!result) return { state: "busy" };
     const submission = await this.harness.submission(result.submissionId, context);
     if (!submission) return { state: "busy" };
@@ -1893,6 +1925,37 @@ export class DurableHost {
       }, context);
     }
     return this.describeThread(id, { ...thread, tabOrder });
+  }
+
+  /**
+   * A private thread that an extension created runs only while that extension allows it. Each refusal is a
+   * `DurableAccessDenied`: any other error stops the open of the agent for all people.
+   */
+  private async checkThreadScope(threadId: string, thread: ThreadRecord | undefined) {
+    if (!thread?.ownerExtension || !isPrivateThread(thread, thread.owner)) return;
+    const { ownerExtension: id, owner } = thread;
+    const extension = this.runtime.getLoadedExtensions().find((item) => item.id === id);
+    if (!extension || !this.runtime.isEnabled(id, loadConfig())) {
+      throw new ThreadScopeRefused(`This thread belongs to the extension "${id}", which is off.`);
+    }
+    try {
+      await extension.getPrivateThreadScope?.(getAgent(this.agent.id) ?? this.agent, { owner, threadId });
+    } catch (error) {
+      throw new ThreadScopeRefused(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async checkConversationScope(id: ConversationId) {
+    const threadId = this.threadIds.get(id);
+    if (threadId === undefined) return;
+    await this.checkThreadScope(threadId, (await this.harness.snapshot(ThreadMap, context))?.threads[threadId]);
+  }
+
+  private async threadMayRun(id: ConversationId) {
+    return this.checkConversationScope(id).then(() => true, (error: unknown) => {
+      if (!(error instanceof DurableAccessDenied)) throw error;
+      return false;
+    });
   }
 
   private async requireThread(owner: string, id: string) {
@@ -2370,6 +2433,8 @@ export class DurableHost {
   private async admit(
     conversation: Conversation, source: Admission, eligible?: () => boolean | Promise<boolean>,
     onCommitted?: () => void | Promise<void>,
+    /** Asked after the commit, to stop the run that the input interrupts. A stored input is never refused. */
+    mayInterrupt = eligible,
   ) {
     const admitted = await this.admitInput(conversation, source, eligible);
     // Right after the input is committed, so a failure later still leaves the producer pin.
@@ -2377,7 +2442,7 @@ export class DurableHost {
     await this.options.afterInputCommit?.();
     if (admitted.interruptRunId !== undefined) {
       const owner = requesterOwner(source) ?? "";
-      await this.stopConversation(conversation, owner, eligible ?? (() => this.mayReadFeed(owner, owner)), {
+      await this.stopConversation(conversation, owner, mayInterrupt ?? (() => this.mayReadFeed(owner, owner)), {
         runId: admitted.interruptRunId, pendingInput: admitted.submission.id,
       });
     }
@@ -2719,7 +2784,13 @@ export class DurableHost {
     const live = await this.harness.snapshot(LiveDoc, id, context);
     const failed = live?.runFailure;
     if (live?.run || (failed && failed.reason !== "aborted") || !(this.rooms?.mayRun(id) ?? this.sharedMayRun(id) ?? await this.mayReadFeed(user, user))) return;
-    await this.configureQueuedRun(id);
+    try {
+      await this.configureQueuedRun(id);
+    } catch (error) {
+      // A refused thread keeps its queued input, and Stop still gives its normal result.
+      if (error instanceof ThreadScopeRefused) return;
+      throw error;
+    }
     const threadId = this.threadIds.get(id);
     await conversation.commit(async (tx) => {
       if (threadId !== undefined && (await tx.doc(ThreadMap)).threads[threadId]?.closed) return;

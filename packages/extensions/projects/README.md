@@ -14,6 +14,17 @@ Only an explicit `true` loads the extension. A config reload applies it. An agen
 
 The owner of a project comes from the verified run context only. The tools and the project text are available in Main and private threads only: not in rooms, shared channels, jobs or agent runs, and not in subagents that inherit tools. On a multi-user gateway only admins and superadmins can use them, and each sees only their own projects.
 
+The project's thread follows the same rule. A person who loses the right cannot continue the project:
+
+- A running lead stops: no new model request and no new tool call.
+- A new message gets "You cannot use Projects now. Ask an admin for access."
+- Late reports of workers and asked agents do not reach the thread or Main.
+- The thread stays readable, and Stop works.
+
+The project works again when the right comes back. No restart is necessary.
+
+A thread without a project record, or with an unreadable registry, is refused. When you turn the `projects` extension off, its threads are read-only until it is on again. The opt-out of one agent does not make a thread read-only.
+
 ## Tools
 
 | Tool | Input | Result |

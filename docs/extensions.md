@@ -312,6 +312,25 @@ const page = await ctx.readPrivateThreadHistory!(agentId, owner, threadId, { lim
 - An extension reads only the threads that it created. An unknown or deleted thread, a thread of another person or extension, and lost access to the agent all give `Thread not found`.
 - The calling agent does not matter. A tool in a chat with agent A can read a thread of agent B for the same person.
 
+### Decide if a thread may run
+
+```ts
+async getPrivateThreadScope(agent, { owner, threadId }) {
+  if (!mayStillUse(owner)) throw new Error("You cannot use Orchard now. Ask an admin for access.");
+}
+```
+
+The method is optional. The gateway calls it for a private thread that your extension created: before each run, model request and gateway tool call, and before it stores a send, a subagent report or an extension input. `owner` and `threadId` come from the thread record. Without the method, the thread works as usual.
+
+Throw to refuse. The message is for the person:
+
+- A send gets a 403 with the message. `submitSubagentReport` and `submitExtensionInput` reject. Nothing goes to Main.
+- A report of an asked agent stays undelivered until the next gateway start.
+- A running turn gets no new model request, gateway tool call or container. Work in progress can finish. On a CLI runtime, the current turn can finish, and its gateway tools are refused.
+- The thread stays readable, and Stop works. A queued message stays and starts no run.
+
+The gateway refuses the thread in the same way while your extension is off.
+
 ## Project Lead setup
 
 `ctx.ensureProjectLead?({ agentId? })` makes sure that the agent `project-lead` exists, and returns `project-lead`. It changes nothing when the agent exists. `agentId` is the preferred agent to copy the model from. It is bound to the `projects` extension only. It waits until the gateway is up and until a running extension operation ends, so do not await it inside `start`. It rejects when the agent was deleted (it is in the trash), when the ID is not free, when the discovery rules refuse the folder, and on a multi-user gateway with no superadmin.

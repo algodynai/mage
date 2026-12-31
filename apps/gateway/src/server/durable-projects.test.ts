@@ -3,17 +3,21 @@ import fs from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import type { Extension, ExtensionContext } from "@mage/shared";
 import { expect, it, vi } from "vitest";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { fixtureThreadOwner, startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 // ALG-1266: the main seam of the issue's "Testing Decisions" (Pom: "The spec is accepted as written").
 type Gateway = Awaited<ReturnType<typeof startGateway>>;
 type Options = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
 type User = "local" | "alice" | "bob" | "carol";
 
-async function startGateway({ multiUser = false, dropReports = false, ...options }: Options & { dropReports?: boolean } = {}) {
+async function startGateway({ multiUser = false, dropReports = false, extraExtensions = [], ...options }: Options & { dropReports?: boolean; extraExtensions?: Extension[] } = {}) {
   /** The lead of each private thread that Projects asked the gateway for. No list shows a hidden thread. */
   const threads: string[] = [];
+  /** Each subagent report that the subagents extension sent to the gateway. */
+  const reports: Promise<unknown>[] = [];
+  const contexts: ExtensionContext[] = [];
   const gateway = await startDurableTestGateway({
     ...options,
     multiUser,
@@ -32,6 +36,7 @@ async function startGateway({ multiUser = false, dropReports = false, ...options
     fixtureExtensions: async () => [
       (await import("@mage/extension-subagents")).subagentsExtension,
       (await import("@mage/extension-projects")).projectsExtension,
+      ...extraExtensions,
     ],
     async startChannels(context) {
       const extensions = [
@@ -46,7 +51,12 @@ async function startGateway({ multiUser = false, dropReports = false, ...options
         const bound = bindExtensionContext(context, extension);
         // Without a report, no run of the Lead follows a worker.
         if (dropReports && extension.id === "subagents") bound.submitSubagentReport = async () => ({ status: "admitted", duplicate: false });
-        await extension.start(extension.id !== "projects" ? bound : { ...bound, createPrivateThread: (agentId, ...args) => {
+        contexts.push(bound);
+        await extension.start(extension.id !== "projects" ? { ...bound, submitSubagentReport: (input) => {
+          const report = bound.submitSubagentReport!(input);
+          reports.push(report);
+          return report;
+        } } : { ...bound, createPrivateThread: (agentId, ...args) => {
           threads.push(agentId);
           return bound.createPrivateThread!(agentId, ...args);
         } });
@@ -56,7 +66,7 @@ async function startGateway({ multiUser = false, dropReports = false, ...options
       };
     },
   });
-  return Object.assign(gateway, { threads });
+  return Object.assign(gateway, { threads, reports, contexts });
 }
 
 let sends = 0;
@@ -228,13 +238,16 @@ it("lets only admins use Projects, and hides a project from another admin", asyn
   }
 }, 60_000);
 
-it("refuses another machine from a private thread before it reads the registry", async () => {
+it("refuses another machine before it reads the registry, and a project thread with a broken registry", async () => {
   const gateway = await startGateway();
   try {
     const project = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
     await fs.writeFile(path.join(gateway.home, "extensions", "projects", "registry.json"), "not json");
-    const result = await call(gateway, "project_create", { title: "Orchard", machine: "other" }, { sessionId: "thread:" + project.threadId });
+    const result = await call(gateway, "project_create", { title: "Orchard", machine: "other" });
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('Machine "other" is not supported') });
+    const refused = await gateway.send("local", "Go.", { sessionId: "thread:" + project.threadId, clientSendId: "broken" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "Projects cannot read its project list. Ask an admin for help." });
   } finally {
     await gateway.close();
   }
@@ -547,6 +560,374 @@ it("tells the lead in the thread of a project to tell its workers not to push", 
     const project = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
     await request(gateway, "thread:" + project.threadId);
     expect(gateway.prompt(-1)).toContain("Tell each worker in its brief not to push unless the person asked for it.");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+// ALG-1279: the main seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+const REFUSAL = "You cannot use Projects now. Ask an admin for access.";
+
+async function setRole(gateway: Gateway, user: User, role: "admin" | "user") {
+  const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+  getMultiUserRuntime()!.db.prepare("UPDATE user SET role = ? WHERE id = ?").run(role, gateway.accountId(user));
+}
+
+/** A team gateway where alice, an admin, has a project that the member agent "pilot" leads. */
+async function adminProject(gateway: Gateway) {
+  await setRole(gateway, "alice", "admin");
+  const project = (await call(gateway, "project_create", { title: "Orchard", lead: "pilot" }, { user: "alice" })).json();
+  return { ...project, sessionId: "thread:" + project.threadId };
+}
+
+const threadFeed = async (gateway: Gateway, user: User, threadId: string) => {
+  const response = await gateway.request(user, "/api/agents/pilot/feed?thread=" + threadId);
+  expect(response.status).toBe(200);
+  return JSON.stringify(await response.json());
+};
+
+it("refuses a send after the owner loses the right, keeps the thread readable and works again after", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    await request(gateway, sessionId, "alice");
+    await setRole(gateway, "alice", "user");
+    const calls = gateway.callCount();
+    const refused = await gateway.send("alice", "Plant the quinces.", { sessionId, clientSendId: "refused" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: REFUSAL });
+    expect(await threadFeed(gateway, "alice", threadId)).toContain("Noted.");
+    expect(await threadFeed(gateway, "alice", threadId)).not.toContain("quinces");
+    expect(gateway.callCount()).toBe(calls);
+
+    await setRole(gateway, "alice", "admin");
+    expect(await request(gateway, sessionId, "alice")).not.toContain("quinces");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+const exists403 = (response: Response) => expect(response.status).toBe(403);
+
+it("stops a running lead: no later tool call, no later model request, and no send", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    const file = path.join(gateway.home, "quince.txt");
+    const calls = gateway.callCount();
+    // The role goes while the model answers. Its answer is a tool call.
+    gateway.script(async () => {
+      await setRole(gateway, "alice", "user");
+      exists403(await gateway.postMessage("alice", "Plant the quinces.", { sessionId, clientSendId: "live" }));
+      return { tool: "write", args: { path: file, content: "quinces" } };
+    }, "A model request after the role change.");
+    expect((await gateway.send("alice", "Go.", { sessionId, clientSendId: "go" })).status).toBe(202);
+    const feed = await threadFeed(gateway, "alice", threadId);
+    expect(await exists(file)).toBe(false);
+    expect(gateway.callCount()).toBe(calls + 1);
+    expect(feed).not.toContain("quinces.");
+    expect(feed).not.toContain("A model request after the role change.");
+
+    await setRole(gateway, "alice", "admin");
+    gateway.script({ tool: "write", args: { path: file, content: "quinces" } }, "Planted.");
+    expect((await gateway.send("alice", "Again.", { sessionId, clientSendId: "again" })).status).toBe(202);
+    expect(await fs.readFile(file, "utf8")).toBe("quinces");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+/** Starts a run in the thread and holds it in its model request until `finish` is called. */
+async function heldRun(gateway: Gateway, sessionId: string, answer: string) {
+  let finish!: () => void;
+  const released = new Promise<void>((resolve) => { finish = resolve; });
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => { started = resolve; });
+  gateway.script(async (_model, signal) => {
+    signal?.addEventListener("abort", () => finish());
+    started();
+    await released;
+    return answer;
+  });
+  expect((await gateway.postMessage("alice", "Go.", { sessionId, clientSendId: `held-${++sends}` })).status).toBe(202);
+  await running;
+  return finish;
+}
+
+it("stops a run with a message in the queue from before the change, and the message starts no run", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { sessionId } = await adminProject(gateway);
+    const finish = await heldRun(gateway, sessionId, "Too late.");
+    expect((await gateway.postMessage("alice", "Plant the quinces.", { sessionId, clientSendId: "queued" })).status).toBe(202);
+    const calls = gateway.callCount();
+    await setRole(gateway, "alice", "user");
+
+    const stopped = await gateway.postMessage("alice", "/stop", { sessionId });
+    expect(await stopped.json()).toEqual({ status: "stopped" });
+    expect(stopped.status).toBe(200);
+    finish();
+    await gateway.waitForIdle("alice", sessionId);
+    expect(gateway.callCount()).toBe(calls);
+    // The message stays in the queue: the model reads it when the right is back.
+    await setRole(gateway, "alice", "admin");
+    expect(await request(gateway, sessionId, "alice")).toContain("Plant the quinces.");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+/** Everything that Main of the person holds. */
+const mainFeed = async (gateway: Gateway, user: User) => JSON.stringify((await gateway.waitForIdle(user)).items);
+
+it("refuses a late worker report and a late extension input: no run, nothing in Main", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    const go = path.join(gateway.home, "go");
+    await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
+while [ ! -f "${go}" ]; do sleep 0.05; done
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwinkles."}}'
+`, { mode: 0o755 });
+    vi.stubEnv("PATH", gateway.home + path.delimiter + (process.env.PATH ?? ""));
+    const started = await call(gateway, "subagent", { action: "start", profile: "Counter", label: "Count", prompt: "Count.", mode: "async" }, { user: "alice", sessionId });
+    expect(started.isError, started.text).toBe(false);
+    const calls = gateway.callCount();
+    await setRole(gateway, "alice", "user");
+
+    await fs.writeFile(go, "");
+    await vi.waitFor(() => expect(gateway.reports).toHaveLength(1), { timeout: 10_000 });
+    await expect(gateway.reports[0]).rejects.toThrow(REFUSAL);
+    await expect(gateway.contexts[0]!.submitExtensionInput!({
+      agentId: "pilot", owner: gateway.accountId("alice"), label: "Orchard", target: { threadId }, requestId: "late", text: "Pears are ripe.",
+    })).rejects.toThrow(REFUSAL);
+    expect(gateway.callCount()).toBe(calls);
+    expect(await mainFeed(gateway, "alice")).not.toMatch(/periwinkles|Pears are ripe/);
+    expect(await threadFeed(gateway, "alice", threadId)).not.toMatch(/periwinkles|Pears are ripe/);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps a late report of an asked agent for the next gateway start, and sends it nowhere else", async () => {
+  const gateway = await startGateway({ multiUser: true, additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }] });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    // The two agents share one scripted model: each answer depends on its request.
+    const reply = async (_model: string, _signal: AbortSignal | undefined, request: (typeof gateway.requests)[number]): Promise<string | { tool: string; args: Record<string, string> }> => {
+      const last = JSON.stringify(request.messages.at(-1));
+      // The right goes again during the turn of the report.
+      if (last.includes("Reports from the agents")) {
+        await setRole(gateway, "alice", "user");
+        return { tool: "write", args: { path: path.join(gateway.home, "crates.txt"), content: "6" } };
+      }
+      if (last.includes("via web]\\nCount the pears.")) return { tool: "ask_agent", args: { action: "start", agent: "scout", message: "How many crates?", mode: "async" } };
+      if (last.includes("How many crates?") && !last.includes("toolResult")) {
+        await held;
+        return "Six crates.";
+      }
+      return "Waiting.";
+    };
+    gateway.script(...Array.from({ length: 8 }, () => reply));
+    expect((await gateway.send("alice", "Count the pears.", { sessionId, clientSendId: "ask-scout" })).status).toBe(202);
+    await vi.waitFor(() => expect(gateway.callCount()).toBe(5));
+    const calls = gateway.callCount();
+    await setRole(gateway, "alice", "user");
+
+    answer();
+    // Longer than several delivery tries of 250 ms.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await setRole(gateway, "alice", "admin");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(gateway.callCount()).toBe(calls);
+    expect(await threadFeed(gateway, "alice", threadId)).not.toContain("Six crates.");
+    expect(await mainFeed(gateway, "alice")).not.toContain("Six crates.");
+
+    await gateway.restart();
+    await vi.waitFor(() => expect(gateway.callCount()).toBe(calls + 1), { timeout: 10_000 });
+    await gateway.waitForIdle("alice", sessionId);
+    expect(gateway.callCount()).toBe(calls + 1);
+    expect(await exists(path.join(gateway.home, "crates.txt"))).toBe(false);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("starts no model request for the thread after a restart, and another person can use the agent", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    await heldRun(gateway, sessionId, "Too late.");
+    expect((await gateway.postMessage("alice", "Plant the quinces.", { sessionId, clientSendId: "queued" })).status).toBe(202);
+    await setRole(gateway, "alice", "user");
+    const calls = gateway.callCount();
+
+    await gateway.restart();
+    await gateway.waitForIdle("alice", sessionId);
+    expect(gateway.callCount()).toBe(calls);
+    expect(await request(gateway, undefined, "bob")).toContain("Status?");
+    expect(gateway.callCount()).toBe(calls + 1);
+    expect(await threadFeed(gateway, "alice", threadId)).toContain("Go.");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("makes a project thread read-only while the Projects extension is off", async () => {
+  const gateway = await startGateway();
+  try {
+    const project = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
+    const sessionId = "thread:" + project.threadId;
+    await request(gateway, sessionId);
+    const config = path.join(gateway.home, "mage.json");
+    const stored = JSON.parse(await fs.readFile(config, "utf8")) as { extensions: { projects: { enabled: boolean } } };
+    stored.extensions.projects.enabled = false;
+    await fs.writeFile(config, JSON.stringify(stored));
+    (await import("../config/index.js")).reloadConfig();
+
+    const refused = await gateway.send("local", "Fire the pots.", { sessionId, clientSendId: "off" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: 'This thread belongs to the extension "projects", which is off.' });
+    expect(await threadFeed(gateway, "local", project.threadId)).toContain("Noted.");
+    // Main and the other threads of the agent work as before.
+    expect(await request(gateway)).toContain("Status?");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("refuses a send that waits for a reply review while the right goes", async () => {
+  let finish!: () => void;
+  const reviewed = new Promise<void>((resolve) => { finish = resolve; });
+  let reviewing = false;
+  let hold = false;
+  const gateway = await startGateway({ multiUser: true, reviewer: { begin() {}, end() {}, review: async () => {
+    if (hold) {
+      reviewing = true;
+      await reviewed;
+    }
+    return { ok: true };
+  } } });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    hold = true;
+    gateway.script("A draft.");
+    expect((await gateway.postMessage("alice", "Go.", { sessionId, clientSendId: "reviewed" })).status).toBe(202);
+    await vi.waitFor(() => expect(reviewing).toBe(true), { timeout: 10_000 });
+    const sent = gateway.postMessage("alice", "Plant the quinces.", { sessionId, clientSendId: "waiting" });
+    // Time for the send to pass the first check and wait for the review.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await setRole(gateway, "alice", "user");
+    finish();
+    const refused = await sent;
+    expect(await refused.json()).toEqual({ error: REFUSAL });
+    expect(refused.status).toBe(403);
+    await gateway.waitForIdle("alice", sessionId);
+    expect(await threadFeed(gateway, "alice", threadId)).not.toContain("quinces");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it.each(["the right goes", "Projects fails one time"])("stores no report of an asked agent when %s while the gateway prepares its turn", async (loss) => {
+  let prepare: (() => Promise<void>) | undefined;
+  let prepared = false;
+  const gateway = await startGateway({
+    multiUser: true,
+    additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }],
+    // The last step before the gateway stores the report: it builds the prompt of the lead.
+    extraExtensions: [{ ...fixtureThreadOwner, async getSystemPromptContributions(agent) {
+      if (agent.id === "pilot" && prepare) {
+        await prepare();
+        prepare = undefined;
+        prepared = true;
+      }
+      return [];
+    } }],
+  });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const reply = async (_model: string, _signal: AbortSignal | undefined, request: (typeof gateway.requests)[number]): Promise<string | { tool: string; args: Record<string, string> }> => {
+      const last = JSON.stringify(request.messages.at(-1));
+      if (last.includes("via web]\\nCount the pears.")) return { tool: "ask_agent", args: { action: "start", agent: "scout", message: "How many crates?", mode: "async" } };
+      if (last.includes("How many crates?") && !last.includes("toolResult")) {
+        await held;
+        return "Six crates.";
+      }
+      return "Waiting.";
+    };
+    gateway.script(...Array.from({ length: 6 }, () => reply));
+    expect((await gateway.send("alice", "Count the pears.", { sessionId, clientSendId: "ask-scout" })).status).toBe(202);
+    await vi.waitFor(() => expect(gateway.callCount()).toBe(5));
+    const calls = gateway.callCount();
+    const { projectsExtension } = await import("@mage/extension-projects");
+    const scope = vi.spyOn(projectsExtension as Required<Extension>, "getPrivateThreadScope");
+    prepare = async () => {
+      if (loss === "the right goes") await setRole(gateway, "alice", "user");
+      else scope.mockRejectedValueOnce(new Error("Projects cannot read its project list."));
+    };
+
+    answer();
+    await vi.waitFor(() => expect(prepared).toBe(true), { timeout: 10_000 });
+    // The right is back before the next delivery try: the report still waits for the next gateway start.
+    await setRole(gateway, "alice", "admin");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(gateway.callCount()).toBe(calls);
+    expect(await threadFeed(gateway, "alice", threadId)).not.toContain("Six crates.");
+    expect(await mainFeed(gateway, "alice")).not.toContain("Six crates.");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+/** Projects allows the first check of the next action, and fails one time in a later step of the same action. */
+async function failSecondCheck() {
+  const { projectsExtension } = await import("@mage/extension-projects");
+  const scope = vi.spyOn(projectsExtension as Required<Extension>, "getPrivateThreadScope");
+  scope.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error(REFUSAL));
+  return scope;
+}
+
+it("answers Stop and a send as usual when Projects fails one time in a later step", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { sessionId } = await adminProject(gateway);
+    await heldRun(gateway, sessionId, "Too late.");
+    expect((await gateway.postMessage("alice", "Plant the quinces.", { sessionId, clientSendId: "queued" })).status).toBe(202);
+    const calls = gateway.callCount();
+    const scope = await failSecondCheck();
+    const stopped = await gateway.postMessage("alice", "/stop", { sessionId });
+    expect(await stopped.json()).toEqual({ status: "stopped" });
+    await gateway.waitForIdle("alice", sessionId);
+    expect(gateway.callCount()).toBe(calls);
+
+    scope.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error(REFUSAL));
+    const refused = await gateway.postMessage("alice", "Plant the pears.", { sessionId, clientSendId: "pears" });
+    expect(await refused.json()).toEqual({ error: REFUSAL });
+    expect(refused.status).toBe(403);
+    scope.mockRestore();
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("accepts an interrupt send that the gateway stored before the right went", async () => {
+  let lose: (() => Promise<void>) | undefined;
+  const gateway = await startGateway({ multiUser: true, afterInputCommit: async () => { await lose?.(); } });
+  try {
+    await gateway.configure("fixture", "toolDeferral: { enabled: false }\nqueueMode: interrupt");
+    const { sessionId } = await adminProject(gateway);
+    await heldRun(gateway, sessionId, "Too late.");
+    const calls = gateway.callCount();
+    lose = () => setRole(gateway, "alice", "user");
+    // The message is in the queue, so the answer must say so.
+    expect((await gateway.postMessage("alice", "Plant the quinces.", { sessionId, clientSendId: "interrupt" })).status).toBe(202);
+    await gateway.waitForIdle("alice", sessionId);
+    expect(gateway.callCount()).toBe(calls);
   } finally {
     await gateway.close();
   }

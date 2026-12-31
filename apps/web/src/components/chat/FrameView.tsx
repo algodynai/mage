@@ -44,6 +44,8 @@ export type FrameViewProps = {
   onNavigate?: (next: { id: string; query: string }) => void;
   /** A message that the window of this frame sends. Its origin is opaque, so the window is the check. A linked dashboard sends none. */
   onMessage?: (data: unknown) => void;
+  /** The `window.name` of an extension page. The page can read it before it draws. */
+  name?: string;
   /** With a custom header: a linked page that could not be prepared offers Reload below its error. */
   errorReload?: boolean;
 };
@@ -65,7 +67,7 @@ export function FrameView(props: FrameViewProps) {
       </Match>
       <Match when={remoteExtension()}>
         {(target) => <RemoteExtensionFrameView target={target()} mode={props.mode} onExpand={props.onExpand} onCollapse={props.onCollapse}
-          renderHeader={props.renderHeader} onMessage={props.onMessage} errorReload={props.errorReload} />}
+          renderHeader={props.renderHeader} onMessage={props.onMessage} name={props.name} errorReload={props.errorReload} />}
       </Match>
     </Switch>
   );
@@ -90,6 +92,7 @@ function LocalFrameView(props: FrameViewProps) {
   onCleanup(() => window.removeEventListener("message", receive));
   const renderFrame = (src: Accessor<string>, onLoad?: () => void) => <iframe
     ref={frame}
+    name={props.name}
     title={`${title()} ${props.target.kind === "dashboard" ? "dashboard" : "view"}`}
     src={src()}
     onLoad={onLoad}

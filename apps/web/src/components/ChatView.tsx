@@ -689,10 +689,36 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       icon: () => <Icon name={iconName(panel()?.icon)} aria-hidden="true" />,
       named: true,
       bare: true,
-      content: () => <FrameView mode="panel" renderHeader={() => null} errorReload
-        target={{ kind: "extension", gateway: gateway ?? undefined, extensionId, key: address, url, title: untrack(label) }} />,
+      question: () => itemPage()?.item.question,
+      content: () => {
+        // Read once: a change of the window size applies when the panel opens again.
+        const name = untrack(isPhone) ? "phone" : undefined;
+        // False after the person closes this panel or leaves the chat, also when they open it again.
+        let shown = true;
+        onCleanup(() => { shown = false; });
+        return <FrameView mode="panel" renderHeader={() => null} errorReload name={name}
+          onMessage={(data) => void onPanelMessage(data, () => shown)}
+          target={{ kind: "extension", gateway: gateway ?? undefined, extensionId, key: address, url, title: untrack(label) }} />;
+      },
     };
   }));
+  /** The messages of a panel page. All other messages and fields do nothing. */
+  async function onPanelMessage(data: unknown, shown: () => boolean) {
+    const { type, run } = (data ?? {}) as { type?: unknown; run?: unknown };
+    if (type === "mage:answer") {
+      // On a phone, an open file or dashboard covers the chat too.
+      panels.close(isPhone() ? appViews.close : undefined);
+      // The close is drawn by now, so the chat is no longer inert and the box can take the focus.
+      textareaRef?.focus();
+      return;
+    }
+    if (type !== "mage:open-log" || typeof run !== "string") return;
+    const chat = feedChat()?.subagents;
+    const found = await chat?.find(run);
+    if (!shown()) return;
+    if (found) chat!.openLog(found);
+    else showToast("This log is not available.");
+  }
   /** An item page has no panels of the agent. The chat itself still opens these two, so no card has a dead button. */
   const quietDevicePanel = { ...devicePanel, quiet: true };
   const quietLocalDevicePanel = { ...localDevicePanel, quiet: true };

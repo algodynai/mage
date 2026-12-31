@@ -21,6 +21,8 @@ type Props = {
   renderHeader?: (controls: FrameControls) => JSX.Element;
   /** A message that the window of this frame sends. Its origin is opaque, so the window is the check. */
   onMessage?: (data: unknown) => void;
+  /** The `window.name` of the page. */
+  name?: string;
   errorReload?: boolean;
 };
 
@@ -109,7 +111,7 @@ export function RemoteExtensionFrameView(props: Props) {
       </Show>
       <Show when={pageUrl()}>
         {(url) => (
-          <iframe ref={frame} title={`${props.target.title} view`} src={url()} onLoad={() => setLoaded(true)}
+          <iframe ref={frame} name={props.name} title={`${props.target.title} view`} src={url()} onLoad={() => setLoaded(true)}
             sandbox="allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
             referrerpolicy="no-referrer" />
         )}

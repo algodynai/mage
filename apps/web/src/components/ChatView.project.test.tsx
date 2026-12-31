@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { within } from "@testing-library/dom";
+import { fireEvent, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { A, Route, Router } from "@solidjs/router";
 import { ChatView } from "./ChatView";
@@ -10,6 +10,7 @@ import { saveDurableMode } from "../api/durable-mode";
 import { PageNavigationContext } from "../api/core";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 import { resetExtensionItemsForTests } from "../lib/extension-items";
+import { dismissToastForTests, ToastHost } from "../lib/toast";
 
 /** The callbacks of the open session, as the gateway socket calls them. */
 let socket: Parameters<typeof import("../api").subscribeToSession>[2];
@@ -22,7 +23,7 @@ vi.mock("../api", async (original) => ({
 }));
 vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
 
-type Options = { agentId?: string; phone?: boolean; threadsAsTabs?: boolean; path?: string; respond?: (url: string) => Response | undefined };
+type Options = { agentId?: string; phone?: boolean; threadsAsTabs?: boolean; path?: string; respond?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined };
 
 const project = (title = "Billing tests", thread: object = {}, agentId = "lead") => ({
   type: "project", id: "billing", key: "ext//projects/project/billing", title,
@@ -31,6 +32,15 @@ const project = (title = "Billing tests", thread: object = {}, agentId = "lead")
 const projects = (...items: object[]) => ({ id: "projects", name: "Projects", status: "ok",
   types: [{ id: "project", name: "Project", icon: "square-kanban" }], entries: [], items });
 const reply = { id: "m_1", role: "assistant", timestamp: Date.now(), text: "Four areas have no tests.", toolCallCount: 0 };
+
+const viewHandle = "h".repeat(43);
+/** The host of linked pages gives a view for the page of the request. */
+const linkedView = (url: string, init?: RequestInit) => {
+  if (url !== "/api/relay/extension-views") return;
+  const request = JSON.parse(String(init!.body)) as { gateway: string; url: string };
+  return Response.json({ handle: viewHandle, pageUrl: `${url}/${viewHandle}${request.url}`, gateway: request.gateway,
+    expiresAt: "2030-01-01T00:00:00.000Z" }, { status: 201 });
+};
 
 let items: () => Response | Promise<Response>;
 let threads: object[] | Promise<object[]>;
@@ -57,6 +67,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  dismissToastForTests();
   document.body.innerHTML = "";
   document.title = "";
   history.replaceState(null, "", "/");
@@ -72,9 +83,9 @@ async function mount({ agentId = "lead", phone = false, threadsAsTabs = true, pa
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: phone, addEventListener() {}, removeEventListener() {} })));
   const gateway = agentId.split("@")[1];
   const agent = { id: agentId, name: "Project Lead", durable: true, ...(gateway && { gateway }) };
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const answered = respond?.(url);
+    const answered = respond?.(url, init);
     if (answered) return answered;
     if (url === "/api/me/durable-mode") return Response.json({ enabled: natural, threadsAsTabs });
     if (url === "/api/me/sidebar-extensions") return items();
@@ -91,6 +102,7 @@ async function mount({ agentId = "lead", phone = false, threadsAsTabs = true, pa
   dispose = render(() => <PageNavigationContext.Provider value={() => false}><Router>
     <Route path="/chat/:agentId/:view?" component={() => <>
       <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>
+      <ToastHost />
       <A href={`/chat/${encodeURIComponent(agentId)}`} state={{ newThread: {} }}>Sidebar: new thread</A>
     </>} />
     <Route path="/" component={() => <p>Chats</p>} />
@@ -233,8 +245,10 @@ it("has on a phone a back arrow, a More menu about this chat and the panel butto
   const names = [...header().getByRole("menu").querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent);
   expect(names).toEqual(["Access to this Mac", "Reply sound"]);
   header().getByRole("button", { name: "Board" }).click();
-  await vi.waitFor(() => expect(view.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Board"]));
-  expect(view.getByRole("button", { name: "Close panel" })).toBeTruthy();
+  await vi.waitFor(() => expect(view.getByRole("region", { name: "Board" })).toBeTruthy());
+  expect(view.queryByRole("tab")).toBeNull();
+  view.getByRole("button", { name: "Close panel" }).click();
+  expect(view.queryByRole("region", { name: "Board" })).toBeNull();
 });
 
 it("has no panel button without a panel, on a phone", async () => {
@@ -349,4 +363,202 @@ it("offers no Review line for a waiting request until the page shows its card", 
   answer(Response.json({ extensions: [projects(project())] }));
   await shown();
   await vi.waitFor(() => { request(); expect(view.getByRole("button", { name: /Review/ })).toBeTruthy(); });
+});
+
+const asked = "Which area do I test first?";
+const studioItems = (item: object) => () => Response.json({ extensions: [],
+  linked: [{ gateway: "Mac-Studio", status: "ok", extensions: [projects(item)] }] });
+/** The panel item on this computer or on a linked gateway. */
+const places = [
+  { place: "local", agentId: "lead", answer: (item: object) => () => Response.json({ extensions: [projects(item)] }) },
+  { place: "linked", agentId: "lead@Mac-Studio", answer: studioItems },
+];
+
+it.each(places)("marks the panel button while a question waits, and keeps the page, $place", async ({ agentId, answer }) => {
+  const item = (question?: string) => ({ ...project("Billing tests", board, agentId), question });
+  items = answer(item(""));
+  const { container, header, shown } = await mount({ agentId, respond: linkedView });
+  await shown();
+  const button = header().getByRole("button", { name: "Board" });
+  expect(button.querySelector(".panel-attention")).toBeNull();
+  button.click();
+  await vi.waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+  const frame = container.querySelector("iframe");
+  items = answer(item(asked));
+  changed();
+  await vi.waitFor(() => expect(button.getAttribute("aria-label")).toBe("Board, needs attention"));
+  expect(button.querySelector(".panel-attention")).toBeTruthy();
+  fireEvent.pointerOver(button);
+  expect(within(within(document.body).getByRole("tooltip")).getByText(asked)).toBeTruthy();
+  fireEvent.pointerOut(button);
+  items = answer(item(undefined));
+  changed();
+  await vi.waitFor(() => expect(button.getAttribute("aria-label")).toBe("Board"));
+  expect(button.querySelector(".panel-attention")).toBeNull();
+  expect(container.querySelector("iframe")).toBe(frame);
+});
+
+it("marks the phone button while a question waits", async () => {
+  give(projects({ ...project("Billing tests", board), question: asked }));
+  const { header, shown } = await mount({ phone: true });
+  await shown();
+  const button = header().getByRole("button", { name: "Board, needs attention" });
+  expect(button.querySelector(".panel-attention")).toBeTruthy();
+});
+
+/** Opens the panel of the item and returns the frame of its page. */
+async function openPanel({ agentId, answer }: (typeof places)[number], options: Options = {}) {
+  items = answer(project("Billing tests", board, agentId));
+  const page = await mount({ agentId, respond: linkedView, ...options });
+  await page.shown();
+  page.header().getByRole("button", { name: "Board" }).click();
+  const frame = await vi.waitFor(() => {
+    const found = page.container.querySelector<HTMLIFrameElement>('iframe[title="Board view"]');
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  return { ...page, frame };
+}
+
+it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone: false }]))(
+  "names the frame of the page only on a phone, $place, phone $phone", async ({ phone, ...place }) => {
+    const { frame } = await openPanel(place, { phone });
+    expect(frame.getAttribute("name")).toBe(phone ? "phone" : null);
+  });
+
+const post = (frame: HTMLIFrameElement, data: unknown, source: Window | null = frame.contentWindow) =>
+  window.dispatchEvent(new MessageEvent("message", { data, source }));
+const openLog = (frame: HTMLIFrameElement, run: unknown = "run-1") => post(frame, { type: "mage:open-log", run, extra: 1 });
+const worker = { id: "run-1", label: "Survey", status: "done", mode: "async", cwd: "/tmp", prompt: "Count the areas.",
+  startedAt: "2026-10-01T10:00:00.000Z", finishedAt: "2026-10-01T10:06:00.000Z", updates: [], archived: true };
+/** A gateway with these answers to the reads of the run list, and a linked page view. */
+const workers = (list: () => Response | Promise<Response>) => (url: string, init?: RequestInit) =>
+  linkedView(url, init) ?? (url.includes("/logs") ? Response.json({ cursor: 0, events: [] })
+    : url.includes("/subagents") ? list() : undefined);
+const runs = (...items: object[]) => () => Response.json({ items });
+const unavailable = "This log is not available.";
+const later = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone: false }]))(
+  "opens the log of a worker in place of the panel, $place, phone $phone", async ({ phone, ...place }) => {
+    const { view, frame } = await openPanel(place, { phone, respond: workers(runs(worker)) });
+    openLog(frame);
+    const log = await vi.waitFor(() => view.getByRole("complementary", { name: "Worker log" }));
+    expect(within(log).getByText("Survey")).toBeTruthy();
+    expect(view.queryByRole("region", { name: "Board" })).toBeNull();
+    within(log).getByRole("button", { name: /Close/ }).click();
+    await vi.waitFor(() => expect(view.queryByRole("complementary")).toBeNull());
+    expect(view.getByText("Four areas have no tests.")).toBeTruthy();
+    expect(view.queryByText(unavailable)).toBeNull();
+  });
+
+it("reads the list again for a run that started after the last read, also while a read runs", async () => {
+  let first!: (response: Response) => void;
+  let reads = 0;
+  const list = () => ++reads === 1 ? new Promise<Response>((resolve) => { first = resolve; }) : runs(worker)();
+  const { view, frame } = await openPanel(places[0]!, { respond: workers(list) });
+  await vi.waitFor(() => expect(reads).toBe(1));
+  openLog(frame);
+  await later();
+  expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+  expect(view.queryByText(unavailable)).toBeNull();
+  // This read started before the message, so it cannot have the run.
+  first(runs()());
+  await vi.waitFor(() => expect(view.getByRole("complementary", { name: "Worker log" })).toBeTruthy());
+  expect(view.queryByText(unavailable)).toBeNull();
+});
+
+it.each([["a run of another chat", runs(worker)], ["a failed read", () => new Response(null, { status: 500 })]])(
+  "opens nothing and says so for %s", async (_, list) => {
+    const { view, frame } = await openPanel(places[0]!, { respond: workers(list) });
+    openLog(frame, "run-9");
+    await vi.waitFor(() => expect(view.getByText(unavailable)).toBeTruthy());
+    expect(view.getByRole("region", { name: "Board" })).toBeTruthy();
+    expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+  });
+
+it.each(["closes the panel", "goes to another chat", "closes and opens the panel again"])(
+  "does nothing more when the person %s during the read", async (leave) => {
+    const held: ((response: Response) => void)[] = [];
+    let hold = false;
+    const list = () => hold ? new Promise<Response>((resolve) => { held.push(resolve); }) : runs()();
+    const { view, header, frame } = await openPanel(places[0]!, { respond: workers(list) });
+    await later();
+    hold = true;
+    openLog(frame);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    if (leave === "goes to another chat") view.getByRole("link", { name: "Sidebar: new thread" }).click();
+    else header().getByRole("button", { name: "Board" }).click();
+    if (leave === "closes and opens the panel again") header().getByRole("button", { name: "Board" }).click();
+    hold = false;
+    held[0]!(runs(worker)());
+    await later();
+    expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+    expect(view.queryByText(unavailable)).toBeNull();
+  });
+
+it("ignores a message of another frame, a run that is no string, and the messages of an item page", async () => {
+  const { view, frame } = await openPanel(places[0]!, { respond: workers(runs(worker)) });
+  await later();
+  const other = document.body.appendChild(document.createElement("iframe"));
+  post(frame, { type: "mage:open-log", run: "run-1" }, other.contentWindow);
+  post(frame, { type: "mage:answer" }, other.contentWindow);
+  openLog(frame, 1);
+  post(frame, null);
+  post(frame, "mage:answer");
+  post(frame, { type: "mage:navigate", item: { type: "project", id: "billing" } });
+  post(frame, { type: "mage:created", item: { type: "project", id: "billing" } });
+  await later();
+  expect(view.getByRole("region", { name: "Board" })).toBeTruthy();
+  expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+  expect(view.queryByText(unavailable)).toBeNull();
+});
+
+const messageBox = (view: ReturnType<typeof within>) => view.getByPlaceholderText(/^Message /) as HTMLTextAreaElement;
+const answer = (frame: HTMLIFrameElement) => post(frame, { type: "mage:answer" });
+
+it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone: false }]))(
+  "closes the panel for Answer and puts the cursor in the message box, $place, phone $phone", async ({ phone, ...place }) => {
+    const { view, frame } = await openPanel(place, { phone });
+    const box = messageBox(view);
+    fireEvent.input(box, { target: { value: "Start with the invoices" } });
+    answer(frame);
+    await vi.waitFor(() => expect(view.queryByRole("region", { name: "Board" })).toBeNull());
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe("Start with the invoices");
+    expect(box.closest("[inert]")).toBeNull();
+  });
+
+it.each([true, false])("closes a dashboard below the panel for Answer only on a phone, phone %s", async (phone) => {
+  const { view, frame } = await openPanel(places[0]!, { phone, path: "/chat/lead?thread=t-1&dashboard=garden" });
+  const dashboard = () => view.queryByTitle(/dashboard$/);
+  await vi.waitFor(() => expect(dashboard()).toBeTruthy());
+  answer(frame);
+  await vi.waitFor(() => expect(view.queryByRole("region", { name: "Board" })).toBeNull());
+  expect(!!dashboard()).toBe(!phone);
+  expect(document.activeElement).toBe(messageBox(view));
+  expect(messageBox(view).closest("[inert]")).toBeNull();
+});
+
+it("opens nothing when the read after the message fails, though the read before it had the run", async () => {
+  let first!: (response: Response) => void;
+  let reads = 0;
+  const list = () => ++reads === 1 ? new Promise<Response>((resolve) => { first = resolve; }) : new Response(null, { status: 500 });
+  const { view, frame } = await openPanel(places[0]!, { respond: workers(list) });
+  await vi.waitFor(() => expect(reads).toBe(1));
+  openLog(frame);
+  first(runs(worker)());
+  await vi.waitFor(() => expect(view.getByText(unavailable)).toBeTruthy());
+  expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+});
+
+it("reads the list for a new run also when an earlier read said that subagents are off", async () => {
+  let off = true;
+  const list = () => off ? Response.json({ error: "extension_disabled" }, { status: 404 }) : runs(worker)();
+  const { view, frame } = await openPanel(places[0]!, { respond: workers(list) });
+  await later();
+  off = false;
+  openLog(frame);
+  await vi.waitFor(() => expect(view.getByRole("complementary", { name: "Worker log" })).toBeTruthy());
+  expect(view.queryByText(unavailable)).toBeNull();
 });

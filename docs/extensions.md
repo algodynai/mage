@@ -486,9 +486,10 @@ are not there. See [web UI](web-ui.md#chat-of-an-item).
 `panel` adds one button that opens your page beside the chat, or over it on a
 phone. `path` follows the rules for the `path` of an item. With a wrong path,
 Mage drops only the panel and logs a warning. The page runs in the same
-[frame](#pages-in-the-frame) as an item page, but Mage ignores its messages.
-The page loads again only for a new path or gateway. An older local gateway drops
-`panel` from the items of a linked gateway.
+[frame](#pages-in-the-frame) as an item page, with its own
+[messages](#messages-of-a-panel-page). The page loads again only for a new path
+or gateway. An older local gateway drops `panel` from the items of a linked
+gateway.
 
 Do not give `lastMessage`, `activityAt`, `unread` or `working`. Mage fills them
 in and replaces your values:
@@ -515,6 +516,37 @@ For a [linked gateway](linked-gateways.md#extension-items-of-a-linked-gateway),
 the local gateway adds the gateway name to `agentId`. An older local gateway
 needs `path`, so it shows this extension of a newer linked gateway as not
 available. Other extensions are not affected.
+
+### A question that waits
+
+Give an item `question` (a field of the item, not of `thread`) while something
+waits for the person. The value is the text of the question. While it is not
+empty, the panel button has a dot, and its desktop tooltip shows the text. A new
+value does not load the page again. After a change, call `notifySidebarChanged`.
+An older local gateway drops `question` from the items of a linked gateway.
+
+### Messages of a panel page
+
+A panel page can send 2 messages to Mage:
+
+```javascript
+parent.postMessage({ type: "mage:open-log", run: "<run ID>" }, "*");
+parent.postMessage({ type: "mage:answer" }, "*");
+```
+
+- `mage:open-log` opens the log of a worker of this chat in place of the panel.
+  For a run that this chat does not have, the person sees "This log is not
+  available."
+- `mage:answer` closes the panel and puts the cursor in the message box. It
+  writes no text. On a phone it also closes an open file or dashboard.
+
+Mage ignores all other messages and fields. An item page does not get these 2
+messages, and a panel page does not get the 2 messages of an item page.
+
+**On a phone.** The panel covers the chat, and the page draws the only row: make
+it 40 px high at the top, and keep its last 48 px free for the close button of
+Mage. `window.name` is `"phone"` then, and empty in all other cases. Read it
+before you draw. A change of the window size applies when the panel opens again.
 
 ### Pages in the frame
 

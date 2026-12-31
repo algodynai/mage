@@ -2375,6 +2375,8 @@ export interface Extension {
     agent: AgentConfig,
     context: ExtensionTurnContext
   ): ExtensionChatCommand[] | Promise<ExtensionChatCommand[]>;
+  /** Asked before each run and each tool call of a private thread that this extension created. Throw to refuse. */
+  getPrivateThreadScope?(agent: AgentConfig, thread: { owner: string; threadId: string }): Promise<void>;
   /** Prevent native steering so every follow-up has its own review lifecycle. */
   reviewsReplies?(agent: AgentConfig, run?: { sessionId?: string }): boolean;
   getReplyReviewer?(
@@ -2464,6 +2466,7 @@ export const ExtensionDefinitionSchema = z.object({
   getSystemPromptContributions: z.function().optional(),
   getAgentTools: z.function().optional(),
   getChatCommands: z.function().optional(),
+  getPrivateThreadScope: z.function().optional(),
   reviewsReplies: z.function().optional(),
   getReplyReviewer: z.function().optional(),
   getDiscoveryTools: z.function().optional(),

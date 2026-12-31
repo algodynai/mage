@@ -8,7 +8,7 @@ import { durableStorePath } from "../durable/store-path.js";
 import { bindExtensionContext } from "../extensions/context.js";
 import { MemoryDoc } from "../durable/memory.js";
 import { MainMap } from "../durable/state.js";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { fixtureThreadOwner, startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 type User = Parameters<Gateway["request"]>[0];
@@ -677,7 +677,8 @@ it("lists no reply, run or quiet item for a hidden thread of an extension", asyn
   const tool = barrier();
   let context!: ExtensionContext;
   const gateway = await startDurableTestGateway({
-    fixture: tool.fixture, startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); },
+    fixture: tool.fixture, fixtureExtensions: [fixtureThreadOwner],
+    startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); },
   });
   try {
     // The first list read sets the baseline.

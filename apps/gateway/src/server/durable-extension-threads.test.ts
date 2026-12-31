@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { bindExtensionContext } from "../extensions/context.js";
 import { sessionHistoryExtension } from "../session-history/index.js";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { fixtureThreadOwner, startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 // ALG-1265: the one seam of the issue's "Testing Decisions", approved with the groomed spec (Pom: "grooming is GO").
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
@@ -11,6 +11,7 @@ type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 async function startWithExtension(options: Parameters<typeof startDurableTestGateway>[0] = {}) {
   const contexts: Record<string, ExtensionContext> = {};
   const gateway = await startDurableTestGateway({
+    fixtureExtensions: [fixtureThreadOwner],
     ...options,
     startChannels(ctx) {
       for (const id of ["fixture", "other"]) contexts[id] = bindExtensionContext(ctx, { id });
@@ -161,7 +162,7 @@ const pearCounter: Extension = {
 };
 
 it("reads the history in pages, with tool details only on request", async () => {
-  const { gateway, context } = await startWithExtension({ extraYaml: "toolDeferral: { enabled: false }", fixtureExtensions: [pearCounter] });
+  const { gateway, context } = await startWithExtension({ extraYaml: "toolDeferral: { enabled: false }", fixtureExtensions: [fixtureThreadOwner, pearCounter] });
   try {
     const threadId = await context().createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });
     const read = (options?: Parameters<NonNullable<ExtensionContext["readPrivateThreadHistory"]>>[3]) =>
@@ -317,7 +318,7 @@ it("refuses an agent close of a hidden thread, which stays open", async () => {
 }, 30_000);
 
 it("keeps a hidden thread out of session_history, chat search and the rollback list", async () => {
-  const { gateway, context } = await startWithExtension({ extraYaml: "toolDeferral: { enabled: false }", fixtureExtensions: [sessionHistoryExtension] });
+  const { gateway, context } = await startWithExtension({ extraYaml: "toolDeferral: { enabled: false }", fixtureExtensions: [fixtureThreadOwner, sessionHistoryExtension] });
   try {
     const threadId = await context().createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });
     gateway.script("The PERIWINKLE is in bloom.");

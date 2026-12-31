@@ -64,8 +64,11 @@ async function conversationFilePath(requested: unknown, folder: { hostPath: stri
 }
 
 export class DurableAccessDenied extends Error {
-  constructor() { super("Agent access denied"); }
+  constructor(message = "Agent access denied") { super(message); }
 }
+
+/** The extension of a private thread refuses it. */
+export class ThreadScopeRefused extends DurableAccessDenied {}
 
 /** `session_history` in a room. With `ownerHistory`, the room owner's direct chat and private threads are open too. */
 function roomHistoryDescription(parameters: ExtensionAgentTool["parameters"], ownerHistory: boolean) {
@@ -121,6 +124,8 @@ export function createDurableTools(
   openLoopsReader?: (id: ConversationId) => Promise<{ userId: string; roomId?: string } | undefined>,
   /** Whether a room conversation can also read the direct chat and private threads of the room owner. */
   ownerHistory?: (id: ConversationId) => boolean,
+  /** Throws `DurableAccessDenied` when the extension of a private thread refuses it. */
+  checkThreadScope?: (id: ConversationId) => Promise<void>,
 ) {
   /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
   const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
@@ -135,6 +140,7 @@ export function createDurableTools(
       : !team || !durableAgentEligible(agent))) {
       throw new DurableAccessDenied();
     }
+    await checkThreadScope?.(id);
     const config = loadConfig();
     const sessionId = sessionRef(id);
     const background = isBackground(id);

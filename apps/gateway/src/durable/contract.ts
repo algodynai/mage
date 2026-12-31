@@ -52,7 +52,7 @@ export class DurableAttachmentError extends Error {
 }
 
 export class ThreadError extends Error {
-  constructor(readonly status: 400 | 404 | 409, message: string) {
+  constructor(readonly status: 400 | 403 | 404 | 409, message: string) {
     super(message);
   }
 }

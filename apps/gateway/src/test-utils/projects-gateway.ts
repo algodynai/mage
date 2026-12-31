@@ -19,7 +19,7 @@ export async function startGateway({ multiUser = false, dropReports = false, ext
     ...options,
     multiUser,
     extraYaml: "toolDeferral: { enabled: false }",
-    extraConfig: { agents: "$MAGE_HOME/agents/*", extensions: {
+    extraConfig: { ...options.extraConfig, agents: "$MAGE_HOME/agents/*", extensions: {
       ...(multiUser && { multiUser: {
         enabled: true, autoApprove: true, emailAndPassword: { enabled: true },
         sessionSecret: "fixture-session-secret-for-durable-tests",
@@ -35,7 +35,8 @@ export async function startGateway({ multiUser = false, dropReports = false, ext
       (await import("@mage/extension-projects")).projectsExtension,
       ...extraExtensions,
     ],
-    async startChannels(context) {
+    async startChannels(context, home) {
+      await options.startChannels?.(context, home);
       const extensions = [
         (await import("@mage/extension-subagents")).subagentsExtension,
         (await import("@mage/extension-projects")).projectsExtension,

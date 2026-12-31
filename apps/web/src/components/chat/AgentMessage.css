@@ -1,0 +1,19 @@
+.feed-agent-message { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.feed-agent-face { display: grid; flex: none; width: 28px; height: 28px; place-items: center; overflow: hidden; border-radius: 50%; background: var(--selected); font-size: 18px; line-height: 1; }
+.feed-agent-face > img { width: 100%; height: 100%; object-fit: cover; }
+.feed-agent-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.feed-agent-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; color: var(--ink-muted); font: 400 13px/20px var(--font); }
+.feed-agent-head strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+.message.feed-agent-bubble { box-sizing: border-box; max-width: 100%; min-width: 0; padding: 10px 16px; border-radius: var(--r-lg); background: var(--sunken); color: var(--ink); font-size: 16px; line-height: 24px; letter-spacing: normal; overflow-wrap: anywhere; }
+.feed-agent-bubble .markdown-content { line-height: inherit; }
+
+/* The actions of the message start where its bubble starts. */
+.feed-row > .feed-agent-message ~ :is(.feed-user-actions, .feed-user-submission) { align-self: flex-start; margin-inline-start: 38px; }
+.feed-row > .feed-agent-message ~ .feed-user-actions { justify-content: flex-start; }
+
+/* With a pointer, the actions sit beside the bubble, so the reply follows at once. */
+@media (min-width: 561px) and (hover: hover) and (pointer: fine) {
+  .feed-row > .feed-agent-message ~ .feed-user-actions { align-self: flex-end; margin: -26px 0 0; }
+  .feed-agent-message { margin-inline-end: 64px; }
+  .feed-row.direct-feed-row:has(> .feed-agent-message) { margin-bottom: 14px; }
+}

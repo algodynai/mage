@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-wor
 import { AgentDoc, defineExtension, hook, NestedCallDoc, ToolTask, type ConversationId, type HookApi, type Registry, type TaskId, type ToolNamespace } from "@earendil-works/pi-durable";
 import { renderToolSignature } from "@earendil-works/pi-codemode";
 import { createToolDeferralCatalog } from "@mage/shared/tool-deferral";
-import { DURABLE_MAIN_SESSION_ID, type ExtensionAgentTool, type ExtensionAgentToolContext, type McpAppViewReference, type PrivateThreadScope } from "@mage/shared";
+import { DURABLE_MAIN_SESSION_ID, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionRunInfo, type McpAppViewReference, type PrivateThreadScope } from "@mage/shared";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { getAgent, loadConfig } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
@@ -128,6 +128,7 @@ export function createDurableTools(
   ownerHistory?: (id: ConversationId) => boolean,
   /** The scope of a private thread of an extension. Throws `DurableAccessDenied` when the extension refuses it. */
   checkThreadScope?: (id: ConversationId) => Promise<PrivateThreadScope | undefined>,
+  toolTurn?: (id: ConversationId) => Promise<ExtensionRunInfo["turn"]>,
 ) {
   /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
   const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
@@ -310,6 +311,7 @@ export function createDurableTools(
           subagent: { sandboxed, environment, ...(sandboxed && { cwd: sandboxWorkdir(project), isolated: !!project }), parentTools: (mode: "sync" | "async") => inheritedTools(id, mode === "async", environment, signal) },
         }),
         ...(await runHasNonHumanInput?.(id) ? { nonHumanInput: true } : {}),
+        ...(extensionId === "projects" && { turn: await toolTurn?.(id) }),
         // A background call can outlive its turn, so it has no person.
         ...(["open_loops_list", "open_loops_withdraw", "open_loops_tag"].includes(canonicalName) && !inheritedBackground &&
           { openLoopsReader: await openLoopsReader?.(id) }) },

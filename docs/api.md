@@ -1298,6 +1298,9 @@ Each subscription starts at sequence 1 with a `feed_snapshot`. A snapshot
 replaces the client window. For a `feed_delta`, update or append the listed
 items by ID and then discard all items before `dropBefore` when present.
 Both frames carry the latest `hasBefore` and `live` values and may include seams.
+A user item that an agent passed on for a person (`project_send`) has
+`agent: { id, for? }`: the ID of the sending agent and the name of the person.
+Its `sender` is the name of the agent. Other user items have no `agent`.
 User items admitted as a steer or interrupt include that `inTurn` value in live
 feed updates and history. Queued and idle sends omit it.
 A frame can include `revokedCloseKeys`, the close keys of deleted threads.

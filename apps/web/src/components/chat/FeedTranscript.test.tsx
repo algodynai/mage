@@ -11,6 +11,7 @@ import { createFeedWindow } from "./feed-window";
 import { createAppViews, viewKey } from "./appViews";
 import { createChatSubagents } from "./chat-subagents";
 import { fetchChatSubagents } from "../../api/subagents";
+import { clearCached } from "../../api/cache";
 
 vi.mock("../../api/subagents", () => ({ fetchChatSubagents: vi.fn(async () => ({ items: [] })) }));
 
@@ -1044,4 +1045,113 @@ it("calls a running, finished and reported run a worker, without the word subage
   fireEvent.click(running);
   expect(getByRole(root, "button", { name: "Stop worker" })).toBeTruthy();
   expect(queryByRole(root, "button", { name: "Stop subagent" })).toBeNull();
+});
+
+const sendResult = { status: "sent", project: { id: "billing", title: "Billing tests" }, link: "/chat/lead?thread=t-1",
+  summary: "Do invoice webhooks first" };
+const send = (result: object = sendResult, extra: Partial<FeedToolCall> = {}): FeedToolCall => ({ id: "pass", name: "project_send",
+  status: "done", isError: false, endedAt: later, result: { text: JSON.stringify(result) }, ...extra });
+
+/** A stored answer that made these calls, with its reply. */
+function answered(calls: FeedToolCall[], room = false) {
+  const detail: FeedDetail = { id: "m_sent", timestamp: finished, text: "Message sent.", reasoning: [], toolCalls: calls,
+    parts: [...calls.map((call) => ({ type: "tool" as const, call })), { type: "text", text: "Message sent.", timestamp: finished }] };
+  const chat = mount(async () => detail, "simple", room);
+  chat.frame([{ ...detail, role: "assistant", toolCallCount: calls.length }]);
+  return chat;
+}
+const settledTrace = () => waitFor(() => expect(root.textContent).toContain("Worked · 1 step"));
+const openProject = () => queryByRole(root, "link", { name: "Open project" });
+
+it("shows where a passed-on instruction went, between the activity and the reply", async () => {
+  answered([send()]);
+  const link = await waitFor(() => getByRole(root, "link", { name: "Open project" }));
+  expect(link.getAttribute("href")).toBe("/chat/lead?thread=t-1");
+  const line = link.closest(".feed-project-send")!;
+  expect(line.textContent).toContain("Sent to Billing tests·Do invoice webhooks first·Open project");
+  expect(line.querySelector("time")!.getAttribute("datetime")).toBe("2026-10-01T10:03:00.000Z");
+  expectOrder(root.querySelector(".yp-activity")!, line, getByText(root, "Message sent."));
+});
+
+it("shows the line for a send inside codemode", async () => {
+  const parent: FeedToolCall = { ...scan, id: "batch", name: "codemode", result: { text: "console output" } };
+  answered([parent, send(sendResult, { id: "batch/c1", parentToolCallId: "batch", arguments: undefined })]);
+  await waitFor(() => expect(openProject()).not.toBeNull());
+  expect(root.querySelectorAll(".feed-project-send")).toHaveLength(1);
+});
+
+it("draws no line for a send that an earlier call already made", async () => {
+  answered([send({ project: sendResult.project, link: sendResult.link, duplicate: true,
+    note: "An earlier call already sent this. Nothing new was sent." })]);
+  await settledTrace();
+  expect(openProject()).toBeNull();
+  expect(root.textContent).not.toContain("Sent to");
+});
+
+it("keeps a failed send as a normal failed step", async () => {
+  answered([send(undefined, { status: "error", isError: true, result: { text: "Project Billing tests is archived." } })]);
+  await waitFor(() => expect(root.textContent).toContain("1 step"));
+  fireEvent.click(root.querySelector<HTMLElement>(".yp-activity summary")!);
+  await waitFor(() => expect(root.textContent).toContain("Failed"));
+  expect(root.querySelector(".feed-project-send")).toBeNull();
+});
+
+it("shows the line while the turn still runs, from the detail of its stored round", async () => {
+  const call = send();
+  const detail: FeedDetail = { id: "m_sent", timestamp: finished, text: "", reasoning: [], toolCalls: [call],
+    parts: [{ type: "tool", call }] };
+  // A live frame has the state of a call, without its result.
+  const liveCall = { ...call, result: undefined };
+  const live = (status: FeedToolCall["status"]): FeedLive => ({ runId: "turn", text: "", reasoning: [],
+    toolCalls: [{ ...liveCall, status }], parts: [{ type: "tool", call: { ...liveCall, status } }] });
+  let stored = false;
+  const chat = mount(async () => stored ? detail : { ...detail, toolCalls: [liveCall], parts: [{ type: "tool", call: liveCall }] }, "simple");
+  const item: FeedItem = { id: "m_sent", role: "assistant", text: "", timestamp: finished, toolCallCount: 1 };
+  chat.frame([item], live("running"));
+  await waitFor(() => expect(root.querySelector(".yp-activity")).not.toBeNull());
+  expect(openProject()).toBeNull();
+  stored = true;
+  chat.frame([item], live("done"));
+  await waitFor(() => expect(openProject()).not.toBeNull());
+});
+
+it("gives a room the line without Open project, as other members cannot open the chat", async () => {
+  answered([send()], true);
+  await waitFor(() => expect(root.textContent).toContain("Sent to Billing tests·Do invoice webhooks first"));
+  expect(openProject()).toBeNull();
+});
+
+const passedOn: Extract<FeedItem, { role: "user" }> = { id: "m_passed", role: "user", sender: "Grug", surface: "web", timestamp: started,
+  text: "Do invoice webhooks first.", agent: { id: "grug", for: "Thinh" } };
+const listAgents = (...agents: object[]) => {
+  clearCached();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(agents)));
+};
+const picture = () => root.querySelector<HTMLImageElement>(".feed-agent-face img");
+
+it("shows a message of an agent under its picture and name, for the person, with the time", async () => {
+  listAgents({ id: "grug", name: "Grug", avatar: "/api/agents/grug/avatar" });
+  mount(noLoad, "simple", false, { showUserActions: true }).frame([passedOn]);
+  const name = getByText(root, "Grug", { selector: "strong" });
+  const head = name.parentElement!;
+  expect(head.textContent).toMatch(/^Grug\s*for Thinh · /);
+  expect(head.querySelector("time")!.getAttribute("datetime")).toBe("2026-10-01T10:00:00.000Z");
+  expect(getByText(root, "Do invoice webhooks first.")).toBeTruthy();
+  await waitFor(() => expect(picture()!.getAttribute("src")).toBe("/api/agents/grug/avatar"));
+  expect(root.querySelector(".message.user")).toBeNull();
+  expect(root.querySelector(".feed-user-row")).toBeNull();
+  expect(getByRole(root, "button", { name: "Copy message" })).toBeTruthy();
+});
+
+it("gives an agent that the list does not have the default picture", async () => {
+  listAgents({ id: "pom", name: "Pom", avatar: "/api/agents/pom/avatar" });
+  mount(noLoad, "simple").frame([passedOn]);
+  await waitFor(() => expect(picture()!.getAttribute("src")).toMatch(/^data:image\/svg/));
+});
+
+it("leaves a message of the person on the right, without a picture or a name", () => {
+  mount(noLoad, "simple").frame([{ ...passedOn, id: "m_own", sender: "Thinh", agent: undefined }]);
+  expect(root.querySelector(".feed-user-row .message.user")!.textContent).toContain("Do invoice webhooks first.");
+  expect(root.querySelector(".feed-agent-face")).toBeNull();
+  expect(queryByText(root, "Thinh", { selector: "strong" })).toBeNull();
 });

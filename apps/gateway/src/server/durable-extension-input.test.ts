@@ -88,6 +88,41 @@ it.each(["open", "closed", "deleted"])("routes an interview wake for a %s privat
   }
 }, 20_000);
 
+it.each(["open", "closed", "deleted"])("keeps a wake without Main fallback out of Main, with a %s private thread", async (state) => {
+  let context!: ExtensionContext;
+  const gateway = await startDurableTestGateway({ startChannels(ctx) { context = ctx; } });
+  try {
+    const created = await gateway.request("local", threads, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    const { id: threadId } = await created.json() as { id: string };
+    const sessionId = `thread:${threadId}`;
+    gateway.script("I'll use this thread for inventory.");
+    expect((await gateway.send("local", "Start inventory.", { sessionId, clientSendId: "inventory" })).status).toBe(202);
+    if (state !== "open") {
+      expect((await gateway.request("local", `${threads}/${threadId}/close`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: '{"generation":1}',
+      })).status).toBe(200);
+      if (state === "deleted") expect((await gateway.request("local", `${threads}/${threadId}`, { method: "DELETE" })).status).toBe(204);
+    }
+    const main = (await gateway.waitForIdle("local")).items;
+    gateway.script("I received the inventory count.");
+    const submitted = context.submitExtensionInput!({
+      agentId: "pilot", owner: "local", label: "Interview", target: { threadId }, mainFallback: false,
+      requestId: "interview:strict", text: "How many seedlings? Six.",
+    });
+    if (state === "open") {
+      expect(await submitted).toEqual({ status: "admitted", duplicate: false });
+      expect((await gateway.waitForIdle("local", sessionId)).items.at(-2)).toMatchObject({ text: "How many seedlings? Six." });
+    } else {
+      await expect(submitted).rejects.toThrow(state === "closed" ? "Thread is closed" : "Thread not found");
+    }
+    expect((await gateway.waitForIdle("local")).items).toEqual(main);
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);
+
 it("declines the input when Durable mode is disabled", async () => {
   let context!: ExtensionContext;
   const gateway = await startDurableTestGateway({ enableDurableMode: false, startChannels(ctx) { context = ctx; } });

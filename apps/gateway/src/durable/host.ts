@@ -203,7 +203,7 @@ export type ReadOnlyChat = {
   messageCount: number;
   firstUserMessage: string;
 };
-type WebSubmission = DurableWebInput & { threadId?: string; subagent?: StoredSubagentReport; extension?: true };
+type WebSubmission = DurableWebInput & { threadId?: string; subagent?: StoredSubagentReport; extension?: true; agent?: { id: string; for?: string } };
 type Admission = {
   surface: "web";
   sender: WebSender;
@@ -213,6 +213,7 @@ type Admission = {
   deviceTurnToken?: string;
   subagent?: StoredSubagentReport;
   extension?: true;
+  agent?: { id: string; for?: string };
 } | DmChannelInput | RoomThreadAdmission | SharedChannelAdmission;
 type ReadSharedHistory = (notBefore: number, after?: ChannelMessage) => Promise<ChannelHistoryResult | undefined>;
 type SharedChannelAdmission = ChannelMessageInput & {
@@ -496,7 +497,8 @@ export class DurableHost {
         if (!host) throw new Error("Durable host is not open.");
         return host.threadCloseTool(id, args);
       }, async (id) => host?.rooms?.requester(id), async (id) => host?.openLoopsReader(id),
-      (id) => host?.rooms?.ownerHistoryOffered(id) === true, async (id) => host?.checkConversationScope(id));
+      (id) => host?.rooms?.ownerHistoryOffered(id) === true, async (id) => host?.checkConversationScope(id),
+      async (id) => host?.toolTurn(id));
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
       return harness;
@@ -781,25 +783,29 @@ export class DurableHost {
   }
 
   private async submitTargetedWebInput(
-    { owner, label, target, text, requestId }: ExtensionInput,
+    { owner, label, target, text, requestId, mainFallback, fromAgent }: ExtensionInput,
     subagent?: StoredSubagentReport,
   ): Promise<ExtensionInputResult> {
     const sender = { id: owner, name: label };
     let message = text;
     let clientSendId = requestId;
+    const agent = fromAgent === undefined ? undefined
+      : { id: fromAgent, for: (owner === "local" ? localUserName() : await accountName(owner)) || undefined };
     if (target !== "main") {
       if ("roomId" in target) return { status: "not_durable" };
       const { threadId } = target;
+      // A broken record can name no thread, and input without a thread goes to Main.
+      if (mainFallback === false && !threadId) throw new ThreadError(404, "Thread not found");
       try {
-        const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, threadId, subagent, extension: true });
+        const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, threadId, subagent, extension: true, agent });
         return { status: "admitted", duplicate };
       } catch (error) {
-        if (!(error instanceof ThreadError) || (error.status !== 404 && error.status !== 409)) throw error;
+        if (mainFallback === false || !(error instanceof ThreadError) || (error.status !== 404 && error.status !== 409)) throw error;
       }
       message = `Thread ${threadId}:\n${text}`;
       clientSendId += ":main";
     }
-    const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, subagent, extension: true });
+    const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, subagent, extension: true, agent });
     return { status: "admitted", duplicate };
   }
 
@@ -820,7 +826,7 @@ export class DurableHost {
 
   private async admitWebInput(
     sender: WebSender,
-    { message, clientSendId, attachments, threadId, subagent, extension }: WebSubmission,
+    { message, clientSendId, attachments, threadId, subagent, extension, agent }: WebSubmission,
     deviceTurnToken?: string,
   ) {
     // New personal input is refused before it is queued, joined or steered into a live run.
@@ -847,7 +853,7 @@ export class DurableHost {
       return true;
     };
     const admitted = await this.admit(conversation, {
-      surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, deviceTurnToken, subagent, extension,
+      surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, deviceTurnToken, subagent, extension, agent,
     }, eligible, undefined, threadId === undefined ? undefined : () => {
       checkThread();
       return true;
@@ -2537,7 +2543,8 @@ export class DurableHost {
         } };
       }));
       const modelText = appendAttachmentContext(
-        `[from ${name.replace(/[\r\n[\]]/g, " ")} via ${surface}]\n${text}`,
+        `[from ${[name, ...(source.surface === "web" && source.agent ? [source.agent.for ?? "the user"] : [])]
+          .map((part) => part.replace(/[\r\n[\]]/g, " ")).join(" for ")} via ${surface}]\n${text}`,
         [
           await buildDocumentAttachmentContext(attachments, { includeUnextractedPath: true, pathFor }),
           ...images.map((image) => `Image: ${image.filename}\nPath: ${image.path}`),
@@ -2622,6 +2629,7 @@ export class DurableHost {
             ? { timestamp, text, surface, sender: source.sender, route: { surface: "web", user: source.sender.id },
                 ...(files?.length && { attachments: files }), ...(source.subagent && { subagent: source.subagent }),
                 ...(source.extension && { extension: true }),
+                ...(source.agent && { agent: source.agent }),
                 ...((inTurn === "steer" || inTurn === "interrupt") && { inTurn }) }
             : { timestamp, text, surface, ...(source.owner !== undefined && { owner: source.owner }), actor: source.actor, route: source.route, ...(files?.length && { attachments: files }) };
           const submissionId = await conversation.admit(tx, {
@@ -4054,6 +4062,15 @@ export class DurableHost {
       }
       return false;
     }, context);
+  }
+
+  /** The running turn, for the tools of `projects`. */
+  private async toolTurn(id: ConversationId) {
+    const conversation = await this.harness.conversation(id, context);
+    const run = (await this.harness.snapshot(LiveDoc, id, context))?.run;
+    if (!conversation || !run) return;
+    const room = await this.rooms?.personStart(id);
+    return { key: `${this.agent.id}:${id}:${await runIdFor(this.harness, conversation, run)}`, ...(room && { room }) };
   }
 
   /**

@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { Route, Router } from "@solidjs/router";
 import { createSignal, Show } from "solid-js";
 import { saveDurableMode } from "../../api/durable-mode";
+import type { Screen } from "../../lib/unread";
 import { clearCached } from "../../api/cache";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../../lib/capabilities";
 import { resetExtensionItemsForTests } from "../../lib/extension-items";
@@ -14,6 +15,7 @@ import { setImpersonationStatus } from "../ImpersonationBanner";
 import { ToastHost } from "../../lib/toast";
 import { DurableAgentList, type SidebarMenuProps } from "../DurableAgentList";
 import { GroupPage } from "../group/GroupPage";
+import { TurnNotifier } from "../TurnNotifier";
 import { PageToolbarSlot } from "../PageToolbar";
 import { sidebarSources } from "./sources";
 
@@ -30,7 +32,9 @@ function Menu(props: SidebarMenuProps) {
   );
 }
 
-const agents = [{ id: "connie", name: "Connie", role: "Writer" }];
+const connie = { id: "connie", name: "Connie", role: "Writer" };
+let agents: object[];
+let threadsAsTabs: boolean;
 const plum = { type: "jar", id: "plum jam", key: "ext//pantry/jar/plum%20jam", title: "Plum jam", path: "/x/pantry/jar/plum",
   activityAt: Date.now() - 3_600_000, canRename: true,
   actions: [{ id: "seal", name: "Seal" }, { id: "discard", name: "Throw out", icon: "trash", confirm: "Throw this jar out?" }] };
@@ -54,10 +58,12 @@ beforeEach(() => {
   stored = { items: [], pinned: [], groups: [] };
   posts = []; calls = []; actionError = undefined;
   give(pantry());
+  agents = [connie];
+  threadsAsTabs = true;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
-    if (url === "/api/me/durable-mode") return Response.json({ enabled: true, threadsAsTabs: true });
+    if (url === "/api/me/durable-mode") return Response.json({ enabled: true, threadsAsTabs });
     if (url === "/api/me/sidebar-extensions") return answer();
     if (url === "/api/me/sidebar-extensions/action") {
       posts.push(JSON.parse(String(init!.body)));
@@ -90,12 +96,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(path = "/") {
+async function mount(path = "/", on: { selectedId?: string; screen?: Screen } = {}) {
   await saveDurableMode(true);
   history.replaceState(null, "", path);
   const container = document.body.appendChild(document.createElement("div"));
   dispose = render(() => <Router><Route path="*" component={() =>
-    <DurableAgentList selectedPath={path} visible screen={{}} now={Date.now()} relativeTime={() => "1h"} Menu={Menu}
+    <DurableAgentList selectedId={on.selectedId} selectedPath={path.split("?")[0]!} visible screen={on.screen ?? {}} now={Date.now()} relativeTime={() => "1h"} Menu={Menu}
       dismissMenu={() => {}} announceFinish={() => {}} />} /></Router>, container);
   const view = within(container);
   await vi.waitFor(() => expect(view.getByRole("link", { name: /Connie/ })).toBeTruthy());
@@ -493,5 +499,135 @@ describe("the failure text of a local action", () => {
     const dialog = within(view.getByRole("alertdialog", { name: "Throw this jar out?" }));
     dialog.getByRole("button", { name: "Throw out" }).click();
     await vi.waitFor(() => expect(dialog.getByRole("alert").textContent).toBe("shelf_full"));
+  });
+});
+
+describe("an agent that is hidden from the sidebar", () => {
+  const otto = { id: "otto", name: "Otto", hiddenFromSidebar: true };
+  const arrangement = () => ({ items: ["agent/otto", "agent/connie"], pinned: [],
+    groups: [{ id: "g1", name: "Autumn", items: ["agent/otto"] }] });
+
+  it("has no row, keeps its place, and comes back without the field", async () => {
+    agents = [connie, otto];
+    stored = arrangement();
+    stored.pinned = ["agent/otto"];
+    const { view, row } = await mount();
+    expect(view.queryByRole("link", { name: /^Otto/ })).toBeNull();
+    expect(stored.pinned).toEqual(["agent/otto"]);
+    agents = [connie, { id: "otto", name: "Otto" }];
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(row("Otto")).toBeTruthy());
+  });
+
+  it("is on no group page and not among the items that Add can move", async () => {
+    agents = [connie, otto];
+    stored = arrangement();
+    agents = [connie, otto, { id: "pia", name: "Pia", hiddenFromSidebar: true }];
+    stored.groups[0]!.items = ["agent/otto", "agent/connie"];
+    await saveDurableMode(true);
+    const container = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => <Router><Route path="*" component={() =>
+      <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><GroupPage groupId="g1" sources={sidebarSources({
+        selectedPath: "/groups/g1", visible: true, screen: {}, now: Date.now(), relativeTime: () => "1h",
+      })} /></>}</PageToolbarSlot>} /></Router>, container);
+    const view = within(container);
+    await vi.waitFor(() => expect(view.getByRole("link", { name: /Connie/ })).toBeTruthy());
+    expect(view.queryByRole("link", { name: /Otto/ })).toBeNull();
+    view.getByRole("button", { name: "Add" }).click();
+    const add = within(await within(document.body).findByRole("group", { name: "Add to group" }));
+    // Pia is in no group, so only the hidden field keeps it out of Add.
+    expect(add.queryByText("Pia")).toBeNull();
+  });
+});
+
+/** The project of an agent: an item that is a thread of that agent. */
+const talk = { type: "jar", id: "talk", key: "ext//pantry/jar/talk", title: "Talk",
+  thread: { agentId: "connie", id: "t-1" }, lastMessage: "Lead: Done.", unread: true };
+const inThread = { selectedId: "connie", screen: { agentId: "connie", thread: "t-1" } };
+const inMain = { selectedId: "connie", screen: { agentId: "connie" } };
+const current = (link: HTMLElement) => link.getAttribute("aria-current");
+
+describe("the open project", () => {
+  beforeEach(() => give(pantry([talk])));
+
+  it.each([
+    ["in the list", { items: [], pinned: [], groups: [] }],
+    ["as a pinned tile", { items: [], pinned: [talk.key], groups: [] }],
+    ["in a group", { items: [], pinned: [], groups: [{ id: "g1", name: "Autumn", items: [talk.key] }] }],
+  ])("is selected and has no dot, %s", async (_place, arrangement) => {
+    stored = arrangement;
+    const { row, shown, container } = await mount("/chat/connie?thread=t-1", inThread);
+    await shown("Talk");
+    expect(current(row("Talk"))).toBe("page");
+    expect(container.querySelector(".durable-agent-dot")).toBeNull();
+  });
+
+  it("is not selected in Main of its agent, and keeps its dot", async () => {
+    const { row, shown, container } = await mount("/chat/connie", inMain);
+    await shown("Talk");
+    expect(current(row("Talk"))).toBeNull();
+    expect(container.querySelector(".durable-agent-dot")).toBeTruthy();
+    expect(current(row("Connie"))).toBe("page");
+  });
+});
+
+describe("the row of the lead", () => {
+  beforeEach(() => give(pantry([talk])));
+
+  it.each([true, false])("is not selected while its project is open, threads as tabs %s", async (tabs) => {
+    threadsAsTabs = tabs;
+    const { row, shown } = await mount("/chat/connie?thread=t-1", inThread);
+    await shown("Talk");
+    expect(current(row("Talk"))).toBe("page");
+    await vi.waitFor(() => expect(current(row("Connie"))).toBeNull());
+  });
+});
+
+describe("a project of a linked gateway", () => {
+  it("names its gateway only in the tooltip, as a thread row does", async () => {
+    const thread = { agentId: "connie@Mac-Studio", id: "t-1" };
+    giveBoth([], studio([{ ...talk, key: "ext/Mac-Studio/pantry/jar/talk", thread }]));
+    const { row, shown, container } = await mount();
+    await shown("Talk");
+    expect(row("Talk").textContent).toBe("Talk");
+    expect(row("Talk").getAttribute("title")).toBe("Jar · Mac-Studio · Lead: Done.");
+    expect(container.querySelector('[title^="Runs on"]')).toBeNull();
+  });
+});
+
+describe("a run of an agent with a thread item", () => {
+  class Socket {
+    static OPEN = 1;
+    static last: Socket;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    constructor() { Socket.last = this; }
+    send() {}
+    close() {}
+  }
+
+  it("reads the items again, and an event of another agent does not", async () => {
+    vi.stubGlobal("WebSocket", Socket);
+    give(pantry([{ ...talk, working: false }]));
+    const stopEvents = render(() => <TurnNotifier enabled={true} />, document.body.appendChild(document.createElement("div")));
+    try {
+      const { row, shown } = await mount();
+      await shown("Talk");
+      const reads = () => calls.filter((url) => url === "/api/me/sidebar-extensions").length;
+      const before = reads();
+      const activity = (agentId: string) =>
+        Socket.last.onmessage!({ data: JSON.stringify({ type: "agent_activity", agentId }) });
+      give(pantry([{ ...talk, working: true }]));
+      activity("otto");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(reads()).toBe(before);
+      activity("connie");
+      await vi.waitFor(() => expect(row("Talk").textContent).toContain(", working"));
+      expect(reads()).toBe(before + 1);
+    } finally {
+      stopEvents();
+    }
   });
 });

@@ -2,6 +2,7 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import { answeredExtensions, extensionAnswers, extensionItemHref, runExtensionAction, watchExtensionItems, type AnsweredExtension, type ExtensionItem } from "../../lib/extension-items";
 import { showToast } from "../../lib/toast";
+import type { Screen } from "../../lib/unread";
 import { impersonationStatus } from "../ImpersonationBanner";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { iconName } from "../ui/Icon";
@@ -11,6 +12,8 @@ type Found = { extension: AnsweredExtension; item: ExtensionItem };
 
 export function extensionSource(props: {
   selectedPath: string;
+  /** The conversation on the screen. */
+  screen: Screen;
   visible: boolean;
   now: number;
   relativeTime: (timestamp: number, now: number) => string;
@@ -50,15 +53,26 @@ export function extensionSource(props: {
       const type = () => found().extension.types.find(({ id }) => id === item().type);
       const target = () => ({ gateway: found().extension.gateway, extension: found().extension.id, type: item().type, id: item().id });
       const href = () => extensionItemHref(found().extension.id, item(), found().extension.gateway);
+      // An item with a thread is its chat, so the path alone does not say that it is open.
+      const selected = () => {
+        const { thread } = item();
+        return thread ? props.screen.agentId === thread.agentId && props.screen.thread === thread.id
+          : props.selectedPath === href();
+      };
       return {
         key,
         get face() { return { icon: iconName(type()?.icon) }; },
         get name() { return item().title; },
         get about() { return type()?.name; },
         get preview() { return item().lastMessage; },
-        get gateway() { return found().extension.gateway; },
+        // As a thread row does, an item with a thread names its gateway in the tooltip only.
+        get gateway() { return item().thread ? undefined : found().extension.gateway; },
+        get tooltip() {
+          return item().thread
+            ? [type()?.name, found().extension.gateway, item().lastMessage].filter(Boolean).join(" · ") : undefined;
+        },
         get href() { return href(); },
-        get unread() { return item().unread === true; },
+        get unread() { return item().unread === true && !(item().thread && selected()); },
         get working() { return item().working === true; },
         get status() { return item().working ? ", working" : undefined; },
         get time() {
@@ -66,7 +80,7 @@ export function extensionSource(props: {
           // An extension can send a time that no date holds.
           return at && !Number.isNaN(new Date(at).getTime()) ? { at, label: props.relativeTime(at, props.now) } : undefined;
         },
-        get selected() { return props.selectedPath === href(); },
+        get selected() { return selected(); },
         get renameLabel() { return `${type()?.name ?? "Item"} name`; },
         get rename() {
           if (readOnly() || !item().canRename) return undefined;

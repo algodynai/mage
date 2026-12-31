@@ -147,6 +147,7 @@ async function stageAgent(finalDir: string, stagingDir: string, id: string, body
     const avatar = await stageAvatar(stagingDir, body.avatar, options.upload, options.onboarding);
     const agent = AgentYamlConfigSchema.parse({
       id, name: body.name, role: body.role || undefined, description: body.purpose, avatar: avatar.filename ?? undefined, ...modelSelection(body.model),
+      hiddenFromSidebar: options.hiddenFromSidebar,
     });
     await fs.writeFile(path.join(stagingDir, "agent.yaml"), yaml.dump(agent));
     await fs.writeFile(path.join(stagingDir, "AGENTS.md"), instructions.text);
@@ -228,6 +229,7 @@ type CreateOptions = {
   access?: CreateAccess;
   /** Use exactly this ID, and fail when it is not free. */
   id?: string;
+  hiddenFromSidebar?: boolean;
 };
 
 export function createAgentWriter(

@@ -119,6 +119,104 @@ it.each([false, true])("toggles the sidebar and presents unread news on the desk
   }
 });
 
+it("does not light the dot on Chats for an agent that is hidden from the sidebar", async () => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: "rail-hidden-agent" } });
+  setSidebarCollapsedPersistent(true);
+  let rueUnread = true;
+  const entry = (unread: boolean) => ({ running: false, unread, mainUnread: unread, lastResponseAt: 1, excerpt: "Ready." });
+  const dispose = mountShell((path) => {
+    if (path.endsWith("/me/durable-mode")) return { enabled: true };
+    if (path.endsWith("/agents")) return [{ id: "sage", name: "Sage", hiddenFromSidebar: true }, { id: "rue", name: "Rue" }];
+    if (path.endsWith("/me/agent-activity")) return {
+      agents: { sage: entry(true), rue: entry(rueUnread) },
+      threads: [{ id: "glaze", agentId: "sage", title: "Glaze", lastActivityAt: 1, unread: true, working: false }],
+    };
+    return { items: [] };
+  });
+  const activity = startAgentActivity(() => {});
+  try {
+    const rail = () => within(getByRole(document.body, "navigation", { name: "Primary" }));
+    await vi.waitFor(() => expect(rail().getByRole("img", { name: "New messages" })).toBeTruthy());
+    rueUnread = false;
+    await activity.refresh();
+    await vi.waitFor(() => expect(rail().queryByRole("img", { name: "New messages" })).toBeNull());
+  } finally {
+    activity.stop();
+    dispose();
+  }
+});
+
+it("waits for the agent list before the dot on Chats, and reads it again after a failure", async () => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: "rail-hidden-agent-late" } });
+  setSidebarCollapsedPersistent(true);
+  let listFails = true;
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
+    if (path.endsWith("/agents")) {
+      return listFails ? new Response(null, { status: 500 })
+        : Response.json([{ id: "sage", name: "Sage", hiddenFromSidebar: true }, { id: "rue", name: "Rue" }]);
+    }
+    if (path.endsWith("/me/agent-activity")) {
+      const entry = { running: false, unread: true, mainUnread: true, lastResponseAt: 1, excerpt: "Ready." };
+      return Response.json({ agents: { sage: entry, rue: { ...entry, unread: !listFails, mainUnread: !listFails } } });
+    }
+    return Response.json({ items: [] });
+  });
+  const history = createMemoryHistory();
+  const dispose = render(() => <MemoryRouter history={history}><Route path="*" component={() => <LeftNavShell />} /></MemoryRouter>, document.body);
+  const activity = startAgentActivity(() => {});
+  try {
+    const dot = () => within(getByRole(document.body, "navigation", { name: "Primary" })).queryByRole("img", { name: "New messages" });
+    await activity.refresh();
+    await vi.waitFor(() => expect(fetched.mock.calls.some(([input]) => String(input).endsWith("/agents"))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(dot()).toBeNull();
+    listFails = false;
+    await activity.refresh();
+    await vi.waitFor(() => expect(dot()).toBeTruthy());
+  } finally {
+    activity.stop();
+    dispose();
+  }
+});
+
+it("reads the agent list again for an agent that it does not have, before that agent counts", async () => {
+  setCapabilitiesForTests({ multiUser: true, user: { id: "rail-hidden-linked-late" } });
+  setSidebarCollapsedPersistent(true);
+  // The linked gateway misses the first read of the agents, then answers the activity.
+  let linkedListed = false;
+  let lead = false;
+  let juno = false;
+  const entry = (unread: boolean) => ({ running: false, unread, mainUnread: unread, lastResponseAt: 1, excerpt: "Ready." });
+  const dispose = mountShell((path) => {
+    if (path.endsWith("/me/durable-mode")) return { enabled: true };
+    if (path.endsWith("/agents")) return [{ id: "rue", name: "Rue" }, ...(linkedListed
+      ? [{ id: "lead@studio", name: "Lead", hiddenFromSidebar: true }, { id: "juno@studio", name: "Juno" }] : [])];
+    if (path.endsWith("/me/agent-activity")) return { agents: { rue: entry(false),
+      ...(lead ? { "lead@studio": entry(true), "juno@studio": entry(juno) } : {}) } };
+    return { items: [] };
+  });
+  const activity = startAgentActivity(() => {});
+  try {
+    const dot = () => within(getByRole(document.body, "navigation", { name: "Primary" })).queryByRole("img", { name: "New messages" });
+    await activity.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    linkedListed = true;
+    lead = true;
+    await activity.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(dot()).toBeNull();
+    juno = true;
+    await activity.refresh();
+    await vi.waitFor(() => expect(dot()).toBeTruthy());
+  } finally {
+    activity.stop();
+    dispose();
+  }
+});
+
 const toggleSidebarForTest = () => getByRole(document.body, "button", { name: "Toggle sidebar" }).click();
 
 it.each([

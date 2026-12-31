@@ -22,6 +22,8 @@ export type ExtensionItem = {
   activityAt?: number;
   unread?: boolean;
   working?: boolean;
+  /** When the newest finished reply of the thread started and ended. */
+  reply?: { startedAt: number; finishedAt: number };
   canRename?: boolean;
   actions?: { id: string; name: string; icon?: string; confirm?: string }[];
 };
@@ -50,6 +52,11 @@ export const extensionAnswers = () => current()?.extensions;
 export const extensionReadFailed = () => current()?.failed === true;
 export const awayGateways = () => current()?.away ?? [];
 export const answeredExtensions = () => (extensionAnswers() ?? []).filter((entry) => entry.status === "ok");
+
+/** The item that is this thread of the agent, for example the project of a chat. */
+export const findThreadItem = (agentId: string | undefined, threadId: string | undefined) =>
+  threadId === undefined ? undefined : answeredExtensions().flatMap((extension) => extension.items)
+    .find((item) => item.thread?.agentId === agentId && item.thread?.id === threadId);
 
 /** The address of an item: its chat, or else its page next to the sidebar. */
 export const extensionItemHref = (extension: string, { type, id, thread }: Pick<ExtensionItem, "type" | "id" | "thread">, gateway?: string) =>
@@ -100,6 +107,14 @@ export function readExtensionItems(): Promise<void> {
   const done = readOnce(account).finally(() => { if (reading?.done === done) reading = undefined; });
   reading = { owner: account, done };
   return done;
+}
+
+/** A run of an agent started or ended. Only an agent with a thread item changes what the items show. */
+export function noteAgentActivity(agentId: string) {
+  if (document.hidden || !watchers.size) return;
+  if (answeredExtensions().some((extension) => extension.items.some((item) => item.thread?.agentId === agentId))) {
+    void readExtensionItems();
+  }
 }
 
 /**

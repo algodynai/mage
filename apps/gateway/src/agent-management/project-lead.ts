@@ -51,6 +51,6 @@ export async function ensureProjectLead({ agentId }: { agentId?: string } = {}):
     role: "Leads your projects",
     avatar: { shape: "petal", mood: "focused", color: "periwinkle" },
     model: choice,
-  }, { ...options, id: ID });
+  }, { ...options, id: ID, hiddenFromSidebar: true });
   return ID;
 }

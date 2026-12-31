@@ -8,6 +8,7 @@ import { agentActivity, agentExitPhase, finishedAgentTurns, mainWorking } from "
 import { agentsChanged, knownAgents, loadAgents, setKnownAgents } from "../../lib/agent-list";
 import { createCanCreateAgent } from "../../lib/can-create-agent";
 import { prefetchChat } from "../../lib/chat-prefetch";
+import { findThreadItem } from "../../lib/extension-items";
 import { threadsInSidebar } from "../../lib/thread-items";
 import { agentUnread, mainChatUnread, type Screen } from "../../lib/unread";
 import { AgentAvatarFill } from "../AgentAvatarFill";
@@ -127,6 +128,7 @@ export function agentSource(props: {
   }, { initialValue: knownAgents() ?? [] });
   // `latest`: a read of the pending resource would replace the whole app with its loading fallback.
   const agentList = () => agents.latest;
+  const rowAgents = () => agentList().filter((agent) => !agent.hiddenFromSidebar);
   createEffect(on(finishedAgentTurns, (finished) => {
     if (!props.announceFinish || !finished.length) return;
     const names = new Map(agentList().map(({ id, name }) => [id, name]));
@@ -303,7 +305,12 @@ export function agentSource(props: {
       get unread() { return unread(); },
       get news() { return news(); },
       get working() { return working(); },
-      get selected() { return (opening() ?? props.selectedId) === id && !(apart() && props.screen.thread); },
+      get selected() {
+        const { agentId, thread } = props.screen;
+        // A thread with a row of its own takes the selection from the row of its agent.
+        if (agentId === id && (apart() ? thread : findThreadItem(id, thread))) return false;
+        return (opening() ?? props.selectedId) === id;
+      },
       get phase() { return closing() ? "closing" as const : exit()?.closing === false ? "released" as const : undefined; },
       get time() { return timestamp() ? { at: timestamp(), label: time() } : undefined; },
       get status() {
@@ -350,13 +357,13 @@ export function agentSource(props: {
   }
 
   return {
-    keys: () => agentList().map((agent) => prefix + agent.id),
+    keys: () => rowAgents().map((agent) => prefix + agent.id),
     item: (key) => {
       if (!key.startsWith(prefix)) return;
       const known = items.get(key);
       if (known) return known;
       const id = key.slice(prefix.length);
-      if (!agentList().some((agent) => agent.id === id)) return;
+      if (!rowAgents().some((agent) => agent.id === id)) return;
       // The item outlives the reader that asked for it first.
       const item = runWithOwner(owner, () => agentItem(id))!;
       items.set(key, item);

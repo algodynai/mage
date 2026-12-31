@@ -1,5 +1,8 @@
+import { watchCached } from "../api/cache";
 import { qualifiedAgentId } from "../api/gateway";
+import type { Agent } from "../api/types";
 import { activityAgentIds, agentActivity, openThreads, readHere, roomReadSince } from "./agent-activity";
+import { agentsKey } from "./agent-list";
 import { decodeRouteParam, mainChatReadingAgentId, stripBase } from "./path";
 import { sidebarRooms, type SidebarRoom } from "./rooms";
 
@@ -82,4 +85,10 @@ export function roomUnread(room: SidebarRoom, screen: Screen = {}) {
     || unreadRoomThreads(id).some((thread) => !(open && screen.thread === thread.id));
 }
 
-export const anyAgentUnread = (screen?: Screen) => activityAgentIds().some((id) => agentUnread(id, screen));
+/** For the dot on Chats. An agent that is hidden from the sidebar does not count, with its threads. */
+export function anyAgentUnread(screen?: Screen) {
+  const agents = watchCached<Agent[]>(agentsKey);
+  // An agent that the list does not have can be a hidden one, so it gives no dot yet.
+  const shown = new Set(agents?.filter((agent) => !agent.hiddenFromSidebar).map((agent) => agent.id));
+  return activityAgentIds().some((id) => shown.has(id) && agentUnread(id, screen));
+}

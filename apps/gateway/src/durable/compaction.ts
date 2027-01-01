@@ -1,7 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import { CompactionEntry, LiveDoc, type CompactionHooks, type Cursor, type EntryId, type EntryRecord, type HookApi } from "@earendil-works/pi-durable";
 import type { Models } from "@earendil-works/pi-ai-durable/models";
-import type { AgentConfig } from "@mage/shared";
 import { indexLine, messageText, messageToolCalls, oneLine, truncateMessageText } from "../history/condense.js";
 import { projectRecords, subagentReportAsUser } from "./feed-projection.js";
 import { ChildDigestEntry, InputEntry, ReviewDoc, RoomInput } from "./state.js";
@@ -30,30 +29,38 @@ function cutInput(text: string, share: number, id: string | undefined): string {
   return mark(share - mark(0).length);
 }
 
-/** Input tokens a Durable conversation may carry before it is trimmed or its CLI session renewed. */
+/** The input limit when the model's window is not known, and for a window of 262,144 tokens or less. */
 export const INPUT_CEILING_TOKENS = 150_000;
+const LARGE_WINDOW = 262_144;
+const LARGE_CEILING_TOKENS = 250_000;
+/** Agents almost never write more than this in one answer. */
+export const MAX_ANSWER_TOKENS = 128_000;
+const MIN_ANSWER_TOKENS = 16_000;
 
+/** Input tokens a conversation on this model may carry before it is trimmed or its CLI session renewed. */
 export function compactionInputCeiling(contextWindow: number, maxOutputTokens: number): number {
-  return Math.min(INPUT_CEILING_TOKENS, Math.floor(0.75 * Math.max(0, contextWindow - maxOutputTokens)));
+  const cap = contextWindow > LARGE_WINDOW ? LARGE_CEILING_TOKENS : INPUT_CEILING_TOKENS;
+  // pi-ai shrinks the requested output near the end of the window, so keep room for a normal answer.
+  const wanted = Math.max(Math.min(maxOutputTokens, MAX_ANSWER_TOKENS), Math.min(MIN_ANSWER_TOKENS, Math.floor(contextWindow / 4)));
+  // Some catalog entries list a max output close to the window.
+  return Math.min(cap, contextWindow - Math.min(wanted, Math.floor(contextWindow / 2)));
 }
 
 export function createMainCompactionSettings(models: Models) {
-  // A run can still use a former model selection while the agent config changes.
-  const reserveTokens = models.getModels().reduce((reserve, model) => Math.max(reserve, model.maxTokens), 16_384);
-  return (agent: AgentConfig) => {
-    const modelOverrides: Record<string, { reserveTokens: number; keepRecentTokens: number }> = {};
-    for (const ref of [agent.model, agent.fallback_model]) {
-      if (!ref?.provider) continue;
-      const model = models.getModel(ref.provider, ref.model);
-      if (!model) continue;
-      const ceiling = compactionInputCeiling(model.contextWindow, model.maxTokens);
-      modelOverrides[`${ref.provider}/${ref.model}`] = {
-        reserveTokens: model.contextWindow - ceiling,
-        keepRecentTokens: Math.min(KEEP_RECENT_TOKENS, Math.floor(ceiling / 4)),
-      };
-    }
-    return { enabled: true, reserveTokens, keepRecentTokens: KEEP_RECENT_TOKENS, backgroundTokens: 0, modelOverrides };
-  };
+  // For a model that the registry did not list.
+  let reserveTokens = 16_384;
+  // A run can still use a former model selection while the agent config changes, so every known model has its own limit.
+  // The host reads these settings often: build them once.
+  const modelOverrides: Record<string, { reserveTokens: number; keepRecentTokens: number }> = {};
+  for (const model of models.getModels()) {
+    reserveTokens = Math.max(reserveTokens, model.maxTokens);
+    const ceiling = compactionInputCeiling(model.contextWindow, model.maxTokens);
+    modelOverrides[`${model.provider}/${model.id}`] = {
+      reserveTokens: model.contextWindow - ceiling,
+      keepRecentTokens: Math.min(KEEP_RECENT_TOKENS, Math.floor(ceiling / 4)),
+    };
+  }
+  return { enabled: true, reserveTokens, keepRecentTokens: KEEP_RECENT_TOKENS, backgroundTokens: 0, modelOverrides };
 }
 
 export function keptLoadedTools(add: readonly string[], tailEntries: readonly EntryRecord[]): string[] {

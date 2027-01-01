@@ -143,7 +143,7 @@ async function resolveBudget(ref: string, realModel: RealTestModel): Promise<Bud
   if (!agent) throw new Error("Eval agent missing");
   const models = await createDurableModels(agent, async () => undefined);
   const model = models.getModel(realModel.provider, realModel.model);
-  const settings = createMainCompactionSettings(models)(agent).modelOverrides[ref];
+  const settings = createMainCompactionSettings(models).modelOverrides[ref];
   if (!model || !settings) throw new Error(`Model not found in offline registry: ${ref}`);
   return { contextWindow: model.contextWindow, maxTokens: model.maxTokens,
     ceiling: model.contextWindow - settings.reserveTokens, tail: settings.keepRecentTokens, keeperMaxTokens: keeperLimits(model).maxTokens };

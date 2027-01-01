@@ -1366,7 +1366,8 @@ it("packs Main with two deliveries of the same webhook and keeps only readable r
 
 it("handles two groups of five small webhook settlements in two completions", async () => {
   const onBatch = vi.fn();
-  const gateway = await webhookGateway({ keeper: { onBatch } });
+  // The prompt budget depends on the model window.
+  const gateway = await webhookGateway({ keeper: { onBatch }, fauxLimits: { contextWindow: 8_000 } });
   const { MaintenanceCompletion } = await import("../maintenance/completion.js");
   const complete = vi.spyOn(MaintenanceCompletion, "complete").mockResolvedValue('{"topics":[]}');
   const read = async () => (await (await gateway.request("local", feed)).json() as FeedWindow).items;

@@ -3,7 +3,7 @@ import { AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, type Convers
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai-durable/providers/faux";
 import type { TurnPlan } from "@mage/shared";
 import { expect, it, vi } from "vitest";
-import { keptLoadedTools, summarizeCompaction } from "./compaction.js";
+import { compactionInputCeiling, keptLoadedTools, summarizeCompaction } from "./compaction.js";
 import { emptyMemory, renderMemory } from "./memory.js";
 import { ChildDigestEntry, InputEntry, ReviewDoc, RoomInput } from "./state.js";
 
@@ -34,6 +34,34 @@ function toolRound(id: number, name: string, args: Record<string, string>, isErr
     }] }),
   ];
 }
+
+// ALG-1301 seam 1 (approved in the issue's Testing Decisions): the values of the issue's table.
+it.each([
+  [32_000, 4_000, 24_000],
+  [128_000, 4_000, 112_000],
+  [128_000, 128_000, 64_000],
+  [200_000, 64_000, 136_000],
+  [200_000, 128_000, 100_000],
+  [200_000, 200_000, 100_000],
+  [262_144, 64_000, 150_000],
+  [262_144, 128_000, 134_144],
+  [262_144, 200_000, 134_144],
+  [262_145, 64_000, 198_145],
+  [262_145, 128_000, 134_145],
+  [262_145, 200_000, 134_145],
+  [272_000, 64_000, 208_000],
+  [272_000, 128_000, 144_000],
+  [272_000, 200_000, 144_000],
+  [500_000, 64_000, 250_000],
+  [500_000, 128_000, 250_000],
+  [500_000, 200_000, 250_000],
+  [500_000, 500_000, 250_000],
+  [1_000_000, 64_000, 250_000],
+  [1_000_000, 128_000, 250_000],
+  [1_000_000, 200_000, 250_000],
+])("limits a %i window with a %i max output to %i input tokens", (window, maxOutput, limit) => {
+  expect(compactionInputCeiling(window, maxOutput)).toBe(limit);
+});
 
 it("keeps distinct loaded tools with direct calls in the retained tail, in load order", () => {
   const loaded = ["inspect_row", "check_crate", "inspect_row", "record_shipment", "list_stock"];

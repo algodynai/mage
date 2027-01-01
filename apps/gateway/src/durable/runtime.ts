@@ -18,15 +18,26 @@ import { openRuntimeTools } from "../runtime-tools/server.js";
 import { validateAgentRuntime } from "../sdk/runtime-features.js";
 import { inputsFromRequester, isHumanInput } from "./requester.js";
 import { rememberRuntimeFailure } from "./runtime-failure.js";
-import { INPUT_CEILING_TOKENS } from "./compaction.js";
+import { compactionInputCeiling, INPUT_CEILING_TOKENS, MAX_ANSWER_TOKENS } from "./compaction.js";
 import { ChildInputEntry, FailureNoteEntry, InputEntry, isRuntimeText, ReviewDoc, RUNTIME_API, RuntimeStoppedEntry, RuntimeToolsEntry, SessionRenewedEntry, type FinishedRuntimeRound, type RuntimeRow, type RuntimeTextView, type RuntimeToolView, type StoredInput } from "./state.js";
 import type { createDurableTools } from "./tools.js";
 
 const alreadyDispatched = "The runtime request was already dispatched.";
 const context = BACKGROUND_CONTEXT;
 
-/** The CLI session a Durable conversation is using: its runtime, first input and estimated size in tokens. */
-type CliSession = { runtime: string; since: EntryId; tokens: number };
+/** The model window a CLI reported, and the configured model of that turn. */
+type ReportedWindow = { model: string; contextWindow: number; maxOutputTokens?: number };
+
+/** The CLI session a Durable conversation is using: its runtime, first input, estimated size in tokens and model window. */
+type CliSession = { runtime: string; since: EntryId; tokens: number; window?: ReportedWindow };
+
+/** The session size at which a CLI session on the configured model is renewed. */
+export function cliSessionCeiling(session: CliSession | undefined, model: string) {
+  const window = session?.window;
+  return window?.model === model
+    ? compactionInputCeiling(window.contextWindow, window.maxOutputTokens ?? MAX_ANSWER_TOKENS)
+    : INPUT_CEILING_TOKENS;
+}
 
 // Durable stores persist these identifiers across upgrades.
 export const RuntimeDoc = defineDoc<{ dispatched?: EntryId; dispatchedTask?: TaskId; finishedRound?: FinishedRuntimeRound; session?: CliSession; sessionMeta: Record<string, JsonValue> }>({
@@ -81,7 +92,7 @@ export async function preventRuntimeReplay(harness: Harness, id: ConversationId)
   }
 }
 
-type Session = { runtime: string; promptTokens: number; seam: boolean };
+type Session = { runtime: string; model: string; promptTokens: number; seam: boolean };
 const SEED_HEADER = "Earlier conversation follows, because this session is new. Bracketed ids can be opened with session_history read, around: <id>.";
 
 async function consumeInputs(conversation: Conversation, transcript: TranscriptContext, forkedAt?: EntryId, session?: Session) {
@@ -146,10 +157,10 @@ async function consumeInputs(conversation: Conversation, transcript: TranscriptC
         forget();
         seedBefore = first;
         doc.session = fresh;
-      } else if (current.tokens >= INPUT_CEILING_TOKENS) {
+      } else if (current.tokens >= cliSessionCeiling(current, session.model)) {
         forget();
         seedBefore = first;
-        doc.session = fresh;
+        doc.session = { ...fresh, ...(current.window && { window: { ...current.window } }) };
         renewedAt = first;
       }
     }
@@ -288,6 +299,7 @@ export function streamRuntime(
     let seenChars = 0;
     let streamedChars = 0;
     let reportedTokens: number | undefined;
+    let reportedWindow: ReportedWindow | undefined;
     const countedCalls = new Set<string>();
     const countedResults = new Set<string>();
     let sized: { conversation: Conversation; runtime: string } | undefined;
@@ -403,7 +415,7 @@ export function streamRuntime(
       }
       const runtimeId = getExtensionRuntime().getAgentRuntimes().get(model.provider)?.runtime.id ?? model.provider;
       const consumed = await consumeInputs(conversation, transcript, forkedAt,
-        renewable ? { runtime: runtimeId, promptTokens: Math.ceil(getCurrentSystemPrompt(transcript.messages).length / 4), seam } : undefined);
+        renewable ? { runtime: runtimeId, model: model.id, promptTokens: Math.ceil(getCurrentSystemPrompt(transcript.messages).length / 4), seam } : undefined);
       if (renewable) sized = { conversation, runtime: runtimeId };
       signal.throwIfAborted();
       let input = consumed.input;
@@ -578,6 +590,12 @@ export function streamRuntime(
         onHistoryEvent(event) {
           if (event.type !== "meta") return;
           if (event.stopReason === "length" || event.stopReason === "max_tokens") length = true;
+          if (event.contextWindow) {
+            reportedWindow = {
+              model: model.id, contextWindow: event.contextWindow,
+              ...(event.maxOutputTokens && { maxOutputTokens: event.maxOutputTokens }),
+            };
+          }
           if (event.usage) {
             const { input, output, cacheRead = 0, cacheWrite = 0, totalTokens, cost } = event.usage;
             reportedTokens = input + cacheRead + cacheWrite;
@@ -654,7 +672,9 @@ export function streamRuntime(
       const added = Math.ceil((seenChars + streamedChars) / 4);
       await conversation.commit(async (tx) => {
         const doc = await tx.doc(RuntimeDoc, conversation.id);
-        if (doc.session?.runtime === runtime) doc.session.tokens = reportedTokens ?? doc.session.tokens + added;
+        if (doc.session?.runtime !== runtime) return;
+        doc.session.tokens = reportedTokens ?? doc.session.tokens + added;
+        if (reportedWindow) doc.session.window = reportedWindow;
       }, context).catch((error: unknown) => logWarn("Durable runtime session size not recorded", { error: String(error) }));
     }
     closeThought();

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { isPiSdk, parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionContext } from "@mage/shared";
 import type { Context } from "hono";
+import { listSubagentRuns } from "@mage/extension-subagents";
 import { z } from "zod";
 import { boardPage } from "./board-page.js";
 import { boardData } from "./board.js";
@@ -11,7 +12,7 @@ import { historyResult } from "./history.js";
 import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
 import { runTaskTool, shownText, TaskInputSchema, taskList, sidebarTasks, withdrawProjectQuestions } from "./tasks.js";
 import { runTriggerTool, triggerHandoff, TriggerInputSchema, triggerList } from "./triggers.js";
-import { assertLocalMachine, checkFolder, makeProjectFolder, prepareFolder, prepareProjectsFolder, readRepoUrl, type MadeFolder } from "./workspace.js";
+import { assertLocalMachine, checkFolder, localSystem, makeProjectFolder, prepareFolder, prepareProjectsFolder, readFolder, readPickerStart, readRepoUrl, searchFolders, type MadeFolder } from "./workspace.js";
 
 export { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectSettings, type Level } from "./access.js";
 export { prepareProjectsFolder } from "./workspace.js";
@@ -305,6 +306,87 @@ export async function createProjectFor(userId: string | undefined, input: { titl
   } catch (error) {
     throw withoutPaths(error, chooses, "create");
   }
+}
+
+/** The folders that the runs and the projects of this person used, newest first. */
+async function recentCandidates(owner: string) {
+  const { context, store } = running();
+  const projects = await store.list(owner);
+  const agentNames = new Map(context.getConfig().agents.map((agent) => [agent.id, agent.name]));
+  const runs = await listSubagentRuns(
+    { dataDir: context.getDataDir(), emit: () => {}, logger: context.logger }, { scope: { owner }, includeArchived: true },
+  );
+  const used = [
+    ...runs.map((run) => {
+      const project = projects.find((item) => run.sessionId === `thread:${item.threadId}` && run.agentId === item.leadAgentId);
+      return {
+        dir: run.cwd, at: run.startedAt, by: project?.title ?? agentNames.get(run.agentId ?? ""),
+        // A sandboxed worker has the workspace of its agent as `cwd`, but it works in the project folder.
+        ifWorkspace: project?.projectDir,
+      };
+    }),
+    ...projects.flatMap((project) => project.status !== "active" || !project.projectDir
+      ? [] : [{ dir: project.projectDir, at: project.createdAt, by: project.title, ifWorkspace: undefined }]),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  // Many runs have one folder. Check each folder once.
+  const newest = new Map<string, (typeof used)[number]>();
+  for (const entry of used) {
+    const key = JSON.stringify([entry.dir, entry.ifWorkspace]);
+    if (entry.dir && !newest.has(key)) newest.set(key, entry);
+  }
+  return [...newest.values()];
+}
+
+/** The history reads with no answer yet. A hung read keeps a file thread of the gateway, so they are shared and few. */
+const historyReads = new Map<string, ReturnType<typeof recentCandidates>>();
+function recentHistory(owner: string): ReturnType<typeof recentCandidates> {
+  const pending = historyReads.get(owner);
+  if (pending) return pending;
+  if (historyReads.size >= 2) return Promise.resolve([]);
+  const read = recentCandidates(owner).finally(() => historyReads.delete(owner));
+  historyReads.set(owner, read);
+  return read;
+}
+
+/** The part of the deadline that the history read of the picker start cannot use. */
+const CHILD_RESERVE_MS = 2000;
+
+/**
+ * The one read of the folder picker: the start, one folder, or a search. The caller checks who can ask. The owner
+ * comes from the request only. It writes nothing.
+ */
+export async function readPickerFolders(
+  userId: string | undefined, query: { path?: string; search?: string }, signal?: AbortSignal,
+) {
+  const owner = userId ?? "local";
+  if (query.search !== undefined) return searchFolders(query.search, query.path, undefined, signal);
+  // One deadline for the whole answer. The folders get the time that the records and run files do not use.
+  const system = localSystem();
+  const end = Date.now() + system.deadlineMs;
+  const timeLeft = () => ({ ...system, deadlineMs: Math.max(end - Date.now(), 0) });
+  if (query.path === undefined) {
+    const workspaces = folderRoots().workspaces;
+    // The history read stops early, so the child has time to give the drives.
+    const recent = await within(recentHistory(owner), end - CHILD_RESERVE_MS, [], signal);
+    return readPickerStart({ recent, workspaces }, timeLeft(), signal);
+  }
+  const projects = (await within(running().store.list(owner), end, [], signal)).flatMap((project) =>
+    project.status === "active" && project.projectDir ? [{ title: project.title, dir: project.projectDir }] : []);
+  return readFolder(query.path, { projects }, timeLeft(), signal);
+}
+
+/** The result of `read`, or `fallback` at the deadline or the cancel. The read itself cannot be stopped. */
+function within<T>(read: Promise<T>, end: number, fallback: T, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () => resolve(fallback);
+    const timer = setTimeout(stop, Math.max(end - Date.now(), 0));
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
+    read.then(resolve, reject).finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+    });
+  });
 }
 
 async function runTool(name: ToolName, args: unknown, owner: string, chooses: boolean, call: ExtensionAgentToolContext) {

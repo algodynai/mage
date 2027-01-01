@@ -1076,9 +1076,14 @@ api.route("/", createMultiUserSetupRoutes({ isSuperadmin: isSuperadminRequest, c
 
 api.route("/", createAgentConversationsSettingsRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
 
-api.route("/", createProjectsSettingsRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
+const folderPickerDeps = {
+  getUserId: getRequestUserId,
+  isImpersonating: async (c: Context) => !!(await getRequestAuthContext(c))?.impersonator,
+};
 
-api.route("/", createProjectFormRoutes({ getUserId: getRequestUserId, checkWriteOrigin: checkManagementWriteOrigin }));
+api.route("/", createProjectsSettingsRoutes({ ...folderPickerDeps, isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
+
+api.route("/", createProjectFormRoutes({ ...folderPickerDeps, checkWriteOrigin: checkManagementWriteOrigin }));
 
 api.route("/", createSubagentsSettingsRoutes({
   isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin, showsLocalClis, listModels: modelAccess.listModels,

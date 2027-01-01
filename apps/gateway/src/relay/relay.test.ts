@@ -2369,6 +2369,23 @@ describe("desktop relay: chat relay", () => {
     }, "shed-token");
   });
 
+  it("forwards the two addresses of the folder picker with their query, only under their prefix", async () => {
+    const relayed = localBase + "/api/relay/gateways/shed";
+    await withFakeGateway("shed", (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ folders: [] }));
+    }, async (fake) => {
+      for (const route of ["/api/projects/folders?search=bed&path=~%2Fcode", "/api/admin/projects/folders?path=~"]) {
+        const answer = await fetch(relayed + route);
+        expect([answer.status, await answer.json()]).toEqual([200, { folders: [] }]);
+      }
+      expect(fake.requests.map((request) => [request.method, request.url])).toEqual([
+        ["GET", "/api/projects/folders?search=bed&path=~%2Fcode"],
+        ["GET", "/api/admin/projects/folders?path=~"],
+      ]);
+    }, "shed-token");
+  });
+
   it("passes \"sidebar changed\" of a linked gateway to a page that subscribed to status", async () => {
     await withFakeGateway("shed", undefined, async (fake) => {
       const page = await openPage(localBase);

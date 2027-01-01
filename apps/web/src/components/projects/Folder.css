@@ -28,8 +28,3 @@
 .projects-folder-name { font-weight: 500; }
 .projects-folder-path { color: var(--ink-muted); font: 400 13px/18px var(--font); }
 .projects-folder-change { flex: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
-
-.projects-folder-form { display: flex; flex-direction: column; gap: 6px; }
-.projects-folder-form label { font: 500 13px/18px var(--font); }
-.projects-folder-form .setting-input { width: 100%; }
-.projects-folder-form p { margin: 0; color: var(--danger); font: 400 13px/18px var(--font); }

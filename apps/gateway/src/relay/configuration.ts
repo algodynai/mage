@@ -29,6 +29,8 @@ const rules: Rule[] = [
   { methods: ["POST"], path: /^\/api\/me\/sidebar-extensions\/action$/, json: true, prefixOnly: true },
   // The New project form: the leads of the account of the link key, and its create.
   { methods: ["GET"], path: /^\/api\/projects\/new$/, prefixOnly: true },
+  // The folder picker of the New project form: folder names of the remote, for the account of the link key.
+  { methods: ["GET"], path: /^\/api\/projects\/folders$/, prefixOnly: true },
   { methods: ["POST"], path: /^\/api\/projects$/, json: true, prefixOnly: true },
   { methods: ["GET"], path: /^\/api\/agent-management\/(?:permissions|models)$/ },
   { methods: ["POST"], path: /^\/api\/agent-management\/agents$/, json: true, multipart: true },
@@ -158,6 +160,7 @@ const rules: Rule[] = [
   { methods: ["PUT"], path: /^\/api\/admin\/agent-conversations$/, json: true },
   { methods: ["GET"], path: /^\/api\/admin\/projects$/ },
   { methods: ["PUT"], path: /^\/api\/admin\/projects$/, json: true },
+  { methods: ["GET"], path: /^\/api\/admin\/projects\/folders$/ },
   { methods: ["GET"], path: /^\/api\/admin\/features$/ },
   { methods: ["PUT"], path: /^\/api\/admin\/features\/[^/]+$/, json: true },
   // Server CLIs: the remote enforces superadmin and the setting. A single-user remote answers without sign-in.

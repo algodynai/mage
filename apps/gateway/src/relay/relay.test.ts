@@ -2291,6 +2291,30 @@ describe("desktop relay: chat relay", () => {
     }
   });
 
+  it("passes a read mark to a linked gateway, and gives the 404 of an older one without the route", async () => {
+    let routes = false;
+    const peer = await startFakeGateway((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      if (!routes) res.statusCode = 404;
+      res.end(JSON.stringify(routes ? { ok: true } : { error: "No such route" }));
+    });
+    saveGateway({ name: "loc", url: peer.url, token: "open-loops-fixture-token" });
+    const put = () => fetch(localBase + "/api/relay/gateways/loc/api/me/open-loops/read", {
+      method: "PUT", headers: { "content-type": "application/json", Origin: "http://localhost:3000" }, body: JSON.stringify({ id: "q_1", text: "Which gate?", read: true }),
+    });
+    try {
+      const old = await put();
+      expect([old.status, await old.json()]).toEqual([404, { error: "No such route" }]);
+      routes = true;
+      expect(await (await put()).json()).toEqual({ ok: true });
+      expect(peer.requests.map(({ method, url, body }) => [method, url, JSON.parse(body)]))
+        .toEqual(Array(2).fill(["PUT", "/api/me/open-loops/read", { id: "q_1", text: "Which gate?", read: true }]));
+    } finally {
+      peer.close();
+      removeGateway("loc");
+    }
+  });
+
   it("delivers a live Main reply from a linked gateway to an existing feed subscriber", async () => {
     await durableSetting(remoteBase, { enabled: true }, "?local=1");
     const page = await openPage(localBase);

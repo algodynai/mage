@@ -12,8 +12,8 @@ import type { RoomStore, RoomSummary } from "../rooms/store.js";
 import { resolveAvatarForApi } from "../server/agent-avatar.js";
 import { agentReadState, conversationSeenAt } from "./agent-read-store.js";
 import {
-  closedShowsMs, conversationId, readHandledReplies, readQuestions, readStoredQuestions, setHandledReply, setQuestionPlace,
-  type HandledReplies, type Question, type QuestionPlace,
+  closedShowsMs, conversationId, isRead, readHandledReplies, readQuestions, readReadMarks, readStoredQuestions, setHandledReply,
+  setQuestionPlace, setReadMark, type HandledReplies, type Question, type QuestionPlace,
 } from "./question-store.js";
 import { names, questionCheckOn } from "./questions.js";
 import { unreadReply, unreadRoomMessage } from "./unread.js";
@@ -40,6 +40,8 @@ export type OpenLoop = {
   /** The last two only on a posted item. */
   source?: { url: string; title?: string };
   key?: string;
+  /** Only on a waiting item. */
+  read?: boolean;
 };
 
 /** An item that an agent or the memory keeper closed, under the ID that it has when it is open. */
@@ -384,11 +386,34 @@ const age = ({ at }: OpenLoop) => at ?? Number.MAX_SAFE_INTEGER;
 /** Due date first, earliest first, then the longest wait. */
 const byWait = (a: OpenLoop, b: OpenLoop) => (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || age(a) - age(b);
 
-/** True when a question or a memory loop waits for the user. */
+const waitingMemory = async (input: OpenLoopsInput) =>
+  (await memoryLoops(input)).open.filter(({ status }) => status === "waiting");
+
+/** All items that wait for the user now, with the access checks of the list. */
+const waitingItems = async (input: OpenLoopsInput) =>
+  (await listOpenLoops(input)).filter(({ status }) => status === "waiting");
+const ids = (items: OpenLoop[]) => new Set(items.map(({ id }) => id));
+
+/** True when a question or a memory loop that waits for the user is unread. */
 export async function openLoopWaits(input: OpenLoopsInput): Promise<boolean> {
-  // A question that waits makes the memory read unnecessary.
-  if ((await postedAndAsked(input)).questions.length) return true;
-  return (await memoryLoops(input)).open.some(({ status }) => status === "waiting");
+  const marks = await readReadMarks(input.dataDir, input.userId);
+  const unread = (item: OpenLoop) => !isRead(marks, item);
+  // An unread question makes the memory read unnecessary.
+  return (await postedAndAsked(input)).questions.some(unread) || (await waitingMemory(input)).some(unread);
+}
+
+/** Marks one waiting item as read or unread. False for an ID that does not wait for the user. */
+export async function setOpenLoopRead(
+  input: OpenLoopsInput, { id, text, read }: { id: string; text: string; read: boolean }, changed: (agentId: string) => void,
+): Promise<boolean> {
+  // The list comes first: one task at a time reads the files of a person.
+  const waiting = await waitingItems(input);
+  const item = waiting.find((item) => item.id === id);
+  if (!item) return false;
+  await setReadMark(input.dataDir, input.userId, id, read
+    ? { text, marked: Date.now(), ...(id.startsWith("q_") && { at: item.at }) } : undefined, ids(waiting));
+  changed(item.agent.id);
+  return true;
 }
 
 const statusOrder = { waiting: 0, new: 1, working: 2, quiet: 3 };
@@ -405,6 +430,8 @@ export async function listOpenLoops(input: OpenLoopsInput): Promise<OpenLoop[]> 
 /** The open loops, and what agents and the keeper closed in the last 7 days, newest close first. */
 export async function readLoops(input: OpenLoopsInput): Promise<{ items: OpenLoop[]; closed: ClosedLoop[] }> {
   const user = input.userId ?? "local";
+  // Before the other reads: no read follows the last access check of the memory loops.
+  const marks = await readReadMarks(input.dataDir, input.userId);
   const { questions, quiet, asked } = await postedAndAsked(input);
   const handled = await readHandledReplies(input.dataDir, input.userId);
   const [loops, rooms] = await Promise.all([privateLoops(input, asked, handled), input.rooms?.listAccessibleRooms(user) ?? []]);
@@ -416,7 +443,9 @@ export async function readLoops(input: OpenLoopsInput): Promise<{ items: OpenLoo
   const { open: memory, closed } = await memoryLoops(input);
   records.push(...closed);
   loops.push(...quiet, ...memory.filter(({ status }) => status !== "waiting"));
-  const sorted = [...questions, ...memory.filter(({ status }) => status === "waiting"), ...loops].sort(compareOpenLoops);
+  const waiting = [...questions, ...memory.filter(({ status }) => status === "waiting")]
+    .map((item) => ({ ...item, read: isRead(marks, item) }));
+  const sorted = [...waiting, ...loops].sort(compareOpenLoops);
   // The memory read takes time: check the room rows again.
   const open = ({ place: { room } }: Pick<OpenLoop, "place">) =>
     !room || (!input.rooms!.isArchived(room.id) && input.rooms!.mayAccess(room.id, user));
@@ -521,6 +550,7 @@ export async function setOpenLoopHandled(
       await setQuestionPlace(input.dataDir, input.userId, id, ["a", agent.id, answered]);
     }
     await setHandledQuestion((other) => other.id === id, handled);
+    if (handled && reply) await setReadMark(input.dataDir, input.userId, id, undefined, ids(await waitingItems(input)));
     return true;
   }
   const memory = memoryId(id);
@@ -528,6 +558,8 @@ export async function setOpenLoopHandled(
     const document = await memoryDocument(input, memory.agentId, memory.key);
     if (!document) return false;
     const done = await input.web.setMemoryLoopClosed(document.agent, input.userId ?? "local", memory.key, memory.topicId, handled, document.stillOpen, reply);
+    // The loop can stay open under this ID: the same question asked again is then unread.
+    if (done !== "missing" && handled && reply) await setReadMark(input.dataDir, input.userId, id, undefined, ids(await waitingItems(input)));
     if (done === "changed") changed(memory.agentId);
     return done !== "missing";
   }

@@ -37,6 +37,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET | `/api/me/open-loops` | List waiting questions, new replies, working agents and quiet open threads (the page hides the quiet ones) |
 | GET | `/api/me/open-loops/exchange?id=<id>` | Read the last request and reply of one item, or the full note of a memory loop |
 | PUT | `/api/me/open-loops/handled` | Mark one item as handled or close a memory loop, or undo that |
+| PUT | `/api/me/open-loops/read` | Mark one waiting item as read or unread |
 | POST | `/api/me/open-loops/posts` | Post or update an item outside a run |
 | DELETE | `/api/me/open-loops/posts` | Withdraw an item outside a run |
 | GET | `/api/me/agent-focus?agentId=<id>` | Resolve the tab to open on an agent switch |
@@ -673,8 +674,8 @@ body to `/api/relay/gateways/:name/api/me/sidebar-extensions/action`. It returns
 
 `GET /api/me/agent-activity` returns `{ agents: { [id]: { running, lastResponseAt, excerpt, unread } }, waiting, threads, threadGateways }`
 for visible continuous-session agents. Beside `agents`, `waiting` is `true` while the
-open-loops list of the caller has a question or a memory loop that waits, or while a linked gateway says so with its
-own `waiting`. An answer to a linked gateway (`?local=1`) has the flag of this gateway only. An older gateway sends
+open-loops list of the caller has an unread question or memory loop that waits (see [Read state](#read-state)), or while
+a linked gateway says so with its own `waiting`. An older linked gateway says so while anything waits. An answer to a linked gateway (`?local=1`) has the flag of this gateway only. An older gateway sends
 no `waiting`, which counts as `false`. Running and the latest assistant timestamp
 cover the caller's Main and open threads. A reply is unread only while the agent
 is idle and its `lastResponseAt` is newer than both the read mark and the baseline.
@@ -795,6 +796,7 @@ type OpenLoop = {
   href: string; // app path without the base path
   source?: { url: string; title?: string }; // posted items only
   key?: string; // posted items only
+  read?: boolean; // waiting items only, see Read state
 };
 ```
 
@@ -837,6 +839,28 @@ until the person handles it. A person who closes a thread handles their question
 it, and a delete removes them. A thread that closes by itself keeps them. A room question shows only to the person it is for, and
 only while that person can open the room. When the questions of a person change, that
 person gets an `agent_activity` frame. A failed check changes nothing.
+
+#### Read state
+
+A person can mark a waiting item as read. It stays open, in the list and in the count. The order of the list does not
+change. Only `waiting` items have `read`, and `open_loops_list` does not give it. The gateway keeps the state for each
+person and across restarts, so a mark changes nothing for other people, also on a shared memory loop.
+
+`PUT /api/me/open-loops/read` takes `{ id, text, read }` and answers `{ ok: true }`. `text` is the item text that the
+person saw. When the agent changed the question in the meantime, the item stays unread. A bad body gives 400. A request
+without an account gives 401 in multi-user mode. An unknown ID, a forbidden ID and an item that does not wait give 404.
+After a mark, the caller gets an `agent_activity` frame.
+
+A read item is unread again when:
+
+- its text changes (letter case and outer spaces do not count);
+- an agent asks a handled question or posted item again (its `at` changes). A new note on a memory loop changes `at`,
+  but not the read state;
+- its due day arrives, in the time zone of the gateway that owns the item. An item marked on its due day or later stays
+  read;
+- a `handled: true` call with `reply: true` names it.
+
+A close without `reply` and its undo keep the mark. A write drops a mark older than 30 days when its item does not wait.
 
 #### Closed by agents
 
@@ -886,9 +910,12 @@ The linked gateway answers as the account of the link, with its own checks. The 
 The relay leaves out an item when its agent ID can not pass the relay, or when `<agentId>@<name>` is the exact
 ID of a local agent.
 
-For the exchange and `handled`, send the item ID without `@<name>` through the same prefix. The exchange is not
+For the exchange, `handled` and `read`, send the item ID without `@<name>` through the same prefix. The exchange is not
 changed. The post and withdraw routes (`/api/me/open-loops/posts`) do not pass the relay. A linked gateway that
 is offline gives `gateway_offline` with status 502. A linked gateway without Open loops gives its own 404.
+The read state is on the gateway that owns the item, for the account of the link. An older linked gateway sends no
+`read` and answers the `read` route with its own 404. A client reads a waiting item without `read` as unread, and
+cannot mark it.
 A room shows only in the list of the gateway that hosts it.
 
 #### Memory loops

@@ -57,7 +57,7 @@ Existing chat and media routes keep their contracts.
 | DELETE | `/dashboards/:id` | Gateway prefix |
 | GET, POST, PUT, PATCH, DELETE | [Room routes](#rooms-on-linked-gateways) | Gateway prefix |
 | GET | `/me/open-loops` and `/me/open-loops/exchange` | Gateway prefix. The list gets the names of this gateway, see [Open loops](api.md#linked-gateways). |
-| PUT | `/me/open-loops/handled` | Gateway prefix. JSON inside the 1 MiB bound, from a trusted origin. |
+| PUT | `/me/open-loops/handled` and `/me/open-loops/read` | Gateway prefix. JSON inside the 1 MiB bound, from a trusted origin. |
 | POST | `/me/sidebar-extensions/action` | Gateway prefix. A rename or a row action of an [extension item](api.md#sidebar-items-of-extensions). JSON inside the 1 MiB bound, from a trusted origin. |
 | GET | `/projects/folders` | Gateway prefix. The [folder picker](api.md#folder-picker) of the New project form. |
 | GET | `/admin/projects/folders` | The folder picker of the Projects settings. The remote checks the superadmin. |

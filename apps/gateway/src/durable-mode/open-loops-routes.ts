@@ -5,11 +5,12 @@ import type { DurableWeb } from "../durable/web.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
 import { personId, postOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
-import { openLoopExchange, readLoops, setOpenLoopHandled, type OpenLoopsInput } from "./open-loops.js";
+import { openLoopExchange, readLoops, setOpenLoopHandled, setOpenLoopRead, type OpenLoopsInput } from "./open-loops.js";
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 
 const handledBody = z.object({ id: z.string().min(1), at: z.number().int().nonnegative(), handled: z.boolean(), thread: z.string().min(1).optional(), reply: z.boolean().optional() });
+const readBody = z.object({ id: z.string().min(1), text: z.string(), read: z.boolean() });
 const outsideBody = z.object({ agent: z.string(), person: z.unknown().optional() }).passthrough();
 
 type OpenLoopDeps = {
@@ -88,6 +89,16 @@ export function createOpenLoopRoutes(deps: OpenLoopDeps): Hono {
     const done = found.input && await setOpenLoopHandled(found.input, body,
       (agentId) => questions.changed(agentId, user),
       (matches, handled) => questions.setHandled(user, matches, handled));
+    return done ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404);
+  });
+  routes.put("/me/open-loops/read", async (c) => {
+    const found = await caller(c);
+    if (!found) return c.json({ error: "Unauthorized" }, 401);
+    const body = readBody.safeParse(await c.req.json().catch(() => null)).data;
+    if (!body) return c.json({ error: "id, text and read are required" }, 400);
+    const { questions } = (c.env as { durableWeb: DurableWeb }).durableWeb;
+    const done = found.input && await setOpenLoopRead(found.input, body,
+      (agentId) => questions.changed(agentId, found.input!.userId ?? "local"));
     return done ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404);
   });
   return routes;

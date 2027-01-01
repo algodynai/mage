@@ -24,7 +24,7 @@ const rules: Rule[] = [
   { methods: ["POST"], path: /^\/api\/agent-conversations\/[^/]+(?:\/runs\/[^/]+)?\/stop$/, bodyless: true, prefixOnly: true },
   // Open loops: a page reads each linked gateway by itself. The post and withdraw routes do not pass.
   { methods: ["GET"], path: /^\/api\/me\/open-loops(?:\/exchange)?$/, prefixOnly: true },
-  { methods: ["PUT"], path: /^\/api\/me\/open-loops\/handled$/, json: true, prefixOnly: true },
+  { methods: ["PUT"], path: /^\/api\/me\/open-loops\/(?:handled|read)$/, json: true, prefixOnly: true },
   // A rename or a row action of an extension item. The remote asks its extension again and checks it.
   { methods: ["POST"], path: /^\/api\/me\/sidebar-extensions\/action$/, json: true, prefixOnly: true },
   // The New project form: the leads of the account of the link key, and its create.

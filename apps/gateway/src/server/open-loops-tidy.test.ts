@@ -589,3 +589,31 @@ it("leaves out a room question when the person loses the room while the loops ar
     await gateway.close();
   }
 }, 120_000);
+
+it("keeps a read mark through a close and its Undo, and drops it with a reply to the question", async () => {
+  const gateway = await start(roomy);
+  try {
+    await chat(gateway);
+    await seed(gateway, { "user:local": [loop("t_1", "Order the seeds")] });
+    await tidy(gateway, 0);
+    const id = idOf(gateway, "Order the seeds");
+    const text = "Close or keep the seeds?";
+    await tidy(gateway, 1, ask(id, text));
+    const flags = async () => [
+      ((await page(gateway)).items as { id: string; read?: boolean }[]).find((item) => item.id === id)?.read,
+      (await call(gateway, "local", "/api/me/agent-activity")).waiting,
+    ];
+    await call(gateway, "local", "/api/me/open-loops/read", "PUT", { id, text, read: true });
+    expect(await flags()).toEqual([true, false]);
+
+    await handled(gateway, id);
+    await handled(gateway, id, { handled: false });
+    expect(await flags()).toEqual([true, false]);
+
+    await handled(gateway, id, { reply: true });
+    await tidy(gateway, 2, { tool: "open_loops_tag", args: { id, waitsOn: "user", question: text } });
+    expect(await flags()).toEqual([false, true]);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);

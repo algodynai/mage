@@ -58,8 +58,8 @@ export type NewProject = Omit<Project, "id" | "status" | "createdAt">;
 
 const SLUG = /^[a-z0-9-]+$/;
 export const MAX_TITLE = 120;
-const MAX_RULE = 500;
-const MAX_NOTES = 8000;
+export const MAX_RULE = 500;
+export const MAX_NOTES = 8000;
 /** One write at a time for each data folder, also across stores after an extension restart. */
 const writes = new Map<string, Promise<unknown>>();
 
@@ -211,8 +211,8 @@ export function createProjectStore(dir: string) {
         if (file === "rules") {
           text = [...new Set(draft.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean).map(ruleLine))].join("\n");
         } else {
+          checkNotes(draft);
           text = draft.trim() ? draft : "";
-          checkNotes(text);
         }
       } catch {
         return { status: 400 as const };

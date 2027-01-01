@@ -2,14 +2,14 @@ import { Icon } from "../../components/ui/Icon";
 import { configuredPlatformName } from "../../lib/capabilities";
 import "./AgentManagement.css";
 import { Show, createUniqueId } from "solid-js";
-import { saveCliRuntimes, saveManagementMode, WarningRequired, type ManagementMode } from "../../api/agent-management";
+import { saveCliRuntimes, saveContextAccess, saveManagementMode, WarningRequired, type ManagementMode } from "../../api/agent-management";
 import { SubagentsSettings } from "../../components/SubagentsSettings";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Notice } from "../../components/ui/Notice";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { PermissionRow, permissionRank, type PermissionConfirmation, type PermissionLevel, SettingsPage, SettingsSection } from "../../components/settings";
 import { createCachedRead } from "../../lib/cached-read";
-import { cliRuntimesQuery, managementModeQuery } from "../../lib/page-reads";
+import { cliRuntimesQuery, contextAccessQuery, managementModeQuery } from "../../lib/page-reads";
 import type { GatewayName } from "../../api/gateway";
 import { useRequester } from "../../lib/requester";
 import { AdminGatewayVisit, useAdminGateway } from "./AdminGatewayVisit";
@@ -26,6 +26,13 @@ const cliLevelLines: Record<ManagementMode, string> = {
   superadmin: "Only superadmins pick these CLIs and chat with agents on them.",
   admin: "Admins and superadmins pick these CLIs and chat with agents on them.",
   anyone: "Every approved user picks these CLIs and chats with agents on them.",
+};
+
+const contextLevelLines: Record<ManagementMode, string> = {
+  off: "Nobody sees the Context tab.",
+  superadmin: "Only superadmins see the Context tab.",
+  admin: "Admins and superadmins see the Context tab.",
+  anyone: "Every approved user sees the Context tab.",
 };
 
 const cliAudiences = {
@@ -78,6 +85,7 @@ export default function AgentManagement() {
 function ManagementSettings(props: { gateway: GatewayName; subagents: boolean }) {
   const setting = createCachedRead(() => managementModeQuery(props.gateway));
   const cli = createCachedRead(() => cliRuntimesQuery(props.gateway));
+  const context = createCachedRead(() => contextAccessQuery(props.gateway));
   const place = () => props.gateway ?? "the gateway's server";
   return <>
     <SettingsSection title="Permissions">
@@ -99,6 +107,15 @@ function ManagementSettings(props: { gateway: GatewayName; subagents: boolean })
           levelLine={(level) => cliLevelLines[level]} configKey="cliRuntimes.multiUser" value={current().mode} locked={current().locked}
           confirmation={cliConfirmation(place())}
           save={async (level, warningAccepted) => { const saved = await saveCliRuntimes(level, props.gateway, warningAccepted); cli.mutate(() => saved); }} />}
+      </Show>
+      <Show when={context.error() && (context.error() as { status?: number }).status !== 404}>
+        <Notice onAction={() => void context.refetch()}>Couldn't load who can see context and cost.</Notice>
+      </Show>
+      <Show when={context.data()}>
+        {(current) => <PermissionRow title="Who can see context and cost"
+          description="Adds a Context tab to the Memory panel of agent chats: what fills the context, the cache hit rate and the cost at list prices. People see it for their own chats only."
+          levelLine={(level) => contextLevelLines[level]} configKey="contextDetails.multiUser" value={current().mode} locked={current().locked}
+          save={async (level) => { const saved = await saveContextAccess(level, props.gateway); context.mutate(() => saved); }} />}
       </Show>
     </SettingsSection>
     <Show when={props.subagents}>

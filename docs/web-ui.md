@@ -802,6 +802,12 @@ MCP Markdown file previews keep inline equations, self-contained SVG diagrams, a
 
 The **Open loops** group of the Memory panel has the loops of your private memory. After them, it has the loops of this agent from rooms and team runs that you can see, each with the word **room** or **team run**. The count includes them. An open row shows the note and **Open room** or **Open runs**. The circle closes the loop after the same confirm step, for all people who see it. The panel reads these loops when it opens and when it refreshes. When this read fails, one line says so, with **Try again**.
 
+## Context tab in the Memory panel
+
+The Memory panel has the tabs **Memory** and **Context** when you have access to context details. Without access, and for an older linked gateway, the panel has no tabs. The Context tab shows the open chat, Main or a thread, from the last memory refresh to now: what fills the context up to the refresh limit, the cache hit rate and the cost at API list prices. It reads again after each finished reply. A CLI runtime agent shows replies, one plain bar and no cost. An unknown cost or cache rate shows **Unknown**. In a thread, the gauge of the **Memory** tab says **Main chat**.
+
+A superadmin chooses who sees the tab in **Admin → Agent management → Permissions → Who can see context and cost**: **Off**, **Superadmins** (default), **Admins** or **Anyone**. `contextDetails.multiUser` in `mage.json` locks the setting. The row also works for a linked gateway, and an older one shows no row.
+
 ## Job alerts in Open loops
 
 The **More** menu of a job in the Jobs panel has **Alerts in my Open loops**. It adds or removes your own

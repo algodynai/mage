@@ -1,7 +1,7 @@
 import { fetchUsers } from "../api/admin";
 import { fetchAgentConversationsSettings } from "../api/agent-conversations-settings";
 import { fetchProjectsSettings } from "../api/projects-settings";
-import { fetchCliRuntimes, fetchManagementMode } from "../api/agent-management";
+import { fetchCliRuntimes, fetchContextAccess, fetchManagementMode } from "../api/agent-management";
 import { fetchAgents, fetchAgentSessions } from "../api";
 import { fetchChatProject, fetchChatProjectFiles, fetchChatProjectNotes, fetchChatProjectReferences } from "../api/chat-projects";
 import { gatewayKey, type GatewayName } from "../api/gateway";
@@ -82,5 +82,6 @@ export const featuresQuery = (gateway: GatewayName) => query(gateway, ["features
 export const runtimesQuery = (gateway: GatewayName) => query(gateway, ["runtimes"], () => fetchRuntimeStatuses(false, gateway));
 export const managementModeQuery = (gateway: GatewayName) => query(gateway, ["management-mode"], () => fetchManagementMode(gateway));
 export const cliRuntimesQuery = (gateway: GatewayName) => query(gateway, ["cli-runtimes"], () => fetchCliRuntimes(gateway));
+export const contextAccessQuery = (gateway: GatewayName) => query(gateway, ["context-details"], () => fetchContextAccess(gateway));
 export const linkedGatewaysQuery = () => query(undefined, ["linked-gateways"], fetchLinkRows);
 export const gatewayLinksQuery = () => query(undefined, ["gateway-links"], fetchGatewayLinks);

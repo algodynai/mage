@@ -35,6 +35,7 @@
   font-variant-numeric: tabular-nums;
 }
 .memory-gauge p { margin: 4px 0 10px; color: var(--ink-muted); }
+.memory-gauge .memory-gauge-scope { margin: 0 0 2px; color: var(--ink-faint); font-size: 12px; line-height: 16px; }
 
 .memory-gauge-track {
   height: 4px;

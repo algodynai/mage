@@ -173,7 +173,7 @@
   & .g-line-long .g-line-legend { display: flex; }
   & .g-line-long .g-ends { display: none; }
 
-  & .g-flow { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+  & .g-flow { overflow-x: auto; overflow-y: hidden; padding: 4px 0; -webkit-font-smoothing: antialiased; }
   & .g-flow-in { position: relative; margin: 0 auto; }
   /* Until the layout has the sizes, nothing shows. */
   & .g-flow-in:not(.placed) { height: 0; overflow: hidden; opacity: 0; }

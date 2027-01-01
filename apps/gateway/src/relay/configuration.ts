@@ -151,6 +151,8 @@ const rules: Rule[] = [
   { methods: ["PUT"], path: /^\/api\/admin\/agent-management$/, json: true },
   { methods: ["GET"], path: /^\/api\/admin\/cli-runtimes$/ },
   { methods: ["PUT"], path: /^\/api\/admin\/cli-runtimes$/, json: true },
+  { methods: ["GET"], path: /^\/api\/admin\/context-details$/ },
+  { methods: ["PUT"], path: /^\/api\/admin\/context-details$/, json: true },
   { methods: ["GET"], path: /^\/api\/admin\/subagents(?:\/models)?$/ },
   { methods: ["PUT"], path: /^\/api\/admin\/subagents\/builtin-models$/, json: true },
   { methods: ["PUT"], path: /^\/api\/admin\/subagents\/model-picks$/, json: true },

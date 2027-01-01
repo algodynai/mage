@@ -13,6 +13,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET    | `/api/capabilities`        | Enabled UI/runtime capabilities        |
 | GET    | `/api/runtimes/status`     | Local CLI status (single-user, or multi-user superadmin with CLI runtimes on) |
 | GET/PUT | `/api/admin/cli-runtimes` | Who may use CLI runtimes on a multi-user gateway (superadmin) |
+| GET/PUT | `/api/admin/context-details` | Who may see the context and cost of a chat on a multi-user gateway (superadmin) |
 | GET    | `/api/agents`              | List available agents                  |
 | GET    | `/api/agents/:id`          | Agent detail for the caller            |
 | DELETE | `/api/agents/:id`          | Move an agent to its gateway's trash   |
@@ -44,6 +45,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET | `/api/me/agent-focus` | Resolve the last focused agent and its tab (no `agentId`) |
 | PUT | `/api/me/agent-focus` | Save the caller's last focused tab |
 | GET | `/api/agents/:id/memory` | Read the caller's Durable topics, plan, and gauge |
+| GET | `/api/agents/:id/context` | Context, cache and cost of Main or, with `?thread=<id>`, a private thread ([details](#context-details)) |
 | GET/POST | `/api/agents/:id/webhooks` | List webhooks, or create one (201 with its URL) |
 | PATCH/DELETE | `/api/agents/:id/webhooks/:name` | Change a webhook's settings, or delete it |
 | POST | `/api/agents/:id/webhooks/:name/rotate` | Replace the webhook's URL secret and return the new URL |
@@ -83,6 +85,14 @@ a superadmin and CLI runtimes are on (`cliRuntimes.multiUser`). `/api/capabiliti
 Multi-user and superadmin only (403 otherwise); a value in `mage.json` answers 403 `mode_locked`.
 A level that lets more people in than the saved one answers 409 `warning_required` and saves
 nothing until the request carries `warningAccepted: true`.
+
+### Context details setting
+
+`GET /api/admin/context-details` returns `{ mode, source, locked }` (`mode` is `off`, `superadmin`,
+`admin` or `anyone`; `source` is `default`, `ui` or `config`). `PUT` takes `{ level }`.
+Multi-user and superadmin only (403 otherwise). A value in `mage.json` answers 403 `mode_locked`,
+and another level answers 400 `invalid_mode`. Each change makes a `context_details.update` audit entry.
+A linked gateway relays both methods.
 
 ### Features
 
@@ -1239,6 +1249,28 @@ A dashboard's `chatHref` for a caller with access to an eligible Durable
 agent is `/chat/<agentId>?dashboard=<id>`. This opens Main alongside the
 dashboard, including for legacy dashboards. The legacy session and new-chat
 links still apply when Durable mode is off or the agent is ineligible.
+
+### Context details
+
+`GET /api/agents/:id/context` gives the numbers of one chat, from its last memory refresh to now.
+Without `thread` it reads Main. The answer has `Cache-Control: no-store`. The type is
+`AgentContextDetails` in `@mage/shared`:
+
+- `refreshedAt`: the last memory refresh (epoch ms), or `null`.
+- `counted`: `{ unit: "request", count }`. A CLI runtime agent has `unit: "reply"`.
+- `runtime`: `{ name }`, only for a CLI runtime agent.
+- `model`: `{ id, contextWindow }` of the configured primary model.
+- `context`: `{ usedTokens, limitTokens, estimated, parts }`. `limitTokens` is the limit of the memory gauge. `parts` has `instructions`, `tools`, `summary`, `user`, `assistant` and `toolResults`. They are estimates that add up to `usedTokens`. Without a request with a size, `estimated` is `true`.
+- `cache`: `{ lastRequest, all }`, each `{ read, write, input }` tokens or `null`.
+- `cost`: US dollars at list prices, as `{ total, input, output, cacheRead, cacheWrite, lastReply: { requests, total }, lastRequest }`. It is `null` before the first request. It is `{ unknown }` with `no_price`, `not_reported` or `partly_reported` when the numbers are not known.
+
+A thread that started from a Main message counts only its own requests. A failed or stopped request
+with tokens counts, but it is never the last request. A CLI reports one usage for each reply, so a CLI
+agent has `parts: null`, `cache.all: null` and an unknown cost.
+
+The gateway checks the [level](configuration.md#context-and-cost-of-a-chat) first (403). Then it
+checks the chat: Main answers 403 and a thread 404, as for the feed. The memory route gives
+`contextDetails: true` to a caller who can use this route.
 
 ### Feed
 

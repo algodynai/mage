@@ -17,6 +17,7 @@ import { hasAdminRole, listsAsCapability } from "../extensions/runtime.js";
 import { agentManagementModeBody, readAgentManagementMode, writeAgentManagementMode } from "../agent-management/mode.js";
 import { agentsVisibleTo } from "../agent-management/visible-agents.js";
 import { cliRuntimesBody, readCliRuntimesMode, widensCliRuntimes, writeCliRuntimesMode } from "../agent-management/cli-runtimes.js";
+import { contextDetailsBody, readContextDetailsMode, writeContextDetailsMode } from "../agent-management/context-details.js";
 import { agentManagementRequest } from "../agent-management/request.js";
 import { desktopSetupAllowed } from "../desktop/guard.js";
 import { createMcpAppRoutes, appsAvailable } from "../mcp-apps/views.js";
@@ -172,6 +173,7 @@ api.use("/agents/:id", checkManagementWriteOrigin);
 api.use("/agents/:id/settings/*", checkManagementWriteOrigin);
 api.use("/admin/agent-management", checkManagementWriteOrigin);
 api.use("/admin/cli-runtimes", checkManagementWriteOrigin);
+api.use("/admin/context-details", checkManagementWriteOrigin);
 api.use("/admin/model-quota", checkManagementWriteOrigin);
 api.use("/admin/durable/backup", checkManagementWriteOrigin);
 api.use("/me/profile", checkManagementWriteOrigin);
@@ -445,6 +447,28 @@ api.put(cliRuntimesAdminPath, async (c) => {
   const after = readCliRuntimesMode();
   recordSettingsChange({
     ...actor, action: "cli_runtimes.update", targetType: "cli-runtimes",
+    changes: diffSettings({ mode: before.mode }, { mode: after.mode }, []),
+  });
+  return c.json(after);
+});
+
+const contextDetailsAdminPath = "/admin/context-details";
+api.use(contextDetailsAdminPath, async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  if (!isExtensionLoaded("multiUser") || !(await isSuperadminRequest(c))) return c.json({ error: "forbidden" }, 403);
+  await next();
+});
+api.get(contextDetailsAdminPath, (c) => c.json(readContextDetailsMode()));
+api.put(contextDetailsAdminPath, async (c) => {
+  const actor = await getAuditActor(c);
+  const change = contextDetailsBody.safeParse(await c.req.json().catch(() => null));
+  const before = readContextDetailsMode();
+  if (before.locked) return c.json({ error: "mode_locked" }, 403);
+  if (!change.success) return c.json({ error: "invalid_mode" }, 400);
+  writeContextDetailsMode(change.data.level);
+  const after = readContextDetailsMode();
+  recordSettingsChange({
+    ...actor, action: "context_details.update", targetType: "context-details",
     changes: diffSettings({ mode: before.mode }, { mode: after.mode }, []),
   });
   return c.json(after);
@@ -2126,8 +2150,20 @@ async function stopDurable(c: Context, host: DurableHost, principal: string, run
 
 api.get("/agents/:id/memory", (c) => durableRoute(c, async (open, principal) => {
   const memory = await (await open()).readMemory(principal);
-  return "forbidden" in memory ? c.json({ error: "Agent access denied" }, 403) : c.json(memory);
+  if ("forbidden" in memory) return c.json({ error: "Agent access denied" }, 403);
+  const { contextDetails } = await getAgentManagementRequest(c);
+  return c.json({ ...memory, ...(contextDetails && { contextDetails }) });
 }));
+
+api.get("/agents/:id/context", async (c) => {
+  c.header("Cache-Control", "no-store");
+  // The level comes first: a refused caller learns nothing about the agent or the chat.
+  if (!(await getAgentManagementRequest(c)).contextDetails) return c.json({ error: "forbidden" }, 403);
+  return durableRoute(c, async (open, principal) => {
+    const details = await (await open()).readContextDetails(principal, c.req.query("thread"));
+    return "forbidden" in details ? c.json({ error: "Agent access denied" }, 403) : c.json(details);
+  });
+});
 
 api.post("/agents/:id/memory/topics/:topicId/drop", (c) => durableRoute(c, async (open, principal) => {
   const mediaType = c.req.header("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();

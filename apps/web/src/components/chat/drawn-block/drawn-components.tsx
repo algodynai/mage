@@ -10,6 +10,7 @@ import { Flow } from "./flow";
 import { Diagram } from "./diagram";
 import { Details, Grid, Panel, Stack } from "./layout";
 import { Meter } from "./meter";
+import { Mockup } from "./mockup";
 import { Table } from "./table";
 import { Timeline } from "./timeline";
 
@@ -28,7 +29,7 @@ export type DrawnProps = {
 
 const components: Record<UiComponentName, Component<DrawnProps>> = {
   Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details,
-  LineChart, Flow, Diagram,
+  LineChart, Flow, Diagram, Mockup,
   Tabs, Choice, Select, Toggle, Slider, Input, Button,
 };
 

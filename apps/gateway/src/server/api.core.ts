@@ -22,6 +22,7 @@ import { agentManagementRequest } from "../agent-management/request.js";
 import { desktopSetupAllowed } from "../desktop/guard.js";
 import { createMcpAppRoutes, appsAvailable } from "../mcp-apps/views.js";
 import { htmlPreviewPage } from "./html-preview.js";
+import { mockupFramePage } from "./mockup-frame.js";
 import { DEFAULT_BRAND_ICONS, defaultBrandIconPath, isDefaultBrandIcon, type DefaultBrandIcon } from "./default-brand-icons.js";
 import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
@@ -987,6 +988,7 @@ api.get("/audit/settings", async (c) => {
 });
 
 api.get("/html-preview", (c) => c.html(htmlPreviewPage.body, 200, htmlPreviewPage.headers));
+api.get("/mockup-frame", (c) => c.html(mockupFramePage.body, 200, mockupFramePage.headers));
 
 api.get("/capabilities", async (c) => {
   const extensions = Object.fromEntries(

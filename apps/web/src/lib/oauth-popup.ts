@@ -13,6 +13,8 @@ export function openOAuthPopup(url: string, name = POPUP_NAME): Window | null {
  */
 export function onOAuthReturn(onReturn: (event: Event) => void, filter?: { extension?: string }): () => void {
   const onMessage = (event: MessageEvent) => {
+    // Each sandboxed frame has the origin "null". A sign-in window has a real one.
+    if (event.origin === "null") return;
     const data = event.data;
     if (!data || typeof data !== "object" || !OAUTH_MESSAGE_TYPES.includes(data.type)) return;
     if (filter?.extension !== undefined && data.extension !== filter.extension) return;

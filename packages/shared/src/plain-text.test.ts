@@ -224,6 +224,13 @@ describe("plainText of a Flow", () => {
   });
 });
 
+describe("plainText of a Mockup", () => {
+  it("tells the reader to open Mage, and does not read the HTML", () => {
+    expect(plainText(block('root = Mockup("<h1>Order seeds</h1><script>go()</script>", "phone")')))
+      .toBe("A mockup. Open it in Mage.");
+  });
+});
+
 describe("plainText of a Diagram", () => {
   it("writes the source in a mermaid code fence that the source cannot close", () => {
     expect(plainText(block('root = Diagram("sequenceDiagram\\n A->>B: hi")')))

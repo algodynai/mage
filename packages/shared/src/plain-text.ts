@@ -136,6 +136,7 @@ const texts: Record<UiComponentName, (props: Props, write: Write, moved: boolean
       `- ${write.line(names.get(link.from))} → ${write.line(names.get(link.to))}${link.label ? `: ${write.line(link.label)}` : ""}`)].join("\n");
   },
   Diagram: (props) => fenced(props.mermaid, "mermaid"),
+  Mockup: () => "A mockup. Open it in Mage.",
   Meter: (props, write) => {
     const amount = (value: unknown) => write.line(withUnit(shown(value), props.unit));
     return `**${write.line(props.label)}:** ${amount(props.value)} / ${amount(props.max)}`;

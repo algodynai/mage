@@ -35,6 +35,16 @@ describe("onOAuthReturn", () => {
     expect(cb).toHaveBeenCalledTimes(3);
   });
 
+  it("ignores a message from a sandboxed frame, which has no origin", () => {
+    const cb = vi.fn();
+    const dispose = onOAuthReturn(cb);
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "mage-oauth" }, origin: "null" }));
+    expect(cb).not.toHaveBeenCalled();
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "mage-oauth" }, origin: "https://mage.example" }));
+    expect(cb).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
   it("filters messages by extension but still reacts to focus", () => {
     const cb = vi.fn();
     const dispose = onOAuthReturn(cb, { extension: "mcp" });

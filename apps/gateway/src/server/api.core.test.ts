@@ -215,6 +215,18 @@ describe("HTML preview page", () => {
   });
 });
 
+describe("Mockup frame page", () => {
+  it("carries a policy that loads nothing, sends nothing and gives no origin", async () => {
+    const { api } = await import("./api.core.js");
+    const response = await api.request("/mockup-frame");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toMatch(/^text\/html/);
+    expect(response.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms",
+    );
+  });
+});
+
 describe("api core session resolution", () => {
   beforeEach(async () => {
     vi.resetModules();

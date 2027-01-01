@@ -1358,6 +1358,8 @@ const GatewayCommonFields = {
   agentManagement: z.union([z.boolean(), z.enum(["admin", "anyone", "superadmin"])]).optional(),
   /** Who may use single-user-only (CLI) runtimes on a multi-user gateway. An explicit level, never `true`. */
   cliRuntimes: z.object({ multiUser: z.union([z.literal(false), z.enum(["superadmin", "admin", "anyone"])]).optional() }).strict().optional(),
+  /** Who may see the context and cost of a chat on a multi-user gateway. Unset: superadmin. */
+  contextDetails: z.object({ multiUser: z.union([z.literal(false), z.enum(["superadmin", "admin", "anyone"])]).optional() }).strict().optional(),
   /** Subscription quota polling and the nav-rail usage rings. On unless set to false. */
   modelQuota: z.object({
     enabled: z.boolean().default(true),
@@ -3095,6 +3097,36 @@ export type FeedItem = FeedMessage & (
   | { role: "event"; kind: "agent-reports"; request?: AgentReportRequest; reports: AgentReport[] }
 );
 
+/** What fills the context of one chat, its prompt cache and its cost, from the last memory refresh to now. */
+export type AgentContextDetails = {
+  /** Last memory refresh, epoch ms. null: no refresh, so the numbers start with the chat. */
+  refreshedAt: number | null;
+  /** "reply" for a CLI runtime agent: the CLI reports only the last request of each reply. */
+  counted: { unit: "request" | "reply"; count: number };
+  /** Only for a CLI runtime agent: the display name of the runtime. */
+  runtime?: { name: string };
+  model: { id: string; contextWindow: number | null };
+  context: {
+    usedTokens: number;
+    /** null: the model is unknown, as in the gauge. */
+    limitTokens: number | null;
+    /** true: usedTokens is an estimate, because no request reported a size. */
+    estimated: boolean;
+    parts: { instructions: number; tools: number; summary: number; user: number; assistant: number; toolResults: number } | null;
+  };
+  /** Token counts. The client computes the rate: read / (read + write + input). */
+  cache: {
+    lastRequest: { read: number; write: number; input: number } | null;
+    all: { read: number; write: number; input: number } | null;
+  };
+  /** US dollars at list prices. null: no request yet. */
+  cost:
+    | { total: number; cacheRead: number; cacheWrite: number; input: number; output: number;
+        lastReply: { requests: number; total: number }; lastRequest: number | null }
+    | { unknown: "no_price" | "not_reported" | "partly_reported" }
+    | null;
+};
+
 export type AgentMemory = {
   topics: {
     id: string;
@@ -3112,6 +3144,8 @@ export type AgentMemory = {
   }[];
   plan: { goals: string[]; nextSteps: string[]; updatedAt: number | null };
   gauge: { inputTokens: number; ceilingTokens: number | null };
+  /** Present when the caller can read `GET /api/agents/:id/context`. */
+  contextDetails?: true;
 };
 
 export type FeedToolCall = {

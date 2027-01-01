@@ -201,14 +201,11 @@ function toolText(output: readonly unknown[], details: ToolDetails | undefined, 
   return result;
 }
 
+/** Token counts only: the cost goes to people with access to the context details. */
 function publicUsage(usage: Usage) {
   return {
     input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite,
     cacheWrite1h: usage.cacheWrite1h, reasoning: usage.reasoning, totalTokens: usage.totalTokens,
-    cost: {
-      input: usage.cost.input, output: usage.cost.output, cacheRead: usage.cost.cacheRead,
-      cacheWrite: usage.cost.cacheWrite, total: usage.cost.total, totalFromProvider: usage.cost.totalFromProvider,
-    },
   };
 }
 

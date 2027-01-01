@@ -45,6 +45,20 @@ model cannot generate instructions, creation uses a template.
 | `"anyone"` | On | Approved users create and edit their own agents. Staff edit agents they can chat with. |
 | `"superadmin"` | On | Superadmins only |
 
+### Context and cost of a chat
+
+`contextDetails.multiUser` sets who can see the context, cache and cost of a chat on a multi-user
+gateway (`GET /api/agents/:id/context`). It takes `false`, `"superadmin"`, `"admin"` or `"anyone"`
+(`admin` includes superadmins). `true` is rejected. A value in `mage.json` wins and locks the setting.
+Otherwise a superadmin sets it with `PUT /api/admin/context-details`. Mage saves it in
+`context-details.json` in `$MAGE_HOME` and applies it at once. The default is `superadmin`.
+A person gets numbers only for chats that the person can already read. A single-user gateway always
+shows the numbers and has no setting.
+
+```json
+{ "contextDetails": { "multiUser": "admin" } }
+```
+
 ### CLI runtimes on a multi-user gateway
 
 A runtime that sets `singleUserOnly` (every CLI runtime) is refused on a multi-user gateway

@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The gateway gives the context, cache and cost of Main or a private thread, since the last memory refresh (`GET /api/agents/:id/context`). On a multi-user gateway, superadmins can read it by default. `contextDetails.multiUser` changes who can. See [Context details](docs/api.md#context-details).
 - A place that cannot draw an `openui-lang` block now gets readable text: Slack, Discord, Telegram, Mattermost, IRC, `mage notify`, job results, previews and Open loops rows. The question check reads that text too.
 - Web chat: a reply in a private chat, a project chat, a shared chat or a job run can draw a fenced `openui-lang` block with 16 Mage components. No agent is told about it yet. Rooms keep the block as code. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - Projects: the chat of a project shows what woke it as one line, `<label> woke this project`, with the time. A click opens the full text that the Lead got. The sidebar says the same, in place of `You: …`. See [What woke a project](docs/web-ui.md#what-woke-a-project).
@@ -53,6 +54,10 @@ Breaking changes are marked **⚠ BREAKING**.
 - Projects: a create checks first that you can use the lead, so a refusal tells nothing about a private agent. A sandboxed agent on another runtime than Pi cannot lead.
 - Projects: a person who loses the right to use Projects cannot continue a project. A running lead stops, a new message gets a refusal, and the thread stays readable. While the `projects` extension is off, its threads are read-only. An extension can decide this for its own private threads with `getPrivateThreadScope` ([docs](docs/extensions.md#decide-if-a-thread-may-run)).
 - Open loops: after a reply, a redirect or a close, no other loop opens. The next row gets the keyboard focus and stays closed. A phone shows the list.
+
+### Removed
+
+- The full history of a Durable chat (`GET /api/agents/:id/history?view=full`) no longer gives the cost of each message. The token counts stay.
 
 ### Fixed
 

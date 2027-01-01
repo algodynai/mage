@@ -1066,6 +1066,8 @@ it("serves each account's own memory with public references, plan, and context g
     expect(await get("alice")).toEqual({
       topics: [], plan: { goals: [], nextSteps: [], updatedAt: null },
       gauge: { inputTokens: 0, ceilingTokens: 84_000 },
+      // alice is the superadmin, so she can read the context details.
+      contextDetails: true,
     });
     gateway.script(
       { tool: "plan_update", args: { goals: ["Store the cedar"], nextSteps: ["Clear the rack"] } }, "I will reserve it.",

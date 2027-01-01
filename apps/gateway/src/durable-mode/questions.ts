@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { plainText, previewText } from "@mage/shared/plain-text";
 import path from "node:path";
 import { getUserDataDir } from "@mage/extension-multi-user/isolation";
 import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
@@ -113,7 +114,7 @@ export class Questions {
       const request = turn.requests.at(-1);
       await this.judge({
         userId, where,
-        before: turn.requests.map(({ text }) => text).join("\n\n"),
+        before: turn.requests.map(({ text }) => plainText(text)).join("\n\n"),
         reply: {
           agentId: agent.id, agentName: agent.name, replyKey, since: turn.requests[0]?.timestamp,
           exchange: {
@@ -140,9 +141,9 @@ export class Questions {
       agentName: reply.agentName,
       userId: user,
       person: roomPerson(userId).name,
-      openQuestions: open.map(({ id, question }) => ({ id, question })),
+      openQuestions: open.map(({ id, question }) => ({ id, question: previewText(question) })),
       messagesBeforeReply: before,
-      agentReply: reply.exchange.reply!.text,
+      agentReply: plainText(reply.exchange.reply!.text),
     });
     const removed = this.removals.some((removal) =>
       removal.userId === userId && removal.at >= reply.exchange.reply!.at && removal.matches(where));
@@ -170,7 +171,7 @@ export class Questions {
     const rows = rooms.messagesBeforeReply(roomId, message, threadId);
     const before = rows.map((row) => {
       const fromAgent = row.authorKind === "agent" || !!row.agentId;
-      return `[${row.authorName}] ${fromAgent ? row.text.slice(0, 600) : row.text}`;
+      return `[${row.authorName}] ${fromAgent ? plainText(row.text).slice(0, 600) : plainText(row.text)}`;
     }).join("\n");
     const answeredId = message.replyTo?.at(-1) ?? message.anchor;
     const request = (answeredId ? rooms.message(roomId, answeredId, threadId) : undefined) ??
@@ -202,13 +203,13 @@ export class Questions {
     const checked = new Set<string>();
     let asked = false;
     for (const userId of rooms.writers(roomId, threadId)) {
-      if (userId === starter || !may(userId) || !names(message.text, roomPerson(userId).name)) continue;
+      if (userId === starter || !may(userId) || !names(plainText(message.text), roomPerson(userId).name)) continue;
       checked.add(userId);
       asked = await judge(userId) || asked;
     }
     if (starter && may(starter)) {
       checked.add(starter);
-      await judge(starter, asked && !names(message.text, roomPerson(starter).name));
+      await judge(starter, asked && !names(plainText(message.text), roomPerson(starter).name));
     }
     for (const { authorId, agentId: poster } of rows) {
       if (poster || checked.has(authorId) || !may(authorId)) continue;

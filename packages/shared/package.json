@@ -170,6 +170,26 @@
       "development": "./src/agent-room-mentions.ts",
       "import": "./dist/agent-room-mentions.js",
       "types": "./dist/agent-room-mentions.d.ts"
+    },
+    "./ui-block": {
+      "development": "./src/ui-block.ts",
+      "import": "./dist/ui-block.js",
+      "types": "./dist/ui-block.d.ts"
+    },
+    "./ui-values": {
+      "development": "./src/ui-values.ts",
+      "import": "./dist/ui-values.js",
+      "types": "./dist/ui-values.d.ts"
+    },
+    "./ui-fence": {
+      "development": "./src/ui-fence.ts",
+      "import": "./dist/ui-fence.js",
+      "types": "./dist/ui-fence.d.ts"
+    },
+    "./plain-text": {
+      "development": "./src/plain-text.ts",
+      "import": "./dist/plain-text.js",
+      "types": "./dist/plain-text.d.ts"
     }
   },
   "scripts": {
@@ -180,6 +200,7 @@
     "@earendil-works/pi-codemode": "1.12.0",
     "@openuidev/lang-core": "1.4.3",
     "hono": "^4.11.4",
+    "marked": "^17.0.1",
     "zod": "^3.25.76",
     "zod-to-json-schema": "^3.25.1"
   }

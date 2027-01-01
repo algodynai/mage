@@ -5,6 +5,15 @@ const DISCORD_MAX = 2000;
  * Preserves code fences when possible.
  */
 export function splitMessage(text: string, maxLength = DISCORD_MAX): string[] {
+  let chunks = split(text, maxLength);
+  // The fence lines that close and open a code block can take a chunk over the limit. Then split with more room for them.
+  for (let room = maxLength - 32; room > maxLength / 2 && chunks.some((chunk) => chunk.length > maxLength); room -= 32) {
+    chunks = split(text, room);
+  }
+  return chunks;
+}
+
+function split(text: string, maxLength: number): string[] {
   if (text.length <= maxLength) return [text];
 
   const chunks: string[] = [];

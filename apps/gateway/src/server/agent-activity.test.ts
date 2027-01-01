@@ -494,3 +494,15 @@ it.each([
     await gateway.close();
   }
 }, 15_000);
+
+it("shows a reply that is only a block as plain text in the sidebar", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    gateway.script('```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```');
+    expect((await gateway.send("local", "Compare the beds.", { clientSendId: "beds" })).status).toBe(202);
+    await vi.waitFor(async () => expect((await (await gateway.request("local", route)).json()).agents.pilot.excerpt)
+      .toBe("Raised bed - Drainage: ✓ fast"));
+  } finally {
+    await gateway.close();
+  }
+}, 15_000);

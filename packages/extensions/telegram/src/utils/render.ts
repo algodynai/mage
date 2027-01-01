@@ -1,3 +1,5 @@
+import { plainText } from "@mage/shared/plain-text";
+
 // Convert agent markdown into Telegram-native HTML. Telegram's HTML parse_mode
 // supports a small tag set (<b> <i> <u> <s> <code> <pre> <a> <blockquote> and
 // <tg-spoiler>), so we translate the common markdown constructs into those and
@@ -253,7 +255,7 @@ export function renderMarkdown(input: string): string {
   const tokens: ProtectedToken[] = [];
 
   // 1. Protect code first so nothing inside is reinterpreted or escaped twice.
-  let text = protectCode(input, tokens);
+  let text = protectCode(plainText(input), tokens);
 
   // 2. Tables -> protected <pre> tokens.
   text = convertTables(text, tokens);

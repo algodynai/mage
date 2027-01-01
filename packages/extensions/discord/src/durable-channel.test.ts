@@ -8,6 +8,10 @@ import { clearDiscordContext, setDiscordContext } from "./context.js";
 import { discordExtension } from "./index.js";
 import { FakeDiscord } from "./test-fakes.js";
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_TEXT = "Before.\n\n**Raised bed**\n- Drainage: ✓ fast\n\nAfter.";
+
 let discord: FakeDiscord;
 let bot: DiscordBot | null;
 let home: string;
@@ -216,6 +220,8 @@ it("verifies a DM destination against Discord and sends a single reply with a re
   await sink({ agent, destination: { channel: "415" }, text: "x".repeat(2100), durable: { ingress: { ...root, thread: "420" }, feedUrl } });
   expect(discord.posts[2]).toEqual({ channel: "420", body: { content: "x".repeat(1999) + "…" } });
   expect(discord.posts).toHaveLength(3);
+  await sink({ agent, destination: { channel: "415" }, text: GARDEN_REPLY, durable: { ingress: root } });
+  expect(discord.posts[3]?.body).toMatchObject({ content: GARDEN_TEXT });
 });
 
 const gardenMessage = {

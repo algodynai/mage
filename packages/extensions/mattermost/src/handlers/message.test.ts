@@ -13,6 +13,7 @@ import {
   isBotPost,
   isResetCommand,
   mentionsBot,
+  postReply,
   processPost,
   replyRootId,
   sessionKeyFor,
@@ -20,6 +21,10 @@ import {
   type InboundPost,
   type MattermostRoute,
 } from "./message.js";
+
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_TEXT = "Before.\n\n**Raised bed**\n- Drainage: ✓ fast\n\nAfter.";
 
 const route: MattermostRoute = {
   agent: { id: "support" } as MattermostRoute["agent"],
@@ -55,6 +60,22 @@ function inbound(
     ...extra,
   };
 }
+
+describe("postReply", () => {
+  it("posts a drawn block as readable text, split after the change", async () => {
+    const posted: string[] = [];
+    const deps = { rest: { createPost: async ({ message }: { message: string }) => { posted.push(message); } } } as never;
+
+    await postReply(deps, CHANNEL, undefined, GARDEN_REPLY);
+    expect(posted).toEqual([GARDEN_TEXT]);
+
+    posted.length = 0;
+    await postReply(deps, CHANNEL, undefined, `${"Water. ".repeat(2_400)}\n\n${GARDEN_REPLY}`);
+    expect(posted.length).toBeGreaterThan(1);
+    expect(posted.join("\n")).toContain("**Raised bed**");
+    expect(posted.join("\n")).not.toMatch(/openui|```|Compare\(/);
+  });
+});
 
 describe("processPost", () => {
   it("ignores the bot's own posts and system posts", () => {

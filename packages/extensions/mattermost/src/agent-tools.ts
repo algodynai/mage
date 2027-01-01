@@ -1,3 +1,4 @@
+import { plainText } from "@mage/shared/plain-text";
 import { readAgentChannelConfig } from "./config.js";
 import { limitChannelReply } from "@mage/shared";
 import type {
@@ -167,7 +168,7 @@ async function postWithBot(
   }
 
   let first: { id: string } | undefined;
-  for (const chunk of splitMessage(input.text)) {
+  for (const chunk of splitMessage(plainText(input.text))) {
     signal?.throwIfAborted();
     const created = await bot.rest.createPost({
       channel_id: channelId,
@@ -236,7 +237,7 @@ export function createMattermostDeliverySink(
       }
       const post = await bot.rest.createPost({
         ...thread,
-        message: limitChannelReply(text, MATTERMOST_MAX, feedUrl ? `[Read in web chat](${feedUrl})` : undefined),
+        message: limitChannelReply(plainText(text), MATTERMOST_MAX, feedUrl ? `[Read in web chat](${feedUrl})` : undefined),
       }, AbortSignal.timeout(10_000), { singleAttempt: true });
       return { receipt: post.id };
     }
@@ -327,7 +328,7 @@ export function mattermostAgentTools(): ExtensionAgentTool[] {
             channel: input.channel,
           });
           if (denied) return toolError(denied);
-          const [head, ...rest] = splitMessage(input.text);
+          const [head, ...rest] = splitMessage(plainText(input.text));
           const root = await bot.rest.createPost({
             channel_id: input.channel,
             message: head!,

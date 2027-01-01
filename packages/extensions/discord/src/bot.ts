@@ -1,3 +1,4 @@
+import { plainText } from "@mage/shared/plain-text";
 import { readAgentChannelConfig } from "./config.js";
 import type { CommandInteraction } from "@buape/carbon";
 import { ChannelType, MessageType } from "discord-api-types/v10";
@@ -166,7 +167,7 @@ async function sendDiscordReply(
   let isFirstChunk = true;
   for (const payload of payloads) {
     if (!payload.text) continue;
-    const chunks = splitMessage(payload.text);
+    const chunks = splitMessage(plainText(payload.text));
     for (const chunk of chunks) {
       await client.rest.post(`/channels/${channelId}/messages`, {
         body: buildBody(chunk, isFirstChunk),
@@ -1105,7 +1106,7 @@ function setupDiscordBroadcasts(params: {
         textAccumulators.delete(accKey);
         if (!text) return;
         try {
-          const chunks = splitMessage(text, 2000);
+          const chunks = splitMessage(plainText(text), 2000);
           for (const chunk of chunks) {
             await client.rest.post(`/channels/${broadcastChannel}/messages`, {
               body: { content: chunk },
@@ -1144,7 +1145,7 @@ function setupDiscordBroadcasts(params: {
       }
 
       try {
-        const chunks = splitMessage(payload.alertText, 2000);
+        const chunks = splitMessage(plainText(payload.alertText), 2000);
         for (const chunk of chunks) {
           await client.rest.post(`/channels/${payload.to}/messages`, {
             body: { content: chunk },

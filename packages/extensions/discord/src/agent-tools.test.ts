@@ -60,6 +60,10 @@ function tool(name: string) {
   return found;
 }
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_TEXT = "Before.\n\n**Raised bed**\n- Drainage: ✓ fast\n\nAfter.";
+
 describe("discord agent tools", () => {
   afterEach(() => {
     clearActiveBots();
@@ -202,6 +206,44 @@ describe("discord agent tools", () => {
     expect(rest.post).toHaveBeenCalledWith("/channels/c1/messages", {
       body: { content: "hello **world**" },
     });
+  });
+
+  it("create_forum_thread splits a body that a drawn block makes too long", async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "discord-forum-"));
+    setDiscordContext({ getDataDir: () => dataDir } as never);
+    const rest = { get: vi.fn(), post: vi.fn().mockResolvedValue({ id: "t1", message: { id: "m1" } }) };
+    registerMockBot("alpha", rest);
+    const rows = Array.from({ length: 22 }, () => '["a","b"]').join(",");
+    const body = `\`\`\`openui-lang\nroot = Table(["n", "${"c".repeat(100)}"], [${rows}])\n\`\`\``;
+
+    await tool("discord.create_forum_thread").execute(
+      { channel_id: "f1", title: "Beds", body },
+      { agent: agent("alpha", { forumChannels: ["f1"] }), config: config(), sessionId: "s1" },
+    );
+
+    const contents = rest.post.mock.calls.map(([path, options]) => {
+      const sent = (options as { body: { content?: string; message?: { content: string } } }).body;
+      return [path, (sent.message?.content ?? sent.content)!.length <= 2000];
+    });
+    expect(contents).toEqual([["/channels/f1/threads", true], ["/channels/t1/messages", true]]);
+    clearDiscordContext();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("send_message writes a drawn block as readable text, split after the change", async () => {
+    const rest = { get: vi.fn(), post: vi.fn().mockResolvedValue({ id: "m1", channel_id: "c1" }) };
+    registerMockBot("alpha", rest);
+    const send = (text: string) => tool("discord.send_message").execute({ channel: "c1", text }, { agent: agent("alpha"), config: config() });
+
+    await send(GARDEN_REPLY);
+    expect(rest.post.mock.calls[0][1]).toEqual({ body: { content: GARDEN_TEXT } });
+
+    rest.post.mockClear();
+    await send(`${"Water. ".repeat(400)}\n\n${GARDEN_REPLY}`);
+    const posted = rest.post.mock.calls.map(([, options]) => (options as { body: { content: string } }).body.content);
+    expect(posted.length).toBeGreaterThan(1);
+    expect(posted.join("\n")).toContain("**Raised bed**");
+    expect(posted.join("\n")).not.toMatch(/openui|```|Compare\(/);
   });
 
   it("send_message opens a DM when targeting a user ID", async () => {

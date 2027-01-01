@@ -1,3 +1,4 @@
+import { plainText } from "@mage/shared/plain-text";
 import { readAgentChannelConfig } from "./config.js";
 import type {
   AgentConfig,
@@ -294,7 +295,7 @@ async function sendToChannel(
   text: string
 ): Promise<{ channelId: string; messageId?: string }> {
   let firstMessageId: string | undefined;
-  for (const chunk of splitMessage(text, 2000)) {
+  for (const chunk of splitMessage(plainText(text), 2000)) {
     const message = (await client.post(`/channels/${channelId}/messages`, {
       body: { content: chunk },
     })) as DiscordMessage;
@@ -363,11 +364,13 @@ async function createForumThread(
   title: string,
   body: string
 ): Promise<{ threadId: string; messageId: string }> {
+  // The text of a drawn block can be longer than one message: the rest follows in the thread.
+  const [starter, ...rest] = splitMessage(plainText(body), 2000);
   const thread = (await client.post(`/channels/${channelId}/threads`, {
     body: {
       name: title,
       message: {
-        content: body,
+        content: starter,
       },
     },
   })) as DiscordForumThread;
@@ -377,6 +380,9 @@ async function createForumThread(
   const messageId = thread.message?.id;
   if (!messageId) {
     throw new Error("Discord did not return a forum starter message ID.");
+  }
+  for (const chunk of rest) {
+    await client.post(`/channels/${thread.id}/messages`, { body: { content: chunk } });
   }
   return { threadId: thread.id, messageId };
 }

@@ -1,3 +1,4 @@
+import { livePlainText } from "@mage/shared/plain-text";
 import type { AgentConfig, ChannelConversationType, FileAttachment } from "@mage/shared";
 import { DEFAULT_MAIN_KEY, buildTelegramContext } from "@mage/shared";
 import { getTelegramContext } from "../context.js";
@@ -331,6 +332,7 @@ export async function handleTelegramMessage(
   const coalescer = new StreamCoalescer();
   // Message id of the live preview message, once the first snapshot is sent.
   let liveMessageId: number | undefined;
+  let lastPreview: string | undefined;
   let streamingEnabled = hooks.editMessage !== undefined;
   // Serialize preview sends/edits. onEvent fires synchronously and we surface
   // without blocking it, so chaining keeps the first send (which mints the
@@ -344,6 +346,9 @@ export async function handleTelegramMessage(
     surfaceChain = surfaceChain.then(async () => {
       if (!streamingEnabled) return;
       const preview = livePreview(snapshot);
+      // A half-written drawn block shows nothing, and Telegram refuses an edit that changes nothing.
+      if (!preview.trim() || preview === lastPreview) return;
+      lastPreview = preview;
       try {
         if (liveMessageId === undefined) {
           liveMessageId = await send(preview);
@@ -439,6 +444,11 @@ export async function handleTelegramMessage(
             typing?.poke();
             continue;
           } catch (err) {
+            // The preview already shows this text, so a second message would repeat the reply.
+            if (err instanceof Error && err.message.includes("message is not modified")) {
+              replyToMessageId = liveMessageId;
+              continue;
+            }
             // Couldn't reuse the preview message (e.g. it was deleted); fall
             // through to sending a fresh message so the reply is never lost.
             console.debug(`${target.logPrefix} Final edit failed:`, err);
@@ -471,7 +481,8 @@ export async function handleTelegramMessage(
  * plain text, so we can safely truncate the tail and append an ellipsis; the
  * final pass delivers the full, chunked, rendered reply.
  */
-function livePreview(text: string): string {
+function livePreview(snapshot: string): string {
+  const text = livePlainText(snapshot);
   if (text.length <= TELEGRAM_MAX) return text;
   return text.slice(0, TELEGRAM_MAX - 1) + "…";
 }

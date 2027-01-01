@@ -1,5 +1,5 @@
 import { Index, Show } from "solid-js";
-import { isRecord, list, shown } from "./values";
+import { isRecord, list, shown } from "@mage/shared/ui-values";
 import type { DrawnProps } from "./drawn-components";
 
 const STATES: Record<string, string> = { done: "Done", current: "Current", next: "Next", failed: "Failed" };

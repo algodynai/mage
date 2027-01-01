@@ -1,3 +1,4 @@
+import { plainText } from "@mage/shared/plain-text";
 import {
   isNoReply,
   type AgentConfig,
@@ -37,15 +38,15 @@ export type DeliveryRun = {
  * What a resolved run pushes to its targets, or `undefined` when it stays
  * silent. A failure ALWAYS delivers: a watchdog must not fail quietly.
  */
-export function deliveryText(run: DeliveryRun): string | undefined {
+export function deliveryText(run: DeliveryRun, written = (text: string) => text): string | undefined {
   if (run.status === "error") {
     const error = run.errorMessage?.trim() || "Scheduler job failed";
-    return truncate(`Cron job "${run.jobName}" failed:\n${error}`);
+    return truncate(written(`Cron job "${run.jobName}" failed:\n${error}`));
   }
   if (run.silentTick) return undefined;
   const response = run.response?.trim();
   if (!response || isNoReply(response)) return undefined;
-  return truncate(response);
+  return truncate(written(response));
 }
 
 /**
@@ -63,12 +64,14 @@ export async function deliverRunResult(input: {
 }): Promise<DeliveryOutcome[]> {
   const targets = input.targets ?? [];
   if (targets.length === 0) return [];
-  const text = deliveryText(input.run);
-  if (text === undefined) {
+  const source = deliveryText(input.run);
+  if (source === undefined) {
     await settleSinks(input, targets);
     return [];
   }
 
+  // Made once, and before the cut, so that no channel gets the source of a drawn block.
+  const readable = deliveryText(input.run, plainText)!;
   const outcomes: DeliveryOutcome[] = [];
   for (const target of targets) {
     const sink = input.ctx.getDeliverySink(target.target);
@@ -83,7 +86,8 @@ export async function deliverRunResult(input: {
         sink({
           agent: input.agent,
           destination: { channel: target.channel, user: target.user },
-          text,
+          // Open loops draws a block.
+          text: target.target === "openLoops" ? source : readable,
           job: input.job,
         })
       );

@@ -4,7 +4,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { MessageBody } from "./MessageBody";
-import { allComponentsMessage } from "./drawn-block/all-components.fixture";
+import { plainText } from "@mage/shared/plain-text";
+import { allComponentsMessage } from "../../../../../packages/shared/src/testing/all-components.fixture";
 
 let dispose: (() => void) | undefined;
 afterEach(() => { dispose?.(); document.body.replaceChildren(); });
@@ -591,4 +592,13 @@ it.each([true, false])("never moves a value when a Compare has a second name (li
 it("shows the fallback for an @ function that stands alone", async () => {
   const { element } = mount(around('root = Heading("OK")\n@Round(1)'));
   await waitFor(() => getByText(element, FALLBACK));
+});
+
+it("leaves out of the drawing the same components that the plain text leaves out", async () => {
+  const source = fence('root = Stack([kept, chart, table])\nkept = Text("Kept words")\nchart = BarChart(["Kale", "Leek"], [5])\ntable = Table(["Crop", "Days"], [["Chard"]])');
+  const { element } = mount(source);
+  await waitFor(() => getByText(element, "A part of this visual could not be drawn."));
+  expect(getByText(element, "Kept words")).toBeTruthy();
+  expect(element.textContent).not.toMatch(/Kale|Leek|Chard|Crop/);
+  expect(plainText(source)).toBe("Kept words\n\nA part of this visual could not be drawn.");
 });

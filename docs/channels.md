@@ -289,6 +289,10 @@ Threadit has been retired. You can unlink old Threadit accounts under **Settings
 
 Scheduler jobs can deliver results to registered Discord, Slack, Telegram, or Mattermost sinks. Agent tools may also send messages/create threads where extension permits. Missing/failed delivery target is recorded without changing scheduler run outcome.
 
+## Drawn blocks
+
+No channel draws an `openui-lang` block (see [Drawn blocks](web-ui.md#drawn-blocks)). Slack, Discord, Telegram, Mattermost and IRC replies, send tools, job results, heartbeat alerts and `mage notify` send a plain Markdown version of each block. Mage makes it before it splits or cuts the message. A live reply in Discord or Telegram shows a block only when it is complete. A block that cannot be drawn becomes the line **This visual could not be drawn.** The `openLoops` delivery target keeps the source.
+
 ## Heartbeat
 
 Heartbeat alerts use configured transport and requires scheduler. See [Scheduling](scheduling.md).

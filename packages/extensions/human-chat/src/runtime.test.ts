@@ -425,3 +425,14 @@ describe("human-chat through the extension runtime", () => {
     }
   });
 });
+
+it("ignores a drawn block when it reviews a room reply", async () => {
+  const [{ reviewer }] = await runtime.getReplyReviewers(agent, config, "/tmp/workspace", "room:r1", undefined, { source: "web", sessionId: "room:r1" });
+  reviewer.begin();
+  try {
+    expect(await reviewer.review('The beds differ.\n\n```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: One. Two. Three. Four. Five. Six. Why? How?"]}])\n```'))
+      .toEqual({ ok: true });
+  } finally {
+    reviewer.end();
+  }
+});

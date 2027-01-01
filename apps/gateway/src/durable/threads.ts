@@ -1,4 +1,5 @@
 import type { EntryId, EntryRecord } from "@earendil-works/pi-durable";
+import { previewText } from "@mage/shared/plain-text";
 import type { FeedItem } from "@mage/shared";
 import { feedItems, isFeedMessage, projectRecords } from "./feed-projection.js";
 import { entryId } from "./feed.js";
@@ -13,6 +14,11 @@ export function threadRef(id: string) {
 
 export function firstLine(text: string, limit = Infinity) {
   return (text.split(/[\r\n]/, 1)[0] ?? "").trim().slice(0, limit);
+}
+
+/** The one line of a reply that a closed thread leaves in Main or in a room. */
+export function digestLine(reply: string) {
+  return firstLine(previewText(reply));
 }
 
 export function threadMessages(thread: Pick<ThreadRecord, "forkedAt">, items: readonly FeedItem[]) {
@@ -52,7 +58,7 @@ export function updateSummary(summary: ThreadSummary, newer: ThreadSummary) {
 }
 
 export function threadPreview(text: string) {
-  return firstLine(text, 120);
+  return firstLine(previewText(text), 120);
 }
 
 export function describeThread(id: string, thread: ThreadRecord, summary: ThreadSummary) {

@@ -556,3 +556,13 @@ it("closes and tags in a private scheduled job, and refuses both in a team job",
     await gateway.close();
   }
 }, 90_000);
+
+it("shows a posted question that holds a block as text in its row", async () => {
+  const gateway = await start();
+  try {
+    await post(gateway, "beds", 'Which bed?\n\n```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```');
+    expect((await list(gateway)).map(({ text }) => text)).toEqual(["Which bed?"]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

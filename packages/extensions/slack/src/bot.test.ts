@@ -178,6 +178,10 @@ function getCommandHandler(
   return call?.[1] as SlackCommandCallback;
 }
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_MRKDWN = "Before.\n\n*Raised bed*\n- Drainage: ✓ fast\n\nAfter.";
+
 describe("createSlackBot", () => {
   async function sendFiles(files: unknown[], text = ""): Promise<void> {
     const { createSlackBot } = await import("./bot.js");
@@ -945,6 +949,27 @@ describe("createSlackBot", () => {
         text: "*ok* <https://example.com|docs>",
       })
     );
+  });
+
+  it("sends a reply with a drawn block as readable text, split after the change", async () => {
+    const { createSlackBot } = await import("./bot.js");
+    const bot = createSlackBot([agent], config);
+    await bot?.start();
+    const messageHandler = getMessageHandler(apps[0]);
+    const send = async (ts: string, text: string) => {
+      mockRunAgent.mockResolvedValueOnce({ payloads: [{ text }], meta: { durationMs: 1, sessionId: "session" } });
+      await messageHandler({ message: { ts, text: "hello", channel: "C1", user: "U1", channel_type: "channel" }, client: apps[0].client });
+    };
+
+    await send("5.1", GARDEN_REPLY);
+    expect(apps[0].client.chat.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: GARDEN_MRKDWN }));
+
+    vi.mocked(apps[0].client.chat.postMessage).mockClear();
+    await send("5.2", `${"Water. ".repeat(6_000)}\n\n${GARDEN_REPLY}`);
+    const posted = vi.mocked(apps[0].client.chat.postMessage).mock.calls.map(([post]) => String(post.text));
+    expect(posted.length).toBeGreaterThan(1);
+    expect(posted.join("\n")).toContain("*Raised bed*");
+    expect(posted.join("\n")).not.toMatch(/openui|```|Compare\(/);
   });
 
   it("resumes a bound thread session and delivers its reply once", async () => {

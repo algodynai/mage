@@ -1,3 +1,4 @@
+import { plainText } from "@mage/shared/plain-text";
 import type { AgentConfig, ExtensionContext, IrcContext, IrcExtensionConfig } from "@mage/shared";
 import { IrcLoopGuard } from "./loop-guard.js";
 import { isAddressed, nickFromPrefix, normalizeIrcText, splitIrcText, toPlainIrcText, type IrcMessage } from "./protocol.js";
@@ -37,7 +38,7 @@ export class IrcRouter {
     this.service.send(destination, "👀");
     let sessionId: string | undefined;
     const runSender = this.config.humanNicks.some((nick) => nick.toLowerCase() === sender.toLowerCase()) ? undefined : { kind: "agent" as const, agentId: `irc:${sender}` };
-    void this.ctx.runAgent({ agentId, message: content, sessionKey: `irc:${key}`, source: "irc", sender: runSender, context }).then(async (result) => { sessionId = result.meta.sessionId; for (const payload of result.payloads) for (const part of splitIrcText(toPlainIrcText(payload.text ?? ""))) { if (this.stopped) return; this.service.send(destination, part); await new Promise((resolve) => setTimeout(resolve, 400)); } }).catch((error) => { if (!this.stopped) this.ctx.logger.error("[irc] agent reply failed", (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0], { agentId, channel: "irc", sessionKey: `irc:${key}`, ...(sessionId ? { sessionId } : {}) }); });
+    void this.ctx.runAgent({ agentId, message: content, sessionKey: `irc:${key}`, source: "irc", sender: runSender, context }).then(async (result) => { sessionId = result.meta.sessionId; for (const payload of result.payloads) for (const part of splitIrcText(toPlainIrcText(plainText(payload.text ?? "")))) { if (this.stopped) return; this.service.send(destination, part); await new Promise((resolve) => setTimeout(resolve, 400)); } }).catch((error) => { if (!this.stopped) this.ctx.logger.error("[irc] agent reply failed", (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0], { agentId, channel: "irc", sessionKey: `irc:${key}`, ...(sessionId ? { sessionId } : {}) }); });
   }
   private enabled(agentId: string): boolean { const agent: AgentConfig | undefined = this.ctx.getAgent(agentId); const eligible = this.ownerAgentId === agentId || agent?.extensions?.irc?.enabled === true; return !!agent && eligible && this.ctx.isAgentActive(agentId); }
   private record(key: string, sender: string, text: string): void { const entries = this.history.get(key) ?? []; entries.push({ sender, text }); while (entries.length > this.config.historyLimit) entries.shift(); this.history.set(key, entries); }

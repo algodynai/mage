@@ -1475,3 +1475,51 @@ it("marks no room question for a person who loses the room while the loops are r
     await gateway.close();
   }
 }, 60_000);
+
+const bedBlock = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const bedText = "**Raised bed**\n- Drainage: ✓ fast";
+
+it("asks the check about plain text in private and room chats, and keeps the source in the exchange", async () => {
+  const gateway = await start();
+  try {
+    const check = await stubCheck(({ agentReply }) => agentReply.startsWith("Which bed")
+      ? { kind: "question", question: "Which bed should get water?\n\n" + bedBlock } : {});
+    await ask(gateway, "Compare the beds.", "Which bed?\n\n" + bedBlock);
+    await vi.waitFor(() => expect(check.inputs).toHaveLength(1));
+    expect(check.inputs[0]!.agentReply).toBe("Which bed?\n\n" + bedText);
+    await vi.waitFor(async () => expect(await waiting(gateway)).toHaveLength(1));
+    const [item] = await waiting(gateway);
+    expect(await (await exchange(gateway, item!.id)).json()).toMatchObject({ reply: { text: "Which bed?\n\n" + bedBlock } });
+    await ask(gateway, bedBlock, "Noted.");
+    await vi.waitFor(() => expect(check.inputs).toHaveLength(2));
+    expect(check.inputs[1]).toMatchObject({ messagesBeforeReply: bedText, openQuestions: [{ question: "Which bed should get water?" }] });
+
+    const room = await createRoom(gateway);
+    // A long text before the block puts the end of the block after the cut at 600 characters.
+    await turn(gateway, room.path, "@pilot Compare the beds.", "w".repeat(560) + "\n\n" + bedBlock);
+    await turn(gateway, room.path, "@pilot And now?", "The beds are ready.\n\n" + bedBlock);
+    await vi.waitFor(() => expect(check.inputs).toHaveLength(4));
+    expect(check.inputs[3]!.agentReply).toBe("The beds are ready.\n\n" + bedText);
+    expect(check.inputs[3]!.messagesBeforeReply).toContain("[pilot] " + "w".repeat(560) + "\n\n**Raised bed**\n- Drainage");
+    expect(check.inputs[3]!.messagesBeforeReply).not.toContain("openui");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("does not ask a person whose name is only in the source of a block", async () => {
+  const gateway = await start({ multiUser: true });
+  try {
+    const check = await stubCheck(() => ({}));
+    const room = await createRoom(gateway, "alice");
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    await say(gateway, room.path, "The beds look dry.", "bob");
+    const reply = '```openui-lang\nroot = Stack([bob])\nbob = Text("Beds are ready.")\n```';
+    await turn(gateway, room.path, "@pilot Check the beds.", reply, "alice");
+    await vi.waitFor(() => expect(check.inputs).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(check.inputs.map(({ person }) => person)).toEqual(["alice"]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

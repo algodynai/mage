@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StreamingDisplay } from "./streaming-display.js";
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+
 describe("StreamingDisplay", () => {
   afterEach(() => vi.useRealTimers());
 
@@ -14,6 +16,20 @@ describe("StreamingDisplay", () => {
     expect(first).toHaveBeenCalledOnce();
     expect(client.rest.patch).toHaveBeenCalledWith("/channels/channel/messages/one", { body: { content: "hello" } });
     display.append("ignored");
+  });
+
+  it("never shows source of a drawn block while a reply grows", async () => {
+    const contents: string[] = [];
+    const write = async (_path: string, { body }: { body: { content: string } }) => { contents.push(body.content); return { id: "one" }; };
+    const display = new StreamingDisplay({ rest: { post: vi.fn(write), patch: vi.fn(write) } } as never, "channel", vi.fn(), 0);
+    for (const character of `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`) {
+      display.append(character);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    await display.finalize();
+    expect(contents.join("\n")).not.toMatch(/`|~|openui|Compare/);
+    expect(contents.every((content) => content.trim())).toBe(true);
+    expect(contents.at(-1)).toBe("Before.\n\n**Raised bed**\n- Drainage: ✓ fast\n\nAfter.");
   });
 
   it("throttles edits and posts continuation chunks", async () => {

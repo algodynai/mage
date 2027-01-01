@@ -27,6 +27,8 @@ const agent = { id: "main" } as AgentConfig;
 // Allowlist that admits the default `makeData` sender (user 42) in chat 123.
 const allowAll = { allowedUsers: [42], allowedChats: [123] };
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+
 describe("processMessage", () => {
   it("replies to a DM from an allowed user in an allowed chat", () => {
     expect(processMessage(makeData(), allowAll)).toEqual({ shouldReply: true });
@@ -342,6 +344,43 @@ describe("handleTelegramMessage", () => {
       expect(lastEdit[0]).toBe(500);
       expect(lastEdit[1]).toBe(renderMarkdown("final clean text"));
       expect(lastEdit[2]).toMatchObject({ parseMode: "HTML" });
+    });
+
+    it("never shows source of a drawn block in the live preview, which goes on after the block", async () => {
+      const reply = `Here it is.\n\n${GARDEN_BLOCK}\n\nMore words follow. And one more sentence here.\n`;
+      // A preview is due at most once in 1.2 seconds, so the clock moves on with each character.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      setTelegramContext({ runAgent: vi.fn(async (params) => {
+        for (const character of reply) {
+          vi.setSystemTime(Date.now() + 2_000);
+          params.onEvent?.({ type: "text", data: character });
+          await Promise.resolve();
+        }
+        return { payloads: [{ text: reply }], meta: { durationMs: 1, sessionId: "s1" } };
+      }) } as never);
+      const send = vi.fn().mockResolvedValue(900);
+      const editMessage = vi.fn().mockResolvedValue(undefined);
+
+      await handleTelegramMessage(makeData(), { agent, logPrefix: "[t]" }, send, { editMessage }, allowAll);
+      vi.useRealTimers();
+
+      const previews = [...send.mock.calls.map((call) => String(call[0])), ...editMessage.mock.calls.slice(0, -1).map((call) => String(call[1]))];
+      expect(previews.join("\n")).not.toMatch(/`|openui|Compare/);
+      expect(previews.every((preview) => preview.trim())).toBe(true);
+      expect(new Set(previews).size).toBe(previews.length);
+      expect(previews.at(-1)).toContain("And one more sentence here.");
+      expect(editMessage.mock.calls.at(-1)?.[1]).toBe("Here it is.\n\n<b>Raised bed</b>\n• Drainage: ✓ fast\n\nMore words follow. And one more sentence here.");
+    });
+
+    it("sends a reply once when Telegram says that the final edit changes nothing", async () => {
+      const reply = `${GARDEN_BLOCK}\n`;
+      setTelegramContext({ runAgent: streamingRunAgent([reply], reply) } as never);
+      const send = vi.fn().mockResolvedValue(910);
+      const editMessage = vi.fn().mockRejectedValue(new Error("400: Bad Request: message is not modified"));
+
+      await handleTelegramMessage(makeData(), { agent, logPrefix: "[t]" }, send, { editMessage }, allowAll);
+
+      expect(send).toHaveBeenCalledTimes(1);
     });
 
     it("edits far fewer times than there are deltas (coalescing)", async () => {

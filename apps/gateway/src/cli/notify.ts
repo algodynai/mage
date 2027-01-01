@@ -3,6 +3,7 @@ import { readAgentChannelConfig as readDiscord } from "@mage/extension-discord";
 import { readAgentChannelConfig as readSlack } from "@mage/extension-slack";
 import { Command } from "commander";
 import { notify, readEnv, type GatewayConfig, type NotifySummary } from "@mage/shared";
+import { plainText } from "@mage/shared/plain-text";
 import { loadConfig } from "../config/index.js";
 import { resolveStartupConfig } from "../config/validate.js";
 import { logError } from "../logging.js";
@@ -58,7 +59,7 @@ export async function runNotifyCommand(
   const summary = await (deps.notifyImpl ?? notify)({
     config: config.notifications,
     channel: options.channel,
-    message: options.message,
+    message: plainText(options.message),
     surface: options.surface,
     mention: options.mention,
     discordToken: (agent ? readDiscord(agent)?.token : undefined) ?? config.extensions?.discord?.token,

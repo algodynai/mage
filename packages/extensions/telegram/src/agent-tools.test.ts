@@ -46,6 +46,9 @@ function tool(name: string) {
   return found;
 }
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+
 describe("telegram agent tools", () => {
   afterEach(() => {
     clearActiveBots();
@@ -65,6 +68,13 @@ describe("telegram agent tools", () => {
     expect(telegramAgentTools().map((t) => t.name)).toEqual([
       "telegram.send_message",
     ]);
+  });
+
+  it("send_message writes a drawn block as readable text", async () => {
+    const api = { sendMessage: vi.fn().mockResolvedValue({ message_id: 10 }) };
+    registerMockBot("alpha", api);
+    await tool("telegram.send_message").execute({ chatId: "5", text: GARDEN_REPLY }, { agent: agent("alpha"), config: config() });
+    expect(api.sendMessage.mock.calls[0][1]).toBe("Before.\n\n<b>Raised bed</b>\n• Drainage: ✓ fast\n\nAfter.");
   });
 
   it("send_message renders markdown and posts via the active bot", async () => {

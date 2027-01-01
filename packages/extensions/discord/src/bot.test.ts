@@ -12,6 +12,9 @@ import os from "node:os";
 import path from "node:path";
 
 // Drain the microtask queue so async subscription callbacks complete before assertions.
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_TEXT = "Before.\n\n**Raised bed**\n- Drainage: ✓ fast\n\nAfter.";
 const flushPromises = () => new Promise<void>((resolve) => setImmediate(resolve));
 import type {
   AgentConfig,
@@ -1751,6 +1754,19 @@ describe("Discord heartbeat delivery", () => {
     await new Promise((r) => setTimeout(r, 10));
 
     expect(mockClient.rest.post).not.toHaveBeenCalled();
+  });
+
+  it("sends a heartbeat alert with a drawn block as readable text", async () => {
+    const bot = await createDiscordBot(createTestAgent({ broadcastToChannel: "broadcast-channel" }));
+    await bot?.start();
+    capturedHandlers.onReady?.({ user: { id: "bot-123", username: "TestBot" } }, mockClient);
+
+    extensionEventEmitter.emit("heartbeat.event", {
+      ts: Date.now(), agentId: "test-agent", status: "sent", to: "broadcast-channel", alertText: GARDEN_REPLY,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(mockClient.rest.post).toHaveBeenCalledWith("/channels/broadcast-channel/messages", { body: { content: GARDEN_TEXT } });
   });
 
   it("splits long messages into 2000 char chunks", async () => {

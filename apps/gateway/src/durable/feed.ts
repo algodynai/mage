@@ -1,3 +1,4 @@
+import { previewText } from "@mage/shared/plain-text";
 import type { RuntimeLiveTools } from "./runtime.js";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AgentDoc, AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, type Conversation, type ConversationId, type ConversationView, type Cursor, type EntryId, type EntryQuery, type EntryRecord, type Harness, type LiveState, type RunFailure, type Storage, type SubmissionId, type Tx } from "@earendil-works/pi-durable";
@@ -9,7 +10,8 @@ import type { DeliveryQueue } from "./outbox.js";
 
 export const emptyFeedWindow: FeedWindow = { items: [], hasBefore: false, hasAfter: false, live: null };
 
-export function activityExcerpt(text: string, length = 120) {
+export function activityExcerpt(source: string, length = 120) {
+  const text = previewText(source);
   const attachment = ATTACHMENTS_ONLY.exec(text.trim());
   if (attachment) return ("Sent " + attachment[1]).replace(/\s+/g, " ").slice(0, length);
   return text.replace(/`([^`]*)`/g, "$1")

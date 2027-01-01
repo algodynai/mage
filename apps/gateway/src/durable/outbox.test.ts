@@ -132,6 +132,24 @@ it.each([
   }
 });
 
+it("adds the turn plan after the text of a block that the end of the answer cuts", async () => {
+  const sink = vi.fn<DeliverySink>(async () => ({ receipt: "123.456" }));
+  const text = 'Before.\n\n```openui-lang\nroot = Stack([a])\na = Text("One")\n';
+  const delivery = await fixture(sink, () => true, {
+    text,
+    plan: { steps: [{ id: "harvest", text: "Pick the pears", status: "completed" }] },
+  });
+  try {
+    const owner = await delivery.enqueue("owner", "D-owner");
+    await delivery.scan();
+    expect(sink.mock.calls[0]?.[0].text).toBe("Before.\n\nOne\n\n- [x] Pick the pears");
+    // The receipt is for the source, as for each other answer.
+    expect(owner.receipt(text + "\n\n- [x] Pick the pears")).toMatchObject({ state: "sent" });
+  } finally {
+    await delivery.close();
+  }
+});
+
 it("uses the text delivery eligibility and receipt for owner, shared and room files", async () => {
   let allowed = true;
   const sink = vi.fn<DeliverySink>(async ({ destination, text }) =>

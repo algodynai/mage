@@ -66,6 +66,22 @@ describe("notify CLI", () => {
     expect(slack).not.toHaveBeenCalled();
   });
 
+  it("sends a drawn block of the message as readable text, after the mention", async () => {
+    const discord = vi.fn().mockResolvedValue(undefined);
+    const config = GatewayConfigSchema.parse({
+      agents: [],
+      extensions: { discord: { token: "discord-token" } },
+      notifications: { channels: { default: { discord: "discord-channel" } } },
+    });
+
+    await runNotifyCommand(
+      { channel: "default", surface: "discord", mention: "42", message: '```openui-lang\nroot = Text("Sow now")\n```' },
+      { loadConfig: () => config, resolveConfig: async (value) => value, notifyImpl: async (options) => notify({ ...options, adapters: { discord } }) },
+    );
+
+    expect(discord.mock.calls[0]?.[0]).toMatchObject({ text: "<@42> Sow now" });
+  });
+
   it("resolves bot tokens from the explicit notify agent", async () => {
     const notifyImpl = vi.fn().mockResolvedValue({ ok: true, results: [] });
     const config = GatewayConfigSchema.parse({

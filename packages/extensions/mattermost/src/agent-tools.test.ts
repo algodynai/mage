@@ -62,6 +62,10 @@ function makeConfig(): GatewayConfig {
   });
 }
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_TEXT = "Before.\n\n**Raised bed**\n- Drainage: ✓ fast\n\nAfter.";
+
 describe("checkTarget", () => {
   const config = makeConfig();
   const support = config.agents[0];
@@ -432,6 +436,17 @@ describe("Mattermost agent tools and delivery sink", () => {
     expect(server.created().at(-1)).toMatchObject({ root_id: rootId, message: "Deferred owned answer" });
     expect(withThreadBindings(dataDir, (store) => store.getBinding(rootId, "support")))
       .toMatchObject({ sessionId: session.sessionId, owner: "job-owner", source: "agent" });
+  });
+
+  it("writes a drawn block as readable text for send_message and a Durable reply", async () => {
+    await call("mattermost.send_message", { channel: CHANNEL, text: GARDEN_REPLY });
+    await createMattermostDeliverySink(ctx)({
+      agent: config.agents[0],
+      destination: { channel: CHANNEL },
+      text: GARDEN_REPLY,
+      durable: { ingress: { surface: "mattermost", server: bot.rest.baseUrl, botKey: "component", channel: CHANNEL } },
+    });
+    expect(server.created().map((post) => post.message)).toEqual([GARDEN_TEXT, GARDEN_TEXT]);
   });
 
   it("uploads Durable files in the reply thread and rejects oversized files before reading", async () => {

@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Hono } from "hono";
-import { expect, it, vi } from "vitest";
+import { JSDOM } from "jsdom";
+import { afterEach, expect, it, vi } from "vitest";
 import { call, fakeWorker, lead, newProject, startGateway, type Gateway, type Lead, type User } from "../test-utils/projects-gateway.js";
 
 // ALG-1272: the main seam of the issue's "Testing Decisions" (Pom: "the spec and the split are accepted as groomed").
@@ -477,6 +478,8 @@ it("does not let a member change a schedule that is Team now, and removes only t
     const [job] = await jobsFile(gateway, "bob");
     const change = await gateway.request("bob", `/api/schedules/pilot/${job!.id}`, json("PATCH", { credentialMode: "team" }));
     expect(change.status, await change.text()).toBe(200);
+    // It cannot wake the project any more, and the Lead reads that.
+    expect(await triggersOf(gateway, project, "bob")).toMatchObject([{ id: added.id, state: "off" }]);
     for (const action of ["pause", "resume"]) {
       const refused = await lead(gateway, project, { action, trigger: added.id }, { user: "bob", tool: "project_trigger" });
       expect(refused).toMatchObject({ isError: true, text: expect.stringContaining("changed outside this project") });
@@ -589,6 +592,187 @@ it("runs no filter script for a webhook call while its trigger is paused or its 
     await quiet(3, 1);
     await call(gateway, "project_archive", { project: project.id, archived: false });
     await wakes(4, 2);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+// ALG-1297: the board shows what a project listens for. Seams of the issue's "Testing Decisions" (Pom: "spec accepted as groomed").
+type Listening = { kind: string; label: string; state: string };
+
+/** The board page of a project and the data that it has inside. */
+async function board(gateway: Gateway, project: Lead, user: User = "local") {
+  const response = await gateway.request(user, "/x/projects/board/" + project.id);
+  const html = await response.text();
+  const inside = /<script type="application\/json" id="board">(.*?)<\/script>/s.exec(html)?.[1];
+  const { data, token } = (inside ? JSON.parse(inside) : {}) as { data?: { triggers: Listening[]; tasksFailed?: true; groups: unknown[] }; token?: string };
+  return { status: response.status, html, data: data!, token };
+}
+const listening = async (gateway: Gateway, project: Lead, user: User = "local") => (await board(gateway, project, user)).data.triggers;
+
+const addSchedule = (gateway: Gateway, project: Lead, args: object, user: User = "local") =>
+  trigger(gateway, project, { action: "add", kind: "schedule", instruction: "Look.", ...args }, user);
+
+it("puts each trigger with its state on the board, and leaves out a one-time schedule that ran and an archived project", async () => {
+  const gateway = await start();
+  try {
+    const project = await newProject(gateway);
+    expect(await listening(gateway, project)).toEqual([]);
+    gateway.script("Done once.");
+    await addSchedule(gateway, project, { label: "Once", runAt: new Date(Date.now() + 1_500).toISOString() });
+    await vi.waitFor(async () => expect(await woken(gateway, project)).toHaveLength(1), { timeout: 15_000 });
+    await gateway.waitForIdle("local", project.sessionId);
+    const added = await addWebhook(gateway, project);
+    const { trigger: nightly } = await addSchedule(gateway, project, { label: "Nightly", cron: "0 3 * * *", tz: "UTC" });
+    const nightlyRow = { kind: "schedule", label: "Nightly", state: "on" };
+    const hookRow = (state: string) => ({ kind: "webhook", label: "Linear bugs", state });
+    expect(await listening(gateway, project)).toEqual([hookRow("waiting_for_approval"), nightlyRow]);
+    await approve(gateway, added.trigger.webhook!);
+    expect(await listening(gateway, project)).toEqual([hookRow("on"), nightlyRow]);
+
+    // A pause in the Jobs panel counts too.
+    const job = (await jobsFile(gateway)).find(({ enabled }) => enabled)!;
+    expect((await gateway.request("local", `/api/schedules/pilot/${job.id}`, json("PATCH", { enabled: false }))).status).toBe(200);
+    await trigger(gateway, project, { action: "pause", trigger: added.trigger.id });
+    expect(await listening(gateway, project)).toEqual([hookRow("paused"), { ...nightlyRow, state: "paused" }]);
+    await trigger(gateway, project, { action: "resume", trigger: nightly.id });
+    await trigger(gateway, project, { action: "resume", trigger: added.trigger.id });
+    const off = await gateway.request("local", `/api/agents/pilot/webhooks/${added.trigger.webhook}`, json("PATCH", { enabled: false }));
+    expect(off.status).toBe(200);
+    expect(await listening(gateway, project)).toEqual([hookRow("off"), nightlyRow]);
+    await trigger(gateway, project, { action: "remove", trigger: added.trigger.id });
+    expect(await listening(gateway, project)).toEqual([nightlyRow]);
+
+    await call(gateway, "project_archive", { project: project.id });
+    expect(await listening(gateway, project)).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("takes away only the part whose file is broken", async () => {
+  const gateway = await start();
+  try {
+    const project = await newProject(gateway);
+    await addSchedule(gateway, project, { label: "Nightly", cron: "0 3 * * *", tz: "UTC" });
+    await call(gateway, "project_list", {});
+    await lead(gateway, project, { action: "add", title: "Gate" }, { tool: "project_task" });
+    const file = (name: string) => path.join(gateway.home, "extensions", "projects", project.id, name);
+    const nightlyRow = { kind: "schedule", label: "Nightly", state: "on" };
+    const triggers = await fs.readFile(file("triggers.json"), "utf8");
+    await fs.writeFile(file("triggers.json"), "not json");
+    const { data } = await board(gateway, project);
+    expect(data).toMatchObject({ triggers: [], groups: [{ id: "todo", tasks: [{ title: "Gate" }] }] });
+    expect(data).not.toHaveProperty("tasksFailed");
+    await fs.writeFile(file("triggers.json"), triggers);
+    await fs.writeFile(file("tasks.json"), "not json");
+    expect((await board(gateway, project)).data).toMatchObject({ tasksFailed: true, groups: [], triggers: [nightlyRow] });
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("gives no other person a label, kind or state, and shows a webhook that became Team as off", async () => {
+  const gateway = await start({ multiUser: true });
+  try {
+    const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+    getMultiUserRuntime()!.db.prepare("UPDATE user SET role = ? WHERE id = ?").run("superadmin", gateway.accountId("bob"));
+    const project = await newProject(gateway, "Kiln", "bob");
+    const added = await addWebhook(gateway, project, "Handle it.", "bob");
+    await approve(gateway, added.trigger.webhook!, "bob");
+    const own = await board(gateway, project, "bob");
+    expect(own.data.triggers).toEqual([{ kind: "webhook", label: "Linear bugs", state: "on" }]);
+
+    const other = await board(gateway, project, "carol");
+    expect(other.status).toBe(404);
+    expect(other.html).not.toContain("Linear bugs");
+    const read = (token?: string) => fetch(gateway.url(`/x/projects/board/${project.id}/data`), {
+      method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ token }),
+    });
+    const refused = await read();
+    expect(refused.status).toBe(401);
+    expect(await refused.text()).not.toContain("Linear bugs");
+
+    const change = await gateway.request("bob", `/api/agents/pilot/webhooks/${added.trigger.webhook}`, json("PATCH", { credentialMode: "team" }));
+    expect(change.status, await change.text()).toBe(200);
+    expect(await (await read(own.token)).json()).toMatchObject({ triggers: [{ kind: "webhook", label: "Linear bugs", state: "off" }] });
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+const windows: { close(): void }[] = [];
+// Each page has its timers.
+afterEach(() => { for (const window of windows.splice(0)) window.close(); });
+
+/** What the person sees on the served page, and what the page tells the chat. */
+function open(html: string, name = "") {
+  const sent: unknown[] = [];
+  const { window } = new JSDOM(html, {
+    runScripts: "dangerously",
+    beforeParse(window) {
+      window.name = name;
+      window.postMessage = (message: unknown) => { sent.push(message); };
+    },
+  });
+  windows.push(window);
+  const { document } = window;
+  const pill = document.querySelector<HTMLElement>("[data-listening]");
+  const texts = (node: Element) => [...node.children].map((child) => child.textContent);
+  const groups = [...document.querySelectorAll("main section")].map((section) => ({
+    heading: texts(section.querySelector("h2")!).length ? section.querySelector("h2")!.firstChild!.textContent : "",
+    count: section.querySelector("h2 span")!.textContent,
+    rows: [...section.querySelectorAll(".row")].map((row) => [row.querySelector(".title")!.textContent, row.querySelector(".sub")?.textContent]),
+  }));
+  return {
+    window, document, sent, groups,
+    pill: pill && !pill.hidden ? { text: pill.textContent, name: pill.getAttribute("aria-label"), tip: pill.title } : null,
+  };
+}
+
+it("shows a pill on the desktop, and the groups on a phone or when the pill does not say everything", async () => {
+  const gateway = await start();
+  try {
+    const project = await newProject(gateway);
+    const page = async (name?: string) => open((await board(gateway, project)).html, name);
+    expect((await page()).pill).toBeNull();
+    expect((await page("phone")).groups).toEqual([]);
+
+    await addSchedule(gateway, project, { label: "<b>Nightly</b>", cron: "0 3 * * *", tz: "UTC" });
+    const label = "<b>Nightly</b>";
+    const one = await page();
+    expect(one.pill).toEqual({ text: `Listening: ${label}`, name: `Listening: ${label}`, tip: `Listening: ${label}` });
+    expect(one.document.querySelector("b")).toBeNull();
+    expect(one.groups).toEqual([]);
+    const listeningRow = { heading: "Listening", count: "1", rows: [[label, "Wakes this project"]] };
+    const phone = await page("phone");
+    expect(phone.pill).toBeNull();
+    expect(phone.groups).toEqual([listeningRow]);
+    expect(phone.document.querySelector("main")!.textContent).toContain("No tasks yet.");
+
+    const added = await addWebhook(gateway, project);
+    const waiting = await page();
+    expect(waiting.pill!.text).toBe(`Listening: ${label}`);
+    expect(waiting.groups).toEqual([listeningRow,
+      { heading: "Not listening", count: "1", rows: [["Linear bugs", "Waits for your approval"]] }]);
+    [...waiting.document.querySelectorAll("button")].find((button) => button.textContent === "Open Webhooks")!.click();
+    expect(waiting.sent).toEqual([{ type: "mage:open-webhooks" }]);
+
+    await approve(gateway, added.trigger.webhook!);
+    const two = await page();
+    expect(two.pill).toEqual({
+      text: `Listening: ${label}+1`, name: `Listening: ${label}, Linear bugs`, tip: `Listening: ${label}, Linear bugs`,
+    });
+    expect(two.groups).toEqual([{ heading: "Listening", count: "2", rows: [[label, "Wakes this project"], ["Linear bugs", "Wakes this project"]] }]);
+    expect(two.document.querySelector("main")!.textContent).not.toContain("Open Webhooks");
+    two.document.querySelector<HTMLElement>('[data-tab="files"]')!.click();
+    expect(two.document.querySelector("[data-listening]:not([hidden])")!.textContent).toBe(`Listening: ${label}+1`);
+    expect(two.document.querySelector("main")!.textContent).not.toContain("Wakes this project");
+
+    await fs.writeFile(path.join(gateway.home, "extensions", "projects", project.id, "tasks.json"), "not json");
+    const broken = (await page()).document.querySelector("main")!.textContent;
+    expect(broken).toContain("The tasks cannot be read.");
+    expect(broken).toContain("Linear bugsWakes this project");
   } finally {
     await gateway.close();
   }

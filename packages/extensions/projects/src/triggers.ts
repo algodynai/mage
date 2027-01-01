@@ -57,12 +57,14 @@ const hookOf = (host: TriggerHost, project: Project, { id, source }: Pick<Trigge
   return webhook?.handoff?.ref === refOf(project, id) ? webhook : undefined;
 };
 
-/** `theirs`: somebody changed the job or webhook, for example to Team, so the owner's trigger has no say over it. */
+/** False when somebody changed the job or webhook, for example to Team: the owner's trigger has no say over it then. */
+const ownedBy = ({ context }: TriggerHost, project: Project, { credentialMode, ownerUserId }: { credentialMode?: string; ownerUserId?: string }) =>
+  !multiUser(context) || (credentialMode === "owner" && ownerUserId === project.owner);
+
 async function sourceState(host: TriggerHost, project: Project, trigger: Trigger): Promise<"own" | "theirs" | "gone"> {
   const found = trigger.kind === "schedule" ? jobOf(await jobsOf(project), project, trigger) : hookOf(host, project, trigger);
   if (!found) return "gone";
-  if (!multiUser(host.context)) return "own";
-  return found.credentialMode === "owner" && found.ownerUserId === project.owner ? "own" : "theirs";
+  return ownedBy(host, project, found) ? "own" : "theirs";
 }
 
 /** One trigger as the Lead reads it, or nothing when its job or webhook was deleted elsewhere. */
@@ -74,12 +76,13 @@ function shownTrigger(host: TriggerHost, project: Project, trigger: Trigger, job
     if (!job) return [];
     const last = job.state?.lastRunAtMs;
     // A one-time job that ran is over. Nobody paused it.
-    const state = job.enabled ? "on" : job.schedule.runAt !== undefined && last ? "off" : "paused";
+    const state = !ownedBy(host, project, job) ? "off" : job.enabled ? "on" : job.schedule.runAt !== undefined && last ? "off" : "paused";
     return [{ ...common, state, schedule: job.schedule, ...(last && { lastRunAt: new Date(last).toISOString() }) }];
   }
   const webhook = hookOf(host, project, trigger);
   if (!webhook) return [];
-  const state = webhook.pendingApproval ? "waiting_for_approval" : webhook.enabled === false ? "off" : paused ? "paused" : "on";
+  const state = !ownedBy(host, project, webhook) ? "off"
+    : webhook.pendingApproval ? "waiting_for_approval" : webhook.enabled === false ? "off" : paused ? "paused" : "on";
   const last = getWebhookCallStore(host.context.getDataDir())?.readCall(project.leadAgentId, source)?.at;
   return [{ ...common, state, webhook: source, ...(last && { lastRunAt: last }) }];
 }

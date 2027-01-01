@@ -27,15 +27,23 @@ header{flex:none;display:flex;align-items:center;padding:12px 20px 10px;border-b
 .tabs{display:flex;padding:2px;border-radius:7px;background:var(--track)}
 .tabs button{height:26px;padding:0 11px;border-radius:5px;color:var(--ink-muted);font:500 13px/18px var(--font)}
 .tabs button[aria-selected="true"]{background:var(--raised);color:var(--ink);box-shadow:var(--elev-1)}
+.listening{display:flex;align-items:center;gap:6px;min-width:0;height:24px;margin-left:auto;margin-right:-4px;padding:0 10px;border-radius:12px;background:var(--field);color:var(--ink-muted);font-size:12px;font-weight:500;white-space:nowrap}
+.listening svg{width:12px;height:12px}
+.listening .label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+header .tabs{flex:none;margin-right:12px}
 main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 24px;overflow-wrap:anywhere}
 .status{flex:none;padding:8px 20px;background:var(--field);color:var(--ink-muted);font-size:12px;line-height:18px}
 .quiet{color:var(--ink-muted)}
 section+section{margin-top:20px}
 h2{margin-bottom:2px;font:600 13px/18px var(--font)}
 h2 span{margin-left:5px;color:var(--ink-faint);font-weight:400}
+p+section{margin-top:20px}
 .row{position:relative;display:flex;gap:12px;padding:10px 0 9px;border-bottom:1px solid var(--line)}
 .mark{display:flex;align-items:center;justify-content:center;flex:none;width:14px;height:20px}
 .mark svg{width:16px;height:16px}
+.trigger .mark{color:var(--ink-muted)}
+.deaf h2,.deaf .title,.deaf .sub{color:var(--ink-faint)}
+.deaf .mark{color:var(--ink-faint)}
 .body{flex:1;min-width:0}
 .head{display:flex;align-items:flex-start;gap:8px}
 .title{flex:1;min-width:0;font:500 14px/20px var(--font)}
@@ -91,6 +99,7 @@ const phone = window.name === "phone";
 document.documentElement.classList.toggle("phone", phone);
 const view = document.querySelector("main");
 const status = document.querySelector(".status");
+const pill = document.querySelector("[data-listening]");
 let data, offset = 0, tab = "board", file = "preferences.md", drawn = "", stopped = !first.token, reading = false;
 /** The page became visible during a read, so one more read follows it. */
 let again = false;
@@ -101,8 +110,11 @@ const ICONS = {
   stopped: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
   done: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
   next: '<path d="m9 18 6-6-6-6"/>',
+  webhook: '<path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"/><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06"/><path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/>',
+  schedule: '<path d="M16 2v3"/><path d="M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873"/><path d="M8 2v3"/><circle cx="17" cy="17" r="5"/>',
   file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
 };
+const DEAF = { paused: "Paused", off: "Off", waiting_for_approval: "Waits for your approval" };
 const GROUPS = { needs_you: "Needs you", not_running: "Not running", working: "Working", todo: "To do", done: "Done" };
 
 /** An element. Texts of the data go in as text, never as HTML. */
@@ -194,12 +206,44 @@ function row(group, task) {
     openButton(task));
 }
 
-function board() {
+function triggerRow(trigger) {
+  let approve = null;
+  if (trigger.state === "waiting_for_approval") {
+    approve = el("button", { type: "button", class: "answer", "data-key": "approve " + trigger.label }, "Open Webhooks", icon("next"));
+    approve.onclick = () => parent.postMessage({ type: "mage:open-webhooks" }, "*");
+  }
+  return el("div", { class: "row trigger" }, el("span", { class: "mark" }, icon(trigger.kind)),
+    el("div", { class: "body" }, el("div", { class: "head" }, el("span", { class: "title" }, trigger.label)),
+      el("div", { class: "sub" }, DEAF[trigger.state] || "Wakes this project"), approve));
+}
+
+/** On the desktop, one trigger that is on has no group: the pill says all. */
+function triggerGroups() {
+  const on = data.triggers.filter((trigger) => trigger.state === "on");
+  const deaf = data.triggers.filter((trigger) => trigger.state !== "on");
+  if (!phone && data.triggers.length < 2 && !deaf.length) return [];
+  return [["Listening", on, null], ["Not listening", deaf, { class: "deaf" }]].filter(([, list]) => list.length)
+    .map(([title, list, attributes]) => el("section", attributes, el("h2", null, title, el("span", null, list.length)), ...list.map(triggerRow)));
+}
+
+function tasks() {
   if (data.tasksFailed) return [el("p", { class: "quiet" }, "The tasks cannot be read.")];
   if (!data.groups.length) return [el("p", { class: "quiet" }, "No tasks yet. The Lead adds them when it starts the work.")];
   return data.groups.map((group) => el("section", null,
     el("h2", null, GROUPS[group.id], el("span", null, group.count)),
     ...group.tasks.map((task) => group.id === "needs_you" ? card(task) : row(group.id, task))));
+}
+
+/** Beside the tabs, on the desktop: the oldest trigger that is on, and how many more are. */
+function drawPill() {
+  const labels = (data?.triggers ?? []).filter((trigger) => trigger.state === "on");
+  pill.hidden = phone || !labels.length;
+  if (pill.hidden) return;
+  const name = "Listening: " + labels.map((trigger) => trigger.label).join(", ");
+  pill.title = name;
+  pill.setAttribute("aria-label", name);
+  pill.replaceChildren(icon(labels[0].kind), el("span", { class: "label" }, "Listening: " + labels[0].label),
+    ...(labels.length > 1 ? [el("span", null, "+" + (labels.length - 1))] : []));
 }
 
 function fileRow(name, changed) {
@@ -233,7 +277,8 @@ function draw() {
   const key = document.activeElement?.dataset.key;
   const same = () => [...view.querySelectorAll("[data-key]")].filter((node) => node.dataset.key === key);
   const at = key ? same().indexOf(document.activeElement) : -1;
-  view.replaceChildren(...(data ? tab === "board" ? board() : files() : []));
+  view.replaceChildren(...(data ? tab === "board" ? [...tasks(), ...triggerGroups()] : files() : []));
+  drawPill();
   if (at >= 0) same()[at]?.focus({ preventScroll: true });
 }
 
@@ -295,7 +340,8 @@ export function boardPage({ data, token, theme }: { data: BoardData; token?: str
   return `<!doctype html><html lang="en"${theme ? ` data-theme="${theme}"` : ""}><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1"><title>Board</title><style>${STYLE}</style></head><body>` +
     `<header><div class="tabs" role="tablist"><button type="button" role="tab" data-tab="board">Board</button>` +
-    `<button type="button" role="tab" data-tab="files">Files</button></div></header>` +
+    `<button type="button" role="tab" data-tab="files">Files</button></div>` +
+    `<div class="listening" role="img" data-listening hidden></div></header>` +
     `<p class="status" role="status" hidden></p><main></main>` +
     `<script type="application/json" id="board">${first}</script><script>${SCRIPT}</script></body></html>`;
 }

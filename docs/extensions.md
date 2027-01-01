@@ -576,11 +576,12 @@ linked gateway. An item of an older linked gateway does not have `tasks` and
 
 ### Messages of a panel page
 
-A panel page can send 2 messages to Mage:
+A panel page can send 3 messages to Mage:
 
 ```javascript
 parent.postMessage({ type: "mage:open-log", run: "<run ID>" }, "*");
 parent.postMessage({ type: "mage:answer" }, "*");
+parent.postMessage({ type: "mage:open-webhooks" }, "*");
 ```
 
 - `mage:open-log` opens the log of a worker of this chat in place of the panel.
@@ -589,7 +590,11 @@ parent.postMessage({ type: "mage:answer" }, "*");
 - `mage:answer` closes the panel and puts the cursor in the message box. It
   writes no text. On a phone it also closes an open file or dashboard.
 
-Mage ignores all other messages and fields. An item page does not get these 2
+- `mage:open-webhooks` opens the Webhooks panel of the agent of this chat, at
+  `/chat/<agent>?panel=webhooks`. Mage takes no agent ID and no address from the
+  message. An older gateway ignores it.
+
+Mage ignores all other messages and fields. An item page does not get these 3
 messages, and a panel page does not get the 2 messages of an item page.
 
 **On a phone.** The panel covers the chat, and the page draws the only row: make

@@ -196,6 +196,14 @@ The page reads `POST /x/projects/board/<project ID>/data` every 5 seconds while 
 - Each tick or call is one message: the instruction, then the headers, body and script result in a marked block. The Lead treats the block as data.
 - Nothing is stored while the project is archived, the trigger is paused, Projects is off for the lead, the owner cannot use Projects or the lead, or the source is not Mine of the owner.
 - The records are in `triggers.json` beside `tasks.json`. A job or webhook that was deleted elsewhere is not listed.
+- A job or webhook that is not Mine of the owner any more has the state `off`.
+
+### Triggers on the board
+
+- On the desktop, a pill beside the tabs says `Listening:` and the label of the oldest trigger that is on, then `+1` and so on. Its tooltip has all labels.
+- The groups **Listening** and **Not listening** are after **Done**. A phone always shows them. The desktop shows them with more than one trigger, or with one that is not on.
+- A row that waits for approval has the button **Open Webhooks**.
+- A one-time schedule that ran and the triggers of an archived project are not on the board. A broken `triggers.json` takes away only the triggers.
 
 For Linear bugs, copy [linear-webhook.md](../../../docs/examples/webhooks/linear-webhook.md) and [linear-bug-filter.mjs](../../../docs/examples/webhooks/linear-bug-filter.mjs) to `webhooks/` in the Lead's workspace, and use `webhooks/linear-webhook.md` as the instruction. Keep the script executable.
 

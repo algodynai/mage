@@ -599,7 +599,7 @@ export const projectsExtension: Extension = {
       const found = await boardProject(auth?.session.userId, c.req.param("project"));
       if (!found) return c.notFound();
       const { project, paths } = found;
-      const data = await boardData(taskHost(), running().store, project, paths);
+      const data = await boardData(taskHost(), running(), project, paths);
       // No token while an admin views the app as another person.
       const token = auth?.impersonator ? undefined : boardToken(await running().store.boardKey(), project);
       return c.html(boardPage({ data, token, theme: parseThemeCookie(c.req.header("cookie")) }));
@@ -614,7 +614,7 @@ export const projectsExtension: Extension = {
       if (!owner) return c.json({ error: "unauthorized" }, 401);
       const found = await boardProject(owner, id);
       if (!found) return c.json({ error: "not_found" }, 404);
-      return c.json(await boardData(taskHost(), running().store, found.project, found.paths));
+      return c.json(await boardData(taskHost(), running(), found.project, found.paths));
     });
   },
   async start(ctx) {

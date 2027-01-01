@@ -514,6 +514,19 @@ it("ignores a message of another frame, a run that is no string, and the message
   expect(view.queryByText(unavailable)).toBeNull();
 });
 
+it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone: false }]))(
+  "opens the Webhooks panel of its own lead for the page, $place, phone $phone", async ({ phone, ...place }) => {
+    const capabilities = { multiUser: false, extensions: { webhooks: true } };
+    setCapabilitiesForTests(capabilities);
+    const { view, frame } = await openPanel(place, { phone,
+      respond: (url, init) => linkedView(url, init) ?? (url.endsWith("/capabilities") ? Response.json(capabilities) : undefined) });
+    // The page names no agent and no address that counts.
+    post(frame, { type: "mage:open-webhooks", agentId: "other", href: "https://example.test/chat/other" });
+    await vi.waitFor(() => expect(view.getByRole("region", { name: "Webhooks" })).toBeTruthy());
+    expect(location.pathname).toBe(`/chat/${encodeURIComponent(place.agentId)}`);
+    expect(view.queryByRole("region", { name: "Board" })).toBeNull();
+  });
+
 const messageBox = (view: ReturnType<typeof within>) => view.getByPlaceholderText(/^Message /) as HTMLTextAreaElement;
 const answer = (frame: HTMLIFrameElement) => post(frame, { type: "mage:answer" });
 

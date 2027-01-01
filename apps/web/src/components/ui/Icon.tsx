@@ -176,6 +176,7 @@ import {
   Zap,
   FolderKanban,
   SquareKanban,
+  Send,
   type LucideProps,
 } from "lucide-solid";
 import { splitProps } from "solid-js";
@@ -324,6 +325,7 @@ const icons = {
   "scroll-text": ScrollText,
   search: Search,
   "search-x": SearchX,
+  send: Send,
   server: Server,
   settings: Settings,
   "settings-2": Settings2,

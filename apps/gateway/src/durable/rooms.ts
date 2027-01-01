@@ -731,6 +731,22 @@ export class RoomConversations {
     });
   }
 
+  /**
+   * The local member who wrote the message that started the running turn, with the full key of that message.
+   * Nothing for a message of an agent or of a channel author, and in a room of a linked gateway.
+   */
+  async personStart(id: ConversationId): Promise<{ userId: string; startMessage: string } | undefined> {
+    const room = this.byConversation.get(id);
+    if (!room || this.store.room(room.roomId)?.hostPeer) return;
+    const run = (await this.harness.snapshot(LiveDoc, id, context))?.run;
+    if (!run) return;
+    const messageId = await this.runMessageId(room, await this.conversation(id), run);
+    const message = messageId ? this.store.mentionLog.message(room.roomId, room.threadId, messageId) : undefined;
+    // A post of an agent has its agent ID, also when the log counts it for a member.
+    if (!message || message.authorKind !== "user" || message.agentId || message.surface) return;
+    return { userId: message.authorId, startMessage: JSON.stringify([room.roomId, room.threadId ?? null, message.id]) };
+  }
+
   /** The local member who started the running turn. A member who joins it later does not count. */
   async requester(id: ConversationId): Promise<string | undefined> {
     const room = this.byConversation.get(id);

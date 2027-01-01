@@ -562,3 +562,38 @@ it("reads the list for a new run also when an earlier read said that subagents a
   await vi.waitFor(() => expect(view.getByRole("complementary", { name: "Worker log" })).toBeTruthy());
   expect(view.queryByText(unavailable)).toBeNull();
 });
+
+it("opens a project of a linked gateway from its line, and shows the sender of a passed-on message there", async () => {
+  const call = { id: "pass", name: "project_send", status: "done", isError: false, endedAt: Date.now(),
+    result: { text: JSON.stringify({ status: "sent", project: { id: "billing", title: "Billing tests" },
+      link: "/chat/lead?thread=t-1", summary: "Do invoice webhooks first" }) } };
+  const sent = { id: "m_2", role: "assistant", timestamp: Date.now(), text: "Message sent.", toolCallCount: 1 };
+  const passedOn = { id: "m_1", role: "user", sender: "Grug", timestamp: Date.now(),
+    text: "Do invoice webhooks first.", agent: { id: "grug", for: "Thinh" } };
+  const linked = (id: string, name: string) => ({ id, name, gateway: "Mac-Studio", durable: true,
+    avatar: `/api/agents/${encodeURIComponent(id)}/avatar` });
+  const agents = [linked("grug@Mac-Studio", "Grug"), linked("lead@Mac-Studio", "Project Lead")];
+  // Every row is in view, so its detail loads.
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly seen: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      queueMicrotask(() => this.seen([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const { view } = await mount({ agentId: "grug@Mac-Studio", respond: (url) => {
+    if (url === "/api/agents") return Response.json(agents);
+    if (url === "/api/agents/lead%40Mac-Studio") return Response.json(agents[1]);
+    if (url.includes("/feed/messages/")) return Response.json({ ...sent, reasoning: [], toolCalls: [call],
+      parts: [{ type: "tool", call }, { type: "text", text: sent.text }] });
+    if (url.includes("/feed?")) return Response.json({ items: url.startsWith("/api/agents/lead%40Mac-Studio/") ? [passedOn] : [sent],
+      hasBefore: false, hasAfter: false, live: null });
+  } });
+  const open = await vi.waitFor(() => view.getByRole("link", { name: "Open project" }));
+  expect(open.getAttribute("href")).toBe("/chat/lead%40Mac-Studio?thread=t-1");
+  fireEvent.click(open);
+  await vi.waitFor(() => expect(view.getByText("Grug", { selector: "strong" }).closest(".feed-agent-message")!
+    .querySelector("img")!.getAttribute("src")).toBe("/api/agents/grug%40Mac-Studio/avatar"));
+  expect(view.getByText("Do invoice webhooks first.")).toBeTruthy();
+});

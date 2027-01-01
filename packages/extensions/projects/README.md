@@ -12,7 +12,7 @@ Only an explicit `true` loads the extension. A config reload applies it. An agen
 
 ## Who can use it
 
-The owner of a project comes from the verified run context only. The tools and the project text are available in Main and private threads only: not in rooms, shared channels, jobs or agent runs, and not in subagents that inherit tools. On a multi-user gateway a superadmin decides who can use them (see [Permissions](#permissions)). The default is admins and superadmins. Each person sees only their own projects.
+The owner of a project comes from the verified run context only. The tools and the project text are available in Main and private threads. Rooms get `project_send` only. Shared channels, jobs, agent runs and subagents that inherit tools get none. On a multi-user gateway a superadmin decides who can use them (see [Permissions](#permissions)). The default is admins and superadmins. Each person sees only their own projects.
 
 The project's thread follows the same rule. A person who loses the right cannot continue the project:
 
@@ -24,6 +24,20 @@ The project's thread follows the same rule. A person who loses the right cannot 
 The project works again when the right comes back. No restart is necessary.
 
 A thread without a project record, or with an unreadable registry, is refused. When you turn the `projects` extension off, its threads are read-only until it is on again. The opt-out of one agent does not make a thread read-only.
+
+| Place | `project_history` | `project_send` |
+| --- | --- | --- |
+| Main and normal private threads | yes | yes |
+| The thread of a project | yes | only in a turn without automatic input |
+| A room, also a room thread | no | when a person wrote the message that started the turn |
+| Shared channels, jobs, agent runs, subagents | no | no |
+
+Each agent of a person can read the messages of the person's projects and write to them. A room turn of the person can write to them.
+
+- In a room, the owner is the member who started the turn. No text of a project's chat, notes or rules reaches a room: the result has the title, ID, a summary of the text that was just sent, and the link. The link opens the chat only for its owner.
+- A turn with automatic input (an extension input, such as a message of `project_send`, or a subagent report) cannot send from a project's thread or a room. So two agents cannot write to each other without end. A room turn that a message of an agent or a channel started cannot send.
+
+Known limits: in a shared room, the text of other members is in the context of the agent and can influence what it sends for the member who started the turn. In a private chat, a retry with other words, or after Stop, is a new message. In a room, a second instruction to the same project needs a new message of the person, after the turn.
 
 ## Permissions
 
@@ -56,10 +70,18 @@ The separation covers the project tools and the sandboxed runs in a project's th
 | `project_list` | `includeArchived?` | your projects, active by default |
 | `project_get` | `project` | the record, rules, notes, tasks and link |
 | `project_archive` | `project`, `archived?` | the project; files and thread stay |
+| `project_history` | `project?`, `limit?` (1 to 50, default 20), `before?`, `includeToolDetails?` | the project and its messages, oldest first; `before` when older ones exist |
+| `project_send` | `project`, `message` | `status: "sent"`, the project, a summary and the link; a retry gives `duplicate: true` |
 | `project_task` (project thread only) | `action` (`add`, `update`, `remove`, `list`), `task?`, `title?`, `status?`, `note?`, `question?`, `runId?`, `prUrl?` | the task, or the list |
 | `project_memory` (project thread only) | `action` (`add_rule`, `remove_rule`, `set_notes`), `text` | rules and notes |
 
 In the project's thread, `project` is optional. A rule is one line of at most 500 characters, and notes have at most 8,000 characters. `machine` is `local`.
+
+`project_history` and `project_send` accept the ID or the exact title, without a difference between upper and lower case. An active project wins over an archived one. When more than one project has the title, the error asks for the ID.
+
+`project_history` also reads an archived project. A text is cut at 8,000 characters and the result stays under 40 KB: it has the newest messages that fit, at least one, and `before` for the rest. With `includeToolDetails`, an answer has its tool names and states, with arguments and results cut at 300 characters. When one message alone is too big, its last tool calls are left out and `omittedToolCalls` gives their number.
+
+`project_send` puts the message in the project's chat under the name of the sending agent and wakes the lead. The lead reads `[from AGENT for PERSON via web]` before the text. It does not wait and gets no reply. It refuses an archived project, and a closed or deleted thread is an error: nothing goes to Main. In a private chat, the same words to the same project in one turn give one message. In a room, one message of a person gives each agent at most one send to each project.
 
 `project_create` does not wake the lead. Give the goal, or say "start", in the project's thread (`/chat/<lead>?thread=<id>`).
 

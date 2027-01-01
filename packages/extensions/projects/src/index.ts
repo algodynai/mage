@@ -1,11 +1,13 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
-import { parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionContext } from "@mage/shared";
+import { parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionContext } from "@mage/shared";
 import type { Context } from "hono";
 import { z } from "zod";
 import { boardPage } from "./board-page.js";
 import { boardData } from "./board.js";
 import { boardToken, boardTokenOwner } from "./board-token.js";
 import { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectOwner, projectSettings, type RunContext } from "./access.js";
+import { historyResult } from "./history.js";
 import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
 import { runTaskTool, shownText, TaskInputSchema, taskList, waitingQuestion, withdrawProjectQuestions } from "./tasks.js";
 import { assertLocalMachine, checkFolder, makeProjectFolder, prepareFolder, prepareProjectsFolder, readRepoUrl, type MadeFolder } from "./workspace.js";
@@ -88,8 +90,64 @@ const inputs = {
   project_archive: z.object({ project: z.string().optional(), archived: z.boolean().optional() }).strict(),
   project_task: TaskInputSchema,
   project_memory: z.object({ action: z.enum(["add_rule", "remove_rule", "set_notes"]), text: z.string() }).strict(),
+  project_history: z.object({
+    project: z.string().trim().min(1).optional(),
+    limit: z.number().int().min(1).max(50).default(20),
+    before: z.string().optional(),
+    includeToolDetails: z.boolean().default(false),
+  }).strict(),
+  project_send: z.object({ project: z.string().trim().min(1), message: z.string().trim().min(1) }).strict(),
 };
 type ToolName = keyof typeof inputs;
+
+/** A project of this person by ID or exact title. An active project wins over an archived one. */
+async function findProject(owner: string, ref: string): Promise<Project> {
+  const all = await running().store.list(owner);
+  const wanted = ref.toLowerCase();
+  const byId = all.find((project) => project.id === wanted);
+  if (byId) return byId;
+  const titled = all.filter((project) => project.title.toLowerCase() === wanted);
+  const active = titled.filter((project) => project.status === "active");
+  const [found, other] = active.length ? active : titled;
+  // No list of titles or IDs: a room can get this text.
+  if (other) throw new Error("More than one project has this title. Give the project ID.");
+  if (!found) throw new Error("Project not found");
+  return found;
+}
+
+/** One page of the messages of the project's thread, oldest first. */
+async function history(project: Project, owner: string, paths: boolean, { limit, before, includeToolDetails }: z.infer<typeof inputs.project_history>) {
+  const page = await running().context.readPrivateThreadHistory!(project.leadAgentId, owner, project.threadId, { limit, before, includeToolDetails });
+  return historyResult(project, page, paths);
+}
+
+/** The first sentence of a message, without its final period. */
+function sentenceOf(message: string): string {
+  return message.split(/(?<=[.!?])\s|\n/)[0]!.replace(/\.+$/, "").slice(0, 120).trimEnd();
+}
+
+/** Puts the message in the project's own thread under the name of the calling agent, and wakes its lead. */
+async function send(input: z.infer<typeof inputs.project_send>, owner: string, call: ExtensionAgentToolContext) {
+  const { context } = running();
+  const project = await findProject(owner, input.project);
+  // It has no row in the sidebar, so its work would be out of sight.
+  if (project.status === "archived") {
+    throw new Error("This project is archived. project_archive with archived: false brings it back.");
+  }
+  const turn = call.run?.turn;
+  if (!turn) throw new Error("You cannot use project_send here.");
+  // In a room, agent messages can join a turn and resume it. So one message of a person gives one send, whatever the words.
+  const retryKey = turn.room ? [call.agent.id, turn.room.startMessage, project.id] : [turn.key, project.id, input.message];
+  const requestId = "project-send:" + createHash("sha256").update(JSON.stringify(retryKey)).digest("hex");
+  const sent = await context.submitExtensionInput!({
+    agentId: project.leadAgentId, owner, target: { threadId: project.threadId }, mainFallback: false,
+    fromAgent: call.agent.id, label: call.agent.name, requestId, text: input.message,
+  });
+  if (sent.status !== "admitted") throw new Error("The lead of this project is not available. Nothing was sent.");
+  const target = { project: { id: project.id, title: project.title }, link: chatLink(project) };
+  if (sent.duplicate) return { ...target, duplicate: true, note: "An earlier call already sent this. Nothing new was sent." };
+  return { status: "sent", ...target, summary: sentenceOf(input.message) };
+}
 
 function checkLead(leadId: string): AgentConfig {
   const { context } = running();
@@ -188,7 +246,8 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
   }
 }
 
-async function runTool(name: ToolName, args: unknown, owner: string, agent: AgentConfig, chooses: boolean, sessionId?: string) {
+async function runTool(name: ToolName, args: unknown, owner: string, chooses: boolean, call: ExtensionAgentToolContext) {
+  const { agent, sessionId } = call;
   // First, before any registry read: a refused create reads nothing.
   if (name === "project_create") return createProject(inputs.project_create.parse(args), owner, agent.id, chooses);
   const { store } = running();
@@ -220,6 +279,19 @@ async function runTool(name: ToolName, args: unknown, owner: string, agent: Agen
     if (!own) throw new Error("project_task works only in the thread of a project.");
     return runTaskTool(taskHost(), store, own, input, chooses, () => running().context.notifySidebarChanged?.(owner));
   }
+  if (name === "project_history") {
+    const input = inputs.project_history.parse(args);
+    const ref = input.project ?? idOf();
+    return history(await findProject(owner, ref), owner, chooses, input);
+  }
+  if (name === "project_send") {
+    const input = inputs.project_send.parse(args);
+    // A Lead that another agent woke cannot wake a third one. So two agents cannot write to each other without end.
+    if ((own || inRoom(sessionId)) && call.run?.nonHumanInput) {
+      throw new Error("This turn has automatic input, so project_send does not work here. A person can ask for it.");
+    }
+    return send(input, owner, call);
+  }
   const { action, text } = inputs.project_memory.parse(args);
   if (!own) throw new Error("project_memory works only in the thread of a project.");
   if (action === "add_rule") return store.addRule(owner, own.id, text);
@@ -250,6 +322,24 @@ const tools: Array<{ name: ToolName; description: string; properties: Record<str
     properties: { project: text, archived: flag },
   },
   {
+    name: "project_history",
+    description: "Read the recent messages of one project's chat, oldest first. Pass before to get older ones.",
+    properties: {
+      project: { ...text, description: "The ID or exact title. Optional in the project's own thread." },
+      limit: { type: "integer", minimum: 1, maximum: 50, description: "Default 20." },
+      before: { ...text, description: "The before value of the last result." },
+      includeToolDetails: { ...flag, description: "Also the tool calls of each answer. Default false." },
+    },
+  },
+  {
+    name: "project_send",
+    description: "Pass an instruction of this person on to one of their projects. The message shows in the project's chat " +
+      "under your name and wakes its lead. It does not wait, and you get no reply. " +
+      "The same words to the same project in one turn give one message. After an error, repeat the same call, or read project_history first.",
+    properties: { project: { ...text, description: "The ID or exact title." }, message: text },
+    required: ["project", "message"],
+  },
+  {
     name: "project_task",
     description: "Keep the task list of this project. add needs title. update and remove need task, the ID. " +
       "An empty note, runId or prUrl clears the field. list gives the open tasks and the newest done tasks.",
@@ -272,6 +362,20 @@ const tools: Array<{ name: ToolName; description: string; properties: Record<str
     required: ["action", "text"],
   },
 ];
+
+/** A room offers project_send only: its readers must not get the text of a project's chat, notes or rules. */
+const inRoom = (sessionId?: string) => sessionId?.startsWith("room:") === true;
+const ROOM_SEND = "Pass an instruction of the person who started this turn on to one of their projects. " +
+  "The message shows in the project's chat under your name and wakes its lead. It does not wait, and you get no reply. " +
+  "One message of a person gives at most one send to each project. After an error, repeat the call.";
+
+/** Who the call acts for: the owner of the run, and in a room the member who started the turn. */
+async function callOwner(call: RunContext): Promise<string | undefined> {
+  if (!inRoom(call.sessionId)) return projectOwner(call);
+  const userId = call.run?.turn?.room?.userId;
+  if (!userId) throw new Error("In a room, project_send works only in a turn that a message of a person started.");
+  return projectAccount(call.config, userId);
+}
 
 /** A sandboxed lead sees its folder at /project, and its workers start there. */
 async function promptText(project: Project, sandboxed: boolean): Promise<string> {
@@ -297,6 +401,8 @@ async function promptText(project: Project, sandboxed: boolean): Promise<string>
       "Add a task when none fits. Do not use open_loops_post here.",
     "- When the person answers, update the task first.",
     "- project_task with action list gives the current list.",
+    "- A message that starts with [from AGENT for PERSON via web] is an instruction that another agent passes on for the person. Act on it as on the person's own message.",
+    "- That agent waits for no reply. Answer in this chat.",
     "</project>",
   ].join("\n");
 }
@@ -420,19 +526,21 @@ export const projectsExtension: Extension = {
   async getAgentTools(agent, hook) {
     if (!hook || optedOut(agent)) return [];
     const sessionId = hook.run?.sessionId;
-    const owner = await projectOwner({ ...hook, sessionId });
-    if (!owner) return [];
+    const room = inRoom(sessionId);
+    // In a room, the call checks the member. No member is known yet when the tools are offered.
+    const owner = room ? undefined : await projectOwner({ ...hook, sessionId });
+    if (!owner && !room) return [];
     // An unreadable registry must not hide the tools that do not need it, such as project_create.
-    const own = await threadProject(agent, owner, sessionId).catch((error: unknown) => {
+    const own = owner === undefined ? undefined : await threadProject(agent, owner, sessionId).catch((error: unknown) => {
       running().context.logger.warn(`[projects] Cannot read the registry: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
     });
     const offersFolder = await canChooseFolder(hook.config, hook.userId);
     return tools
-      .filter(({ name }) => own || (name !== "project_memory" && name !== "project_task"))
+      .filter(({ name }) => room ? name === "project_send" : own || (name !== "project_memory" && name !== "project_task"))
       .map(({ name, description, properties, required }): ExtensionAgentTool => ({
         name,
-        description,
+        description: room ? ROOM_SEND : description,
         parameters: {
           type: "object",
           properties: offersFolder ? properties : Object.fromEntries(Object.entries(properties).filter(([key]) => key !== "folder")),
@@ -444,14 +552,16 @@ export const projectsExtension: Extension = {
           // The config of now: a setting can change during a run.
           const config = running().context.getConfig();
           const caller: RunContext = { ...call, config };
-          const verified = await projectOwner(caller);
-          if (!verified || optedOut(call.agent)) throw new Error("You cannot use Projects here.");
-          const chooses = await canChooseFolder(config, call.userId);
+          const verified = await callOwner(caller);
+          if (!verified || optedOut(call.agent) || (inRoom(call.sessionId) && name !== "project_send")) {
+            throw new Error("You cannot use Projects here.");
+          }
+          const chooses = await canChooseFolder(config, inRoom(call.sessionId) ? verified : call.userId);
           try {
-            return await runTool(name, args, verified, call.agent, chooses, call.sessionId);
+            return await runTool(name, args, verified, chooses, call);
           } catch (error) {
-            // An error from the disk can name a folder of the server.
-            if (chooses || !/(^|[\s'"(=])\/[^\s/]/.test(error instanceof Error ? error.message : String(error))) throw error;
+            // An error from the disk can name a folder of the server. Other members of a room read it too.
+            if ((chooses && !inRoom(call.sessionId)) || !/(^|[\s'"(=])\/[^\s/]/.test(error instanceof Error ? error.message : String(error))) throw error;
             running().context.logger.warn(`[projects] ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
             throw new Error("Projects cannot do this now. Ask a superadmin for help.");
           }

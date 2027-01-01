@@ -1,0 +1,23 @@
+.feed-project-send { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 28px; color: var(--ink-muted); font: 400 13px/20px var(--font); white-space: nowrap; }
+.feed-project-send > .lucide { flex: none; width: 15px; height: 15px; margin-inline-end: 5px; }
+.feed-project-send-label { flex: none; }
+.feed-project-send b { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ink); font-weight: 500; text-overflow: ellipsis; }
+.feed-project-send > span[aria-hidden] { flex: none; }
+/* The summary gives way first, so the title, the link and the time stay. */
+.feed-project-send-summary { flex: 0 1000 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
+.feed-project-send-open { display: inline-flex; flex: none; align-items: center; color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--line-control); text-underline-offset: 3px; }
+.feed-project-send-open:hover { text-decoration-color: currentColor; }
+.feed-project-send-open:focus-visible { outline: 2px solid var(--focus-ring); border-radius: var(--r-xs); }
+.feed-project-send time { flex: none; margin-inline-start: auto; padding-inline-start: 8px; color: var(--ink-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* A phone has no room for the summary on the line: it goes below, so the title stays whole. */
+@media (max-width: 560px) {
+  .feed-project-send { flex-wrap: wrap; }
+  .feed-project-send b { flex: 1 1 0; max-width: max-content; }
+  .feed-project-send b + span { display: none; }
+  .feed-project-send-summary { order: 1; flex-basis: 100%; padding-inline-start: 24px; }
+}
+
+@media (max-width: 560px), (pointer: coarse) {
+  .feed-project-send-open { min-height: 44px; }
+}

@@ -1643,6 +1643,10 @@ export type ExtensionInput = {
   target: "main" | { threadId: string } | RoomReportTarget;
   requestId: string;
   text: string;
+  /** ID of the agent that passes the message on for the owner. `label` is its name. */
+  fromAgent?: string;
+  /** `false`: a closed or deleted thread is an error. By default, the message goes to Main. */
+  mainFallback?: boolean;
 };
 
 export type ExtensionInputResult =
@@ -2259,6 +2263,13 @@ export type ExtensionRunInfo = {
   reportConversationRef?: string;
   reportConversationOwner?: string;
   sessionId?: string;
+  /** The running turn. The Durable host sets it for tool calls of `projects`. */
+  turn?: {
+    /** The same for each call of one turn. */
+    key: string;
+    /** Set in a room when a local member wrote the message that started the turn: that member, and the full key of the message. */
+    room?: { userId: string; startMessage: string };
+  };
 };
 
 export type ExtensionHookContext = {
@@ -3007,7 +3018,7 @@ export type TurnPlan = {
 };
 
 export type FeedItem = FeedMessage & (
-  | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[] }
+  | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[]; /** The agent that passed this message on, and the name of the person that it did this for. */ agent?: { id: string; for?: string } }
   | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; /** The agent of a room message. */ agentId?: string; mentions?: RoomMention[]; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[] }
   | { role: "failure"; kind: RunFailureKind }
   | { role: "seam"; reason: "manual" | "threshold" | "overflow"; carried: { firstKept: string; indexed: number } }

@@ -356,9 +356,13 @@ The gateway refuses the thread in the same way while your extension is off.
 
 With `hiddenFromSidebar: true`, the thread is in none of these: the thread list and tabs, the sidebar activity, automatic Open loops items and the question check, chat search, `session_history` from another conversation, and the read-only list after Durable mode is off. The owner still opens, reads, renames and writes it by ID. The agent cannot close it with `thread_close`. Without the flag, the thread is a normal thread.
 
-A closed or deleted thread sends `submitExtensionInput` to Main. Older gateway releases ignore the hidden flag.
+A closed or deleted thread sends `submitExtensionInput` to Main. With `mainFallback: false` it rejects instead, and nothing goes to Main. Older gateway releases ignore the hidden flag.
+
+`fromAgent` is the ID of an agent that passes the message on for the owner; give its name as `label`. The model reads `[from AGENT for PERSON via web]`, and the feed item has `agent: { id, for? }`. The gateway takes the name of the person from the account, or from the local profile.
 
 ### Know the thread of a run
+
+For the tool calls of the `projects` extension, the Durable host sets `context.run.turn`: `key` is the same for each call of one turn, and in a room `room: { userId, startMessage }` names the local member who wrote the message that started the turn, and the full key of that message. `room` is absent for a message of an agent or a channel author, and in a room of a linked gateway.
 
 In a private thread, `context.run.sessionId` in `getSystemPromptContributions` and `getAgentTools`, and `context.sessionId` in a tool's `execute`, are `thread:<threadId>`. In Main the value is `durable-main`. Compare it with the IDs that you stored. The gateway does not filter hooks by owner.
 

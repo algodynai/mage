@@ -1,4 +1,6 @@
 import { channelSurface, SurfaceLogo } from "./SurfaceLogo";
+import { ProjectSendRows } from "./ProjectSendRows";
+import { AgentMessage } from "./AgentMessage";
 import { AgentReportRows, AskedRows, handedOffRuns } from "./AgentHandoff";
 import { Icon, type IconName } from "../ui/Icon";
 import { UserImageThumbnails, createUserImages, type UserAttachmentUrl } from "./UserImageThumbnails";
@@ -125,6 +127,9 @@ type TranscriptProps = {
   flashingSubagent?: string;
   subagentModelName?: (run: SubagentRun) => string | undefined;
   onUserMessage: (viewKey: string, text: string) => Promise<void>;
+  /** Room feeds: a sender head (avatar, name, time) above each message instead of the chat footer. */
+  userAvatar?: (item: Extract<FeedItem, { role: "user" }>) => JSX.Element;
+  showAssistantSender?: boolean;
 };
 /** Who wrote a reply of an agent chat: a face and a name above its text. */
 type ReplyHead = { name: string; avatar: () => JSX.Element };
@@ -194,14 +199,17 @@ function FeedDispatchRows(props: TranscriptProps & { items: ActivityStep[] }) {
         status: item.status ?? "done", isError: item.isError ?? item.result?.isError ?? false,
       } satisfies FeedToolCall] as const] : []
   )));
-  return <Show when={props.subagents} keyed>{(chat) =>
-    <div class="subagent-dispatch-list">
-      <For each={[...calls().keys()]}>{(id) =>
-        <SubagentDispatchRow chat={chat} call={calls().get(id)!} agentName={props.agentName}
-          flashing={props.flashingSubagent} modelName={props.subagentModelName} workers={props.workers} />
-      }</For>
-    </div>
-  }</Show>;
+  return <>
+    <ProjectSendRows items={props.items} gateway={props.gateway} openable={!props.userAvatar && !props.showAssistantSender} time={(timestamp) => <FeedTime timestamp={timestamp} />} />
+    <Show when={props.subagents} keyed>{(chat) =>
+      <div class="subagent-dispatch-list">
+        <For each={[...calls().keys()]}>{(id) =>
+          <SubagentDispatchRow chat={chat} call={calls().get(id)!} agentName={props.agentName}
+            flashing={props.flashingSubagent} modelName={props.subagentModelName} workers={props.workers} />
+        }</For>
+      </div>
+    }</Show>
+  </>;
 }
 
 function FeedActivity(props: TranscriptProps & ActivityContext & {
@@ -845,10 +853,7 @@ export function FeedTranscript(props: TranscriptProps & {
   roomReplyFiles?: (detail: FeedDetail) => JSX.Element;
   /** Room feeds: draws the text of a reply that mentions agents. */
   assistantContent?: (item: Extract<FeedItem, { role: "assistant" }>, text: string) => JSX.Element;
-  /** Room feeds: a sender head (avatar, name, time) above each message instead of the chat footer. */
-  userAvatar?: (item: Extract<FeedItem, { role: "user" }>) => JSX.Element;
   isViewer?: (item: Extract<FeedItem, { role: "user" }>) => boolean;
-  showAssistantSender?: boolean;
   assistantAvatar?: (item: Extract<FeedItem, { role: "assistant" }>) => JSX.Element;
   /** Room reply action, immediately after Copy. */
   assistantReplyAction?: (item: Extract<FeedItem, { role: "assistant" }>) => JSX.Element;
@@ -1142,7 +1147,7 @@ export function FeedTranscript(props: TranscriptProps & {
         <div class="feed-day" role="separator" aria-label={day()}>{day()}</div>
       }</Show>;
       const row = <div ref={observe} class="feed-row" data-feed-message={item()?.id} onClick={(event) => toggleActions(key, event)}
-        classList={{ "direct-feed-row": direct(), "feed-user-row": direct() && !!user(), "feed-flash": !!item() && props.flashing === item()?.id, "feed-row-actions-open": actionsOpen() === key }}>
+        classList={{ "direct-feed-row": direct(), "feed-user-row": direct() && !!user() && !user()!.agent, "feed-flash": !!item() && props.flashing === item()?.id, "feed-row-actions-open": actionsOpen() === key }}>
         <Show when={direct()}><Day /></Show>
         <Show when={user()}>
           {(message) => {
@@ -1150,34 +1155,44 @@ export function FeedTranscript(props: TranscriptProps & {
             const origin = () => message().surface !== "web" ? message().surface : undefined;
             const originBrand = () => channelSurface(origin());
             const originName = () => originBrand()?.name ?? origin();
+            /** Set when an agent passed the message on. */
+            const passed = () => {
+              const current = message();
+              return direct() && current.agent ? { ...current, agent: current.agent } : undefined;
+            };
             return <>
               <Show when={direct() && channelSurface(message().surface)}>{(source) => <div class="feed-user-source">
                 <SurfaceLogo surface={message().surface} /><span>via {source().name} · DM</span>
               </div>}</Show>
-              <Show when={!props.userContent}><UserImageThumbnails images={images.thumbs()} onError={images.fail} resolveUrl={props.resolveUserAttachmentUrl} /></Show>
-              <div class="message user no-anim" classList={{ "image-only": !props.userContent && images.thumbs().length > 0 && !images.text() }}>
-                <Show when={!direct()}>
-                  <div class="message-time">
-                    <Show when={props.userAvatar} fallback={<>
-                      {message().sender}{originName() ? ` · ${originName()}` : ""} · <FeedTime timestamp={message().timestamp} />
-                      <SubmissionLabel mode={message().inTurn} agentName={props.agentName}
-                        live={message().inTurn === "steer" && running() && message().id === lastUserId()} />
-                    </>}>{(avatar) => <>
-                      {avatar()(message())}
-                      <strong class="feed-sender">{message().sender}</strong>
-                      <Show when={props.isViewer?.(message())}><span class="feed-sender-tag">(you)</span></Show>
-                      <Show when={originName()}>{(name) => <span class="feed-sender-tag" classList={{ "feed-surface-label": !!originBrand() }}>
-                        <Show when={originBrand()}><SurfaceLogo surface={origin()} decorative /></Show>
-                        {name()}
-                      </span>}</Show>
-                      <FeedTime timestamp={message().timestamp} />
-                    </>}</Show>
-                  </div>
-                </Show>
-                <Show when={props.userContent || images.text()}>
-                  {props.userContent ? <div class="content">{props.userContent(message, { ...images, resolveUrl: props.resolveUserAttachmentUrl })}</div> : <UserText text={images.text()} mentions={direct() ? props.mentionAgents : undefined} />}
-                </Show>
-              </div>
+              <Show when={passed()} fallback={<>
+                <Show when={!props.userContent}><UserImageThumbnails images={images.thumbs()} onError={images.fail} resolveUrl={props.resolveUserAttachmentUrl} /></Show>
+                <div class="message user no-anim" classList={{ "image-only": !props.userContent && images.thumbs().length > 0 && !images.text() }}>
+                  <Show when={!direct()}>
+                    <div class="message-time">
+                      <Show when={props.userAvatar} fallback={<>
+                        {message().sender}{originName() ? ` · ${originName()}` : ""} · <FeedTime timestamp={message().timestamp} />
+                        <SubmissionLabel mode={message().inTurn} agentName={props.agentName}
+                          live={message().inTurn === "steer" && running() && message().id === lastUserId()} />
+                      </>}>{(avatar) => <>
+                        {avatar()(message())}
+                        <strong class="feed-sender">{message().sender}</strong>
+                        <Show when={props.isViewer?.(message())}><span class="feed-sender-tag">(you)</span></Show>
+                        <Show when={originName()}>{(name) => <span class="feed-sender-tag" classList={{ "feed-surface-label": !!originBrand() }}>
+                          <Show when={originBrand()}><SurfaceLogo surface={origin()} decorative /></Show>
+                          {name()}
+                        </span>}</Show>
+                        <FeedTime timestamp={message().timestamp} />
+                      </>}</Show>
+                    </div>
+                  </Show>
+                  <Show when={props.userContent || images.text()}>
+                    {props.userContent ? <div class="content">{props.userContent(message, { ...images, resolveUrl: props.resolveUserAttachmentUrl })}</div> : <UserText text={images.text()} mentions={direct() ? props.mentionAgents : undefined} />}
+                  </Show>
+                </div>
+              </>}>
+                {(current) => <AgentMessage message={current()} gateway={props.gateway}
+                  time={<FeedTime timestamp={current().timestamp} />} />}
+              </Show>
               <Show when={direct() && message().inTurn}>
                 <div class="feed-user-submission">
                   <SubmissionLabel mode={message().inTurn} agentName={props.agentName} standalone
@@ -1187,7 +1202,7 @@ export function FeedTranscript(props: TranscriptProps & {
               <Show when={direct() || props.showUserActions}>
                 <div class="feed-user-actions" role={direct() ? undefined : "group"}
                   aria-label={direct() ? undefined : "Message actions"}>
-                  <Show when={direct()}><FeedTime timestamp={message().timestamp} sender={message().sender} /></Show>
+                  <Show when={direct() && !passed()}><FeedTime timestamp={message().timestamp} sender={message().sender} /></Show>
                   <Show when={props.showUserActions}>
                     <CopyButton label="Copy message" copy={() => writeReplyClipboard(formatReplyClipboard([message().text]))} />
                     <StartThreadButton id={message().id} />

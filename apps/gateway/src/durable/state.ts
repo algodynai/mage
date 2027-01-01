@@ -18,6 +18,8 @@ type WebInput = {
   subagent?: StoredSubagentReport;
   agentReports?: StoredAgentReports;
   extension?: true;
+  /** The agent that passed an extension input on, and the name of the person. */
+  agent?: { id: string; for?: string };
 };
 type ChannelEntry = Pick<WebInput, "timestamp" | "text" | "attachments"> & {
   surface: ChannelActor["surface"];

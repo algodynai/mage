@@ -269,3 +269,25 @@ describe("a run that delivers nothing", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("store is read-only"));
   });
 });
+
+describe("a job result with a drawn block", () => {
+  const block = '```openui-lang\nroot = Text("Sow now")\n```';
+  const response = `${block}\n\n${"Water. ".repeat(700)}`;
+  const run = async (target: string, text: string) => {
+    const sink = vi.fn(async (_delivery: { text: string }) => {});
+    const ctx = { getDeliverySink: () => sink, logger: { warn: vi.fn() } } as never;
+    await deliverRunResult({ ctx, agent: {} as never, targets: [{ target, channel: "C1" }], run: { jobName: "Garden", status: "ok", response: text } });
+    return sink.mock.calls[0][0].text;
+  };
+
+  it("arrives as text, cut after the change", async () => {
+    const text = await run("slack", `${"Water. ".repeat(560)}\n\n${block}\n\n${"Weed. ".repeat(100)}`);
+    expect(text).toContain("Sow now");
+    expect(text).not.toMatch(/openui|```/);
+    expect(text.endsWith("[truncated]")).toBe(true);
+  });
+
+  it("keeps its source for Open loops, which draws it", async () => {
+    expect(await run("openLoops", response)).toBe(`${response.slice(0, 3_988)}\n[truncated]`);
+  });
+});

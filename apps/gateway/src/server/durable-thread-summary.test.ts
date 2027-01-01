@@ -322,3 +322,15 @@ it("takes the title from a first message that waited in the queue during the bac
     await gateway.close();
   }
 }, 30_000);
+
+it("previews a thread whose reply is only a block with its plain text", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const { id } = await create(gateway, { title: "Beds" });
+    gateway.script('```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```');
+    await send(gateway, "Compare the beds.", id);
+    await vi.waitFor(async () => expect((await list(gateway))[0]!.preview).toBe("**Raised bed**"));
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);

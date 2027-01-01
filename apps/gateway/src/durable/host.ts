@@ -65,7 +65,7 @@ import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied, ThreadScopeRefused } from "./tools.js";
 import { inputsFromRequester, isHumanInput, requesterOwner } from "./requester.js";
 import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, closeRequested, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type ThreadSummary, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
-import { describeThread, firstLine, SURFACE_THREAD_IDLE_MS, summarizeInput, summarizeThread, threadMessages, threadOrder, threadPreview, threadRef, updateSummary } from "./threads.js";
+import { describeThread, digestLine, firstLine, SURFACE_THREAD_IDLE_MS, summarizeInput, summarizeThread, threadMessages, threadOrder, threadPreview, threadRef, updateSummary } from "./threads.js";
 import { ignoreDurableStore, prepareDurableStore } from "./store-path.js";
 import { DeliveryQueue, type DeliveryFixture } from "./outbox.js";
 import { RoomConversations, type RoomDelivery } from "./rooms.js";
@@ -981,7 +981,7 @@ export class DurableHost {
     const title = firstLine(items.find(({ role }) => role === "user")?.text ?? "", 80) || "Direct message";
     const lastAnswer = items.filter(({ role }) => role === "assistant").at(-1)?.text ?? "";
     const id = `dm:${parent.id}:1`;
-    const digest = threadDigest(id, title, firstLine(lastAnswer) || current?.lastThreadDigest || "no conclusion");
+    const digest = threadDigest(id, title, digestLine(lastAnswer) || current?.lastThreadDigest || "no conclusion");
     const main = await this.openMain(owner);
     if (!await eligible()) return;
     // The note and archive commit together, even if the sender later links a different Main.
@@ -2370,7 +2370,7 @@ export class DurableHost {
       return description;
     }
     const answer = ownMessages.filter(({ role }) => role === "assistant").at(-1);
-    const digest = threadDigest(id, description.title, firstLine(answer?.text ?? "") || "no conclusion");
+    const digest = threadDigest(id, description.title, digestLine(answer?.text ?? "") || "no conclusion");
     const key = thread.parent ? sharedMemoryKey(thread.parent.id) : thread.roomId ? "room:" + thread.roomId : "user:" + thread.owner;
     const commitDigest = async () => {
       const registered = await this.harness.commit(async (tx) => {

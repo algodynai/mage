@@ -53,12 +53,28 @@ function ctx(): ExtensionContext {
   return { getConfig: () => config() } as unknown as ExtensionContext;
 }
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_MRKDWN = "Before.\n\n*Raised bed*\n- Drainage: ✓ fast\n\nAfter.";
+
 describe("slack delivery sink", () => {
   afterEach(() => {
     clearActiveBots();
     clearSlackClientCache();
     clearSlackContext();
     vi.clearAllMocks();
+  });
+
+  it("delivers a drawn block of a Durable reply as readable text", async () => {
+    const postDmReply = vi.fn(async (_channel: string, _text: string) => "1.3");
+    registerActiveBot("alpha", { agentId: "alpha", app: { client: {} }, start: vi.fn(), stop: vi.fn(), postDmReply, matchesIngress: () => true } as unknown as SlackBot);
+
+    await createSlackDeliverySink(ctx())({
+      agent: agent("alpha"), destination: { channel: "D1" }, text: GARDEN_REPLY,
+      durable: { ingress: { surface: "slack", team: "T1", channel: "D1", botKey: "agent:alpha" } },
+    });
+
+    expect(postDmReply.mock.calls[0][1]).toBe(GARDEN_MRKDWN);
   });
 
   it("offers channel delivery only with an active bot or configured token, excluding env-only tokens", async () => {

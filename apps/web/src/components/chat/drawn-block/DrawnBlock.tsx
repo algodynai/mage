@@ -2,12 +2,11 @@ import type { ElementNode } from "@openuidev/lang-core";
 import { createRendererRuntime, rendersSame } from "@openuidev/lang-core/runtime";
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { countParts, drawableProgram, keyedChildren, lostParts, movedPlaces } from "@mage/shared/ui-block";
 import { uiLibrary } from "@mage/shared/ui-catalog";
-import { drawableProgram } from "./block-source";
 import { drawnComponents } from "./drawn-components";
 import "./drawn-block.css";
 import { DrawingNote, FallbackNote, PartialNote } from "./drawn-notes";
-import { countParts, keyedChildren, lostParts, movedPlaces } from "./parts";
 import { OpenStateContext, type OpenState } from "./open-state";
 
 type Failures = (change: number) => void;

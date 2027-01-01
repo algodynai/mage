@@ -1,3 +1,5 @@
+import { plainText } from "@mage/shared/plain-text";
+
 type CodeToken = {
   key: string;
   value: string;
@@ -88,7 +90,7 @@ export function escapeMrkdwn(text: string): string {
 }
 
 export function markdownToMrkdwn(input: string): string {
-  const { text, tokens } = protectCode(input);
+  const { text, tokens } = protectCode(plainText(input));
   const converted = convertTables(text)
     .replace(/!\[[^\]\n]*\]\([^)]+\)/g, "")
     .replace(/<\/?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]*)?>/g, "")

@@ -1,3 +1,4 @@
+import { withoutCutFence } from "@mage/shared/ui-fence";
 import { createRenderEffect, createSignal, ErrorBoundary, lazy, on, onCleanup, Suspense, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { renderMarkdownBlocks, renderMarkdownCached, type MarkdownBlock, type VisualSource } from "../../lib/markdown";
@@ -59,16 +60,6 @@ function textParts(blocks: MarkdownBlock[]): Part[] {
     else parts.push({ source: "", html: "", text: block.raw });
   }
   return parts;
-}
-
-/** A live text without a last line that can still become the opening fence of a drawn block, or that cuts a closing fence. */
-function withoutCutFence(text: string): string {
-  const start = text.lastIndexOf("\n") + 1;
-  const fence = text.slice(start).match(/^ {0,3}(`+|~+)[ \t]*(.*?)[ \t]*$/);
-  if (!fence) return text;
-  const [, marks, language] = fence;
-  const cut = marks.length < 3 ? !language : "openui-lang".startsWith(language);
-  return cut ? text.slice(0, start) : text;
 }
 
 /** Replaces only the blocks that changed, so a selection, a pressed copy button or a drawn block in the others survives. */

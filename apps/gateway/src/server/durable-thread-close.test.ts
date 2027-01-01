@@ -377,3 +377,19 @@ it("completes an unfinished close of another thread when the agent closes it aga
     await gateway.close();
   }
 }, 30_000);
+
+it("leaves a plain text line in Main when a thread with a block reply closes", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const beds = await create(gateway, "Beds");
+    gateway.script('```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```');
+    await send(gateway, "Compare the beds.", beds.id);
+    gateway.script([threadClose("beds", beds.id)], "Closed.");
+    await send(gateway, "Close the finished thread.");
+    expect((await feed(gateway)).items.filter((item) => item.role === "event")).toEqual([
+      expect.objectContaining({ kind: "thread-closed", title: "Beds", text: "**Raised bed**" }),
+    ]);
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);

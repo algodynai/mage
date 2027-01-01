@@ -102,3 +102,10 @@ describe("splitMessage", () => {
     });
   });
 });
+
+describe("splitMessage with a long code fence", () => {
+  it.each(["sh", "a".repeat(30)])("keeps each part in the limit, also with the fence lines that it adds for %s", (label) => {
+    const text = `${"Plan. ".repeat(150)}\n\n\`\`\`${label}\n${"sow --crop kale\n".repeat(200)}\`\`\``;
+    expect(splitMessage(text).filter((part) => part.length > 2000)).toEqual([]);
+  });
+});

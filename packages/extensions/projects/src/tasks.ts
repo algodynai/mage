@@ -1,6 +1,7 @@
 // The task list of a project: the `project_task` tool and what each reader of the list sees.
 import { getSubagentRun } from "@mage/extension-subagents";
 import type { ExtensionContext } from "@mage/shared";
+import { plainText, previewText } from "@mage/shared/plain-text";
 import { z } from "zod";
 import { MAX_NOTE, MAX_QUESTION, MAX_TITLE, type Project, type ProjectStore, type Task } from "./store.js";
 
@@ -20,6 +21,24 @@ type TaskInput = z.infer<typeof TaskInputSchema>;
 
 /** An empty value clears the field. */
 const optional = (value: string | undefined, before: string | undefined) => value === undefined ? before : value || undefined;
+
+/** A field with a drawn block is saved as text, cut at its limit. Another field stays as it is. */
+function readable({ title, note, question, ...input }: TaskInput): TaskInput {
+  const changed = (value: string, convert: (text: string) => string, limit: number) => {
+    const text = convert(value);
+    return text === value ? value : text.slice(0, limit);
+  };
+  const oneLine = (value: string) => {
+    const text = previewText(value);
+    return text === value ? value : text.replace(/\s+/g, " ");
+  };
+  return {
+    ...input,
+    ...(title !== undefined && { title: changed(title, oneLine, MAX_TITLE) }),
+    ...(note !== undefined && { note: changed(note, plainText, MAX_NOTE) }),
+    ...(question !== undefined && { question: changed(question, oneLine, MAX_QUESTION) }),
+  };
+}
 
 function changedTask(input: TaskInput, before: Task | undefined, id: string): Task {
   const title = input.title ?? before?.title;
@@ -64,7 +83,7 @@ function workerOf(run: Run, paths: boolean) {
   const ended = run.status !== "starting" && run.status !== "running";
   // A restart can leave a run without an end time.
   const finishedAt = ended ? run.finishedAt ?? run.lastActiveAt : undefined;
-  const progress = run.updates?.at(-1)?.text ?? run.latestOutput;
+  const progress = previewText(run.updates?.at(-1)?.text ?? run.latestOutput ?? "");
   return {
     runId: run.id, label: shown(run.label), status: run.status, startedAt: run.startedAt,
     ...(finishedAt && { finishedAt }), ...(progress && { progress: shown(progress) }), ...(run.lastError && { error: shown(run.lastError) }),
@@ -186,7 +205,7 @@ export async function runTaskTool(
     if (input.action === "remove") {
       return { tasks: tasks.filter((task) => task !== before), result: { task: before!, before } };
     }
-    const task = changedTask(input, before, before?.id ?? newId());
+    const task = changedTask(readable(input), before, before?.id ?? newId());
     // Only the call that links a run checks it: a resume can move a run to another thread later.
     if (task.runId && task.runId !== before?.runId &&
       (await readRun(host, project, task.runId))?.sessionId !== `thread:${project.threadId}`) {

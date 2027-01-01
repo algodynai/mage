@@ -1,6 +1,7 @@
 import { Index, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { list, Rich, shown } from "./values";
+import { list, shown } from "@mage/shared/ui-values";
+import { Rich } from "./values";
 import type { DrawnProps } from "./drawn-components";
 
 export const Heading = (component: DrawnProps) => <Dynamic

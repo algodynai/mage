@@ -1,6 +1,6 @@
 import { Show, useContext } from "solid-js";
 import { OpenStateContext } from "./open-state";
-import { list, shown } from "./values";
+import { list, shown } from "@mage/shared/ui-values";
 import type { DrawnProps } from "./drawn-components";
 
 const flex = { start: "flex-start", center: "center", end: "flex-end", between: "space-between" } as Record<string, string>;

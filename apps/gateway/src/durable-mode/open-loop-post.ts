@@ -2,6 +2,7 @@ import type { AgentConfig, DeliveryDestination, DeliveryJob, GatewayConfig } fro
 import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
 import { z } from "zod";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
+import { previewText } from "@mage/shared/plain-text";
 import { activityExcerpt } from "../durable/feed.js";
 import { oneLine } from "../history/condense.js";
 import type { DurableWeb } from "../durable/web.js";
@@ -243,7 +244,7 @@ export async function postJobAlert(target: JobTarget, text: string) {
   if (!durableAgentEligible(agent)) throw refuse("This agent cannot use Open loops.");
   await postOpenLoop({ ...run, agent }, {
     key: jobKey(job),
-    question: activityExcerpt(job.failed ? text : `${job.name}: ${text}`, 240),
+    question: activityExcerpt(job.failed ? text : `${job.name}: ${previewText(text)}`, 240),
     context: text,
     source: { url: job.url, title: job.name.slice(0, 240) },
     person,

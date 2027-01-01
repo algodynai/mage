@@ -1,3 +1,4 @@
+import { plainText } from "@mage/shared/plain-text";
 import { ChannelType, OverwriteType, PermissionFlagsBits } from "discord-api-types/v10";
 import {
   getSurfaceLinkService, limitChannelReply, type ChannelHistoryReader, type ChannelOwnerResolver,
@@ -165,7 +166,7 @@ export function createDiscordChannelAccess(config: DiscordConfig, getBotId: () =
   async function deliver(text: string, { ingress, feedUrl }: DurableReply) {
     const channel = ingress.thread ?? ingress.channel;
     const reference = !ingress.thread && ingress.replyUnder;
-    const content = limitChannelReply(text, 2000, feedUrl && !ingress.thread ? `[Read in web chat](${feedUrl})` : undefined);
+    const content = limitChannelReply(plainText(text), 2000, feedUrl && !ingress.thread ? `[Read in web chat](${feedUrl})` : undefined);
     const message = await request<{ id: string }>(`/channels/${encodeURIComponent(channel)}/messages`, AbortSignal.timeout(10_000), {
       content,
       ...(reference && { message_reference: { message_id: reference } }),

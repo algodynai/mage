@@ -18,7 +18,8 @@ import { threadDigest } from "../durable/memory.js";
 import { getAgent } from "../config/index.js";
 import { roomAgentsBlock } from "../durable/prompt.js";
 import { agentConversationsOn, configuredHopLimit } from "../durable/hop-limit.js";
-import { firstLine, SURFACE_THREAD_IDLE_MS } from "../durable/threads.js";
+import { plainText, previewText } from "@mage/shared/plain-text";
+import { digestLine, firstLine, SURFACE_THREAD_IDLE_MS } from "../durable/threads.js";
 
 export type RoomChannelBinding = ChannelAddress & { id: string; roomId: string; boundBy: string; createdAt: number };
 
@@ -1381,7 +1382,7 @@ export class RoomStore {
       "SELECT authorName, text, timestamp FROM room_log WHERE roomId = ? AND id = ?",
     ).get(thread.roomId, thread.forkedFrom) as { authorName: string; text: string; timestamp: number } | undefined;
     return {
-      id: thread.id, title: thread.title ?? "New thread", preview: firstLine(last ?? source?.text ?? "", 120),
+      id: thread.id, title: thread.title ?? "New thread", preview: firstLine(previewText(last ?? source?.text ?? ""), 120),
       createdAt: thread.createdAt, lastActivityAt: thread.lastActivityAt, closed: !!thread.closed, generation: thread.generation,
       startedBy: { id: thread.startedById, name: thread.startedByName }, working: this.runs.has("thread:" + thread.id),
       replyCount: replies.count,
@@ -1391,7 +1392,7 @@ export class RoomStore {
       workingAgents: [...(this.runs.get("thread:" + thread.id)?.keys() ?? [])].sort()
         .map((id) => ({ id, name: this.agentName(id) })),
       ...(replies.last !== null && { lastReplyAt: replies.last }),
-      ...(source && thread.forkedFrom !== null && { fork: { messageId: thread.forkedFrom, authorName: source.authorName, text: source.text.slice(0, 500), timestamp: source.timestamp } }),
+      ...(source && thread.forkedFrom !== null && { fork: { messageId: thread.forkedFrom, authorName: source.authorName, text: plainText(source.text).slice(0, 500), timestamp: source.timestamp } }),
     };
   }
 
@@ -1514,7 +1515,7 @@ export class RoomStore {
       if (own > 0) {
         const answer = db.prepare("SELECT text FROM room_thread_log WHERE threadId = ? AND authorKind = 'agent' ORDER BY seq DESC LIMIT 1")
           .pluck().get(threadId) as string | undefined;
-        const digest = threadDigest(threadId, thread.title ?? "New thread", firstLine(answer ?? "") || "no conclusion");
+        const digest = threadDigest(threadId, thread.title ?? "New thread", digestLine(answer ?? "") || "no conclusion");
         this.append(roomId, `thread-note:${threadId}:${generation}`, { id: threadId, name: "Thread digest" },
           `[thread ${JSON.stringify(digest.title)} closed] ${digest.note}`, { kind: "digest" });
       }

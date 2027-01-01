@@ -153,6 +153,8 @@ The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code
 
 A finished block with a wrong part draws the other parts, with **A part of this visual could not be drawn.** below them. Agent text is never run as HTML. A block sends no request and no message. The renderer loads with the first drawn block.
 
+A place that cannot draw shows a plain Markdown version of each block. Channels, `mage notify` and the question check get the text of the reply with that version in the place of the block. Short previews (sidebar, threads, rooms and Open loops) show the text of the reply without the block, or the plain version when the reply has no other text. The stored message, **Copy**, search and the history that agents read keep the source. See [Drawn blocks in channels](channels.md#drawn-blocks).
+
 ### Durable Main
 
 Press **Stop** to interrupt a reply. Any text already streamed stays in the

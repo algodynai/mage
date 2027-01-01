@@ -335,3 +335,24 @@ it("gives an owner who cannot choose a folder no server path, on the board, in F
     await gateway.close();
   }
 }, 60_000);
+
+it("shows the progress line of a worker without the source of a block", async () => {
+  const gateway = await startGateway({ dropReports: true });
+  try {
+    await fakeWorker(gateway);
+    const said = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+    await fs.writeFile(path.join(gateway.home, "said.json"), JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: said } }) + "\n");
+    await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
+cat "${gateway.home}/said.json"
+while [ ! -f "${gateway.home}/release" ]; do sleep 0.05; done
+`, { mode: 0o755 });
+    const project = await newProject(gateway);
+    const runId = await startWorker(gateway, project, "worker-refunds");
+    await task(gateway, project, { action: "add", title: "Refunds", status: "in_progress", runId });
+    await vi.waitFor(async () => expect((await rows(gateway, project.id))[0]!.text).toContain("Raised bed"), { timeout: 15_000, interval: 500 });
+    expect((await rows(gateway, project.id))[0]!.text).toBe("**Raised bed**\n- Drainage: ✓ fast");
+    await touch(gateway, "release");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

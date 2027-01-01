@@ -1,4 +1,4 @@
-import { shown, withUnit } from "./values";
+import { shown, withUnit } from "@mage/shared/ui-values";
 import type { DrawnProps } from "./drawn-components";
 
 export function Meter(component: DrawnProps) {

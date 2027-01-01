@@ -1,30 +1,10 @@
 import { createMemo, Index, Show } from "solid-js";
-import { keptPlaces } from "./compare";
-import { list, shown, withUnit } from "./values";
+import { chartBars, chartNumber as number, list, shown, withUnit, type Bar } from "@mage/shared/ui-values";
 import type { DrawnProps } from "./drawn-components";
-
-type Bar = { low?: number; high: number };
-
-const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
-
-/** A number or a list of one or two numbers, else nothing to draw. */
-function bar(value: unknown): Bar | undefined {
-  const ends = Array.isArray(value) ? value : [value];
-  if (ends.length < 1 || ends.length > 2 || !ends.every((end): end is number => typeof end === "number")) return;
-  return ends.length === 2 ? { low: ends[0], high: ends[1] } : { high: ends[0] };
-}
 
 export function BarChart(component: DrawnProps) {
   const labels = () => list(component.props.labels);
-  const bars = createMemo(() => {
-    const values = list(component.props.values);
-    const drawn = values.map(bar);
-    // A value without its own label would show at the wrong one.
-    if (!component.live && (values.length !== labels().length || drawn.some((entry, index) => !entry && values[index] !== null))) {
-      throw new Error("The chart does not have one value for each label.");
-    }
-    return keptPlaces(drawn, component.moved, component.live);
-  });
+  const bars = createMemo(() => chartBars(component.props, component.moved, component.live));
   const limit = () => typeof component.props.limit === "number" ? component.props.limit : undefined;
   const top = createMemo(() => Math.max(limit() ?? 0, ...bars().map((entry) => entry?.high ?? 0)) || 1);
   /** With ranges and single values in one chart, a range also fills from zero, so that its bar stays the larger one. */

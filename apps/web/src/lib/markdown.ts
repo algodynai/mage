@@ -1,6 +1,7 @@
-import { marked, type MarkedOptions, type Token, type Tokens } from "marked";
+import { marked, type MarkedOptions, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { isLoopbackName } from "@mage/shared/browser";
+import { visualSource, type VisualSource } from "@mage/shared/ui-fence";
 import { capabilities } from "./capabilities";
 
 type RenderMarkdownOptions = {
@@ -207,22 +208,9 @@ export function renderMarkdownCached(content: string, options?: Omit<RenderMarkd
   return html;
 }
 
-/** The source of one drawn block. `closed` says that the closing fence is there. */
-export type VisualSource = { code: string; closed: boolean };
+export type { VisualSource };
 
 export type MarkdownBlock = { source: string; html: string; visual?: VisualSource; raw?: string };
-
-function visualSource(token: Token): VisualSource | undefined {
-  if (token.type !== "code" || token.lang?.trim().split(/\s+/)[0] !== "openui-lang") return;
-  const opening = token.raw.match(/^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/);
-  if (!opening) return;
-  const body = token.raw.slice(opening[0].length);
-  const fence = opening[1];
-  const closing = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`, "m").exec(body);
-  // A cut closing fence is not source of the block.
-  return closing ? { code: body.slice(0, closing.index), closed: true }
-    : { code: body.replace(/(^|\n) {0,3}[`~]+[ \t]*$/, "$1"), closed: false };
-}
 
 /**
  * One entry per top-level block. The full text is parsed every time, because a later line can change an earlier block

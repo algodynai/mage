@@ -53,6 +53,10 @@ function tool(name: string) {
   return found;
 }
 
+const GARDEN_BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const GARDEN_REPLY = `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`;
+const GARDEN_MRKDWN = "Before.\n\n*Raised bed*\n- Drainage: ✓ fast\n\nAfter.";
+
 describe("slack agent tools", () => {
   afterEach(() => {
     clearActiveBots();
@@ -416,6 +420,15 @@ describe("slack agent tools", () => {
       mrkdwn: true,
       unfurl_links: false,
     });
+  });
+
+  it("send_message writes a drawn block as readable text", async () => {
+    const postMessage = vi.fn().mockResolvedValue({ ts: "1.2" });
+    registerMockBot("alpha", { chat: { postMessage } as never });
+
+    await tool("slack.send_message").execute({ channel: "C123", text: GARDEN_REPLY }, { agent: agent("alpha"), config: config() });
+
+    expect(postMessage.mock.calls[0][0].text).toBe(GARDEN_MRKDWN);
   });
 
   it("send_message opens the group and posts to Slack's returned channel", async () => {

@@ -835,3 +835,41 @@ it("starts no agent turn for a thread name that mentions an agent", async () => 
     await gateway.close();
   }
 }, 20_000);
+
+const BLOCK = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+
+it("previews a room thread and quotes its first message without block source", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: false });
+  try {
+    const room = await roomFor(gateway, "local");
+    await post(gateway, "local", room.path + "/messages", { clientSendId: "r1", message: BLOCK });
+    const { id } = await post(gateway, "local", room.path + "/threads", { messageId: "r_1" }, 201);
+    const listed = async () => (await get(gateway, "local", room.path + "/threads")).items[0];
+    expect((await listed()).fork.text).toBe("**Raised bed**\n- Drainage: ✓ fast");
+    expect((await listed()).preview).toBe("**Raised bed**");
+    await post(gateway, "local", room.path + "/threads/" + id + "/messages", { clientSendId: "t1", message: BLOCK + "\n\nPick the raised bed." });
+    expect((await listed()).preview).toBe("Pick the raised bed.");
+    expect((await feed(gateway, "local", room.path)).items[0]).toMatchObject({ text: BLOCK });
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);
+
+it("leaves a plain text line in the room when a thread with a block reply closes", async () => {
+  let clock = Date.parse("2030-01-10T09:00:00Z");
+  const gateway = await startDurableTestGateway({ enableDurableMode: false, now: () => clock, threadSweepIntervalMs: 20 });
+  try {
+    const room = await roomFor(gateway, "local", true);
+    const { id } = await post(gateway, "local", room.path + "/threads", {}, 201);
+    const thread = room.path + "/threads/" + id;
+    gateway.script(BLOCK);
+    await post(gateway, "local", thread + "/messages", { clientSendId: "t1", message: "@pilot Which bed?" });
+    await vi.waitFor(async () => expect((await feed(gateway, "local", thread)).items.at(-1)).toMatchObject({ role: "assistant", text: BLOCK }));
+    await vi.waitFor(async () => expect((await feed(gateway, "local", thread)).roomRuns).toEqual([]));
+    clock += 25 * 60 * 60 * 1000;
+    await vi.waitFor(async () => expect((await feed(gateway, "local", room.path)).items.map(({ text }) => text))
+      .toEqual(['[thread "@pilot Which bed?" closed] **Raised bed**']));
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

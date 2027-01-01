@@ -1,6 +1,6 @@
 import { createMemo, Index } from "solid-js";
-import { fullRows, keptPlaces } from "./compare";
-import { list, Rich, shown } from "./values";
+import { fullRows, keptPlaces, list, shown } from "@mage/shared/ui-values";
+import { Rich } from "./values";
 import type { DrawnProps } from "./drawn-components";
 
 export function Table(component: DrawnProps) {

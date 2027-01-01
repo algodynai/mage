@@ -2,6 +2,7 @@ import type { AgentConfig } from "@mage/shared";
 import { shorten } from "../durable/memory.js";
 import { getAgent } from "../config/index.js";
 import { oneLine } from "../history/condense.js";
+import { previewText } from "@mage/shared/plain-text";
 import { activityExcerpt } from "../durable/feed.js";
 import type { LoopMemory, LoopThread } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
@@ -170,7 +171,7 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
   const user = input.userId ?? "local";
   const threads = new Map<string, Promise<Map<string, LoopThread>>>();
   const item = ({ id, question, due, at, waiting, source, key }: Question) => ({
-    id, text: question, at, ...(due && { due }), ...(source && { source }), ...(key !== undefined && { key }),
+    id, text: previewText(question), at, ...(due && { due }), ...(source && { source }), ...(key !== undefined && { key }),
     ...(waiting === false ? { type: "loop" as const, status: "quiet" as const } : { type: "question" as const, status: "waiting" as const }),
   });
   // A posted item needs an agent that the user can see, also in a room.

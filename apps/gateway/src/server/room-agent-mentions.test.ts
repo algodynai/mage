@@ -1175,3 +1175,18 @@ it("shows a borrowed agent the same in the list, the outline, the first agent an
     await hub.close();
   }
 }, 60_000);
+
+it("wakes nobody for an @name inside a drawn block", async () => {
+  const gateway = await startGateway();
+  try {
+    const { path } = await room(gateway);
+    const reply = 'The plan.\n\n```openui-lang\nroot = Text("@jony waters the beds")\n```';
+    const read = play(gateway, { pom: [reply], jony: ["It works."] });
+    await say(gateway, "local", path, "@pom plan the beds.");
+    await settled(gateway, "local", path, (items) => expect(texts(items)).toEqual(["Local user: @pom plan the beds.", "Pom: " + reply]));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(read.jony).toHaveLength(0);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);

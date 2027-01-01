@@ -570,3 +570,27 @@ it("counts the running workers of a project, and signals only its owner at each 
     await gateway.close();
   }
 }, 120_000);
+
+const bedBlock = '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```';
+const bedText = "**Raised bed**\n- Drainage: ✓ fast";
+
+it("saves a task field that holds a block as text, and another field as it is", async () => {
+  const gateway = await startGateway();
+  try {
+    const project = await newProject(gateway);
+    const added = await task(gateway, project, {
+      action: "add", title: "Bed\n" + bedBlock, status: "needs_you", question: "Which\nbed?\n\n" + bedBlock, note: "Notes.\n\n" + bedBlock,
+    });
+    expect(added).toMatchObject({ title: "Bed", question: "Which bed?", note: "Notes.\n\n" + bedText });
+    const [item] = await loops(gateway);
+    expect(item!.text).toBe("Which bed?");
+    const exchange = await (await gateway.request("local", "/api/me/open-loops/exchange?id=" + item!.id)).text();
+    expect(exchange).toContain("Raised bed");
+    expect(exchange).not.toContain("openui");
+    // A block alone gives its text on one line. A field without a block keeps its line breaks.
+    const other = await task(gateway, project, { action: "add", title: bedBlock, note: "One.\nTwo." });
+    expect(other).toMatchObject({ title: "**Raised bed** - Drainage: ✓ fast", note: "One.\nTwo." });
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

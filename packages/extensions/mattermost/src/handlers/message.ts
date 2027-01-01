@@ -1,3 +1,4 @@
+import { plainText } from "@mage/shared/plain-text";
 import {
   DEFAULT_MAIN_KEY,
   getSurfaceLinkService,
@@ -259,7 +260,7 @@ export async function postReply(
   text: string,
   signal?: AbortSignal
 ): Promise<number> {
-  const chunks = splitMessage(text);
+  const chunks = splitMessage(plainText(text));
   for (const chunk of chunks) {
     await post(deps, channelId, rootId, chunk, undefined, signal);
   }

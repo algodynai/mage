@@ -568,3 +568,15 @@ it("gives the ID and the note of a loop that opens while the tool reads the list
     await gateway.close();
   }
 }, 90_000);
+
+it("titles the alert of a job that says only a block with its plain text", async () => {
+  const gateway = await start();
+  try {
+    const id = await job(gateway);
+    await says(gateway, '```openui-lang\nroot = Compare([{name: "Raised bed"}], [{point: "Drainage", values: ["good: fast"]}])\n```');
+    await run(gateway, id);
+    expect(await texts(gateway)).toEqual(["Water beds: Raised bed - Drainage: ✓ fast"]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

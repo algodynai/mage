@@ -1,3 +1,4 @@
+import { livePlainText, plainText } from "@mage/shared/plain-text";
 import type { CarbonClient } from "../client.js";
 import { splitMessage } from "./chunk.js";
 
@@ -65,8 +66,10 @@ export class StreamingDisplay {
 
   private async render(force = false): Promise<void> {
     this.timer = undefined;
-    if (!this.text) return;
-    const chunks = splitMessage(this.text);
+    // The last render has the whole reply. Before it, a half-written drawn block shows nothing.
+    const text = this.closed ? plainText(this.text) : livePlainText(this.text);
+    if (!text.trim()) return;
+    const chunks = splitMessage(text);
     for (let index = 0; index < chunks.length; index += 1) {
       const chunk = chunks[index]!;
       const existing = this.messages[index];

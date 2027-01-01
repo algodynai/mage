@@ -9,6 +9,7 @@ import type { RoomStore } from "../rooms/store.js";
 import { channelAddress, mayDeliverToRoom, mayUseChannel, mayUseSharedPlace, sharedParentKey, sharedPlaceEligible, type DeliveryRoute, type RoomDeliveryRoute, type SharedDeliveryRoute } from "./delivery.js";
 import { MainMap, ThreadMap } from "./state.js";
 import { formatTurnPlan } from "./turn-plan.js";
+import { plainText } from "@mage/shared/plain-text";
 import type { ReceiptLedger } from "./receipt-ledger.js";
 import type { MaintenancePause } from "../durable-mode/maintenance.js";
 
@@ -197,6 +198,8 @@ export class DeliveryQueue {
     }
     const { ingress } = route;
     const text = answer?.plan ? answer.text + "\n\n" + formatTurnPlan(answer.plan) : answer?.text;
+    // An open block at the end of the answer would take the plan into its code.
+    const readable = answer?.plan ? plainText(answer.text) + "\n\n" + formatTurnPlan(answer.plan) : text;
     const ledger = text && this.receipts
       ? this.receipts.delivery(this.agentId, effectKey(answerId, effect), text, await this.requestKeys(effect))
       : undefined;
@@ -233,7 +236,7 @@ export class DeliveryQueue {
     }
     ledger?.attempted();
     const result = await sendOnce(sink, {
-      agent, text,
+      agent, text: readable!,
       destination: route.destination, durable: { ingress: route.ingress, feedUrl },
     });
     const receipt = typeof result?.receipt === "string" && result.receipt.trim() ? result.receipt : undefined;

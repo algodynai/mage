@@ -2,6 +2,7 @@
 export const FILES_SCRIPT = String.raw`
 const SAVE_FAILED = "Not saved. Your text is still here. Try again.";
 const SAVE_EXPIRED = "Not saved. Copy your text, then reload the page.";
+const SAVE_HIDDEN_LINE = "Not saved. A line looks like a folder on the server. Change it and save again.";
 const SAVE_READ_ONLY = "Not saved. You can no longer edit this file.";
 const lines = (text) => text.split(/\r\n?|\n/);
 const ruleLines = (text) => lines(text).map((line) => line.trim());
@@ -21,12 +22,13 @@ function fileSection(key, title, filename, placeholder) {
   const head = el("div", { class: "file-head" });
   const body = el("div");
   const section = el("section", { class: "file", "aria-label": title }, head, body);
-  let current = "", editable = false, emptySaved = false, changeTime, marked, snapshot;
+  let current = "", editable = false, unavailable = false, emptySaved = false, changeTime, marked, snapshot;
   let edit, action, renderedHead, renderedConflict;
 
   const changed = () => !!edit && edit.box.value !== boxText(edit.start);
-  const hasConflict = () => !!edit && current !== edit.start;
-  const focus = (node) => { if (tab === "files") node?.focus({ preventScroll: true }); };
+  const matchesDraft = (text) => boxText(canonical(key, edit.box.value)) === boxText(text);
+  const hasConflict = () => !unavailable && !!edit && current !== edit.start;
+  const focus = (node) => { if (tab === "files" && document.hasFocus()) node?.focus({ preventScroll: true }); };
   const finish = (restore) => {
     edit = undefined;
     drawRead();
@@ -83,7 +85,7 @@ function fileSection(key, title, filename, placeholder) {
       if (!edit || event.isComposing || edit.composing || event.keyCode === 229) return;
       if (event.key === "Enter" && event.target === box && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        save();
+        if (!hasConflict()) save();
       } else if (event.key === "Escape") {
         event.preventDefault();
         if (!edit.saving && !hasConflict()) {
@@ -117,7 +119,7 @@ function fileSection(key, title, filename, placeholder) {
     return editable && !edit.expired && !edit.composing && !edit.saving && changed() && !invalid;
   }
   function update() {
-    if (hasConflict() && !edit.saving && !edit.composing && (!changed() || boxText(canonical(key, edit.box.value)) === boxText(current))) {
+    if (hasConflict() && !edit.saving && !edit.composing && (!changed() || matchesDraft(current))) {
       edit.start = current;
       if (edit.box.value !== boxText(current)) {
         const { selectionStart, selectionEnd, selectionDirection } = edit.box;
@@ -158,17 +160,30 @@ function fileSection(key, title, filename, placeholder) {
     edit.help.hidden = !edit.help.textContent;
     edit.error.textContent = invalid || edit.message || "";
     edit.error.hidden = !edit.error.textContent;
-    edit.box.readOnly = edit.saving;
+    edit.box.readOnly = edit.saving || unavailable;
     reportDirty();
   }
   function accept(text, canEdit, at, mark) {
     const next = JSON.stringify([text, canEdit, at, mark]);
-    if (snapshot === next) return;
+    const confirmedDraft = edit?.message === SAVE_FAILED && canEdit && matchesDraft(text);
+    if (confirmedDraft) edit.message = "";
+    if (snapshot === next) {
+      if (confirmedDraft) update();
+      return;
+    }
     snapshot = next;
     current = text;
     editable = canEdit;
     changeTime = at;
     marked = mark;
+    refresh();
+  }
+  function loseAccess() {
+    unavailable = true;
+    editable = false;
+    refresh();
+  }
+  function refresh() {
     if (!edit) { drawRead(); return; }
     if (!editable && !changed() && !edit.composing && !edit.saving) { finish(true); return; }
     if (!editable) edit.message = SAVE_READ_ONLY;
@@ -193,10 +208,10 @@ function fileSection(key, title, filename, placeholder) {
         accept(result.text, result.editable, response.ok ? result.now : changeTime,
           rules && result.text.split("\n").includes(marked?.text) ? marked : undefined);
         if (response.ok) { finish(section.contains(document.activeElement) || document.activeElement === document.body); return; }
-      } else if (response.status === 401) {
+      } else if (response.status === 401 || response.status === 410) {
         edit.expired = true;
         edit.message = SAVE_EXPIRED;
-      } else edit.message = SAVE_FAILED;
+      } else edit.message = response.status === 422 ? SAVE_HIDDEN_LINE : SAVE_FAILED;
     } catch {
       edit.message = SAVE_FAILED;
     } finally {
@@ -205,7 +220,7 @@ function fileSection(key, title, filename, placeholder) {
     }
     read();
   }
-  return { section, accept, dirty: changed, saving: () => !!edit?.saving, show: () => { if (edit) grow(); } };
+  return { section, accept, loseAccess, dirty: changed, saving: () => !!edit?.saving, show: () => { if (edit) grow(); } };
 }
 
 const editors = [

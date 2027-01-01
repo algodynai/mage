@@ -596,6 +596,36 @@ it("opens the Board on a desktop and remembers only an explicit close", async ()
   await fourth.view.findByTitle("Board view");
 });
 
+it("keeps the last panel of a normal chat after a Board opens by default", async () => {
+  const normal = () => mount({ path: "/chat/lead" });
+  const first = await normal();
+  (await first.header().findByRole("button", { name: "Memory" })).click();
+  await first.view.findByRole("region", { name: "Memory" });
+  dispose?.();
+  give(projects(project("Billing tests", board)));
+  const projectChat = await mount({ width: 900 });
+  await projectChat.view.findByTitle("Board view");
+  dispose?.();
+  const last = await normal();
+  await last.header().findByRole("button", { name: "Memory" });
+  fireEvent.keyDown(window, { key: ".", metaKey: true });
+  expect(last.view.getByRole("region", { name: "Memory" })).toBeTruthy();
+});
+
+it("remembers a Board close from the panel shortcut", async () => {
+  give(projects(project("Billing tests", board)));
+  const first = await mount({ width: 900 });
+  await first.view.findByTitle("Board view");
+  fireEvent.keyDown(window, { key: ".", ctrlKey: true });
+  expect(first.view.queryByTitle("Board view")).toBeNull();
+  dispose?.();
+  const last = await mount({ width: 900 });
+  await last.view.findByText(reply.text);
+  await last.header().findByRole("button", { name: "Board" });
+  await later();
+  expect(last.view.queryByTitle("Board view")).toBeNull();
+});
+
 it("keeps the cursor in the message box when the Board opens by default", async () => {
   give(projects(project("Billing tests", board)));
   const feed = Promise.withResolvers<Response>();
@@ -683,6 +713,20 @@ it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone:
     expect(view.getByText("Four areas have no tests.")).toBeTruthy();
     expect(view.queryByText(unavailable)).toBeNull();
   });
+
+it("asks once before a worker log replaces a Board with a draft", async () => {
+  const { view, frame } = await openPanel(places[0]!, { respond: workers(runs(worker)) });
+  post(frame, { type: "mage:project-dirty", dirty: true });
+  const prompt = () => within(document.body).findByRole("alertdialog", { name: "Discard unsaved changes?" });
+  openLog(frame);
+  within(await prompt()).getByRole("button", { name: "Keep editing" }).click();
+  expect(view.getByTitle("Board view")).toBe(frame);
+  expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+  openLog(frame);
+  within(await prompt()).getByRole("button", { name: "Discard" }).click();
+  expect(within(document.body).queryByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeNull();
+  await view.findByRole("complementary", { name: "Worker log" });
+});
 
 it("reads the list again for a run that started after the last read, also while a read runs", async () => {
   let first!: (response: Response) => void;

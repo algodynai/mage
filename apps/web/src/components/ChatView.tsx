@@ -758,7 +758,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const chat = feedChat()?.subagents;
     const found = await chat?.find(run);
     if (!shown()) return;
-    if (found) panels.confirm(() => { if (shown()) chat!.openLog(found); });
+    if (found) chat!.openLog(found);
     else showToast("This log is not available.");
   }
   /** An item page has no panels of the agent. The chat itself still opens these two, so no card has a dead button. */
@@ -1377,7 +1377,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     if (!projectItem() || !address || !panelStorageReady() || historyLoaded()?.scope !== currentSession()) return;
     boardDecided = true;
     if (!projectWelcome() || isPhone() || boardWasClosed(address) || panels.active() || log() || appViews.tabs().length) return;
-    if (canOpenProjectPanel(chatViewRef?.getBoundingClientRect().width ?? 0)) panels.open("item-panel");
+    if (canOpenProjectPanel(chatViewRef?.getBoundingClientRect().width ?? 0)) panels.openAutomatically("item-panel");
   });
   // Opens the queued views from the oldest on, and stops at the first one the conversation does not hold yet:
   // a history response older than a live result drops it until the next response. A view that a history

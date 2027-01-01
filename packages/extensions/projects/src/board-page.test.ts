@@ -23,6 +23,7 @@ function page(data: Partial<BoardData> = {}, name = "") {
   const copy = vi.fn();
   const timers = new Map<number, () => void>();
   window.name = name;
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.stubGlobal("fetch", fetch);
   vi.spyOn(window, "postMessage").mockImplementation(send);
   document.execCommand = copy.mockImplementation(() => {
@@ -41,8 +42,8 @@ function page(data: Partial<BoardData> = {}, name = "") {
   const tab = (name: string) => getByRole<HTMLButtonElement>(body, "tab", { name });
   const file = (name: string) => getByRole<HTMLElement>(body, "region", { name });
   const box = (name: string) => getByRole<HTMLTextAreaElement>(body, "textbox", { name });
-  async function poll(change: Partial<BoardData>) {
-    fetch.mockResolvedValueOnce(Response.json({ ...initial, ...data, ...change }));
+  async function poll(change: Partial<BoardData> | Response) {
+    fetch.mockResolvedValueOnce(change instanceof Response ? change : Response.json({ ...initial, ...data, ...change }));
     timers.get(5000)!();
     await flush();
   }
@@ -142,6 +143,10 @@ it("keeps a failed draft, checks limits without cutting text, and saves against 
   await flush();
   expect(getByText(p.body, "This file changed while you edited. New version:")).toBeTruthy();
   expect(getByText(p.body, "Lead rule")).toBeTruthy();
+  const attempts = p.fetch.mock.calls.length;
+  p.key(rules, "Enter", { metaKey: true });
+  p.key(rules, "Enter", { ctrlKey: true });
+  expect(p.fetch).toHaveBeenCalledTimes(attempts);
   p.fetch.mockResolvedValueOnce(Response.json({ text: "First\nMy rule", editable: true, now }));
   p.button("Save mine").click();
   await flush();
@@ -171,6 +176,90 @@ it("shows the notes count, suppresses equal conflicts, and keeps text when the s
   expect(getByText(p.body, "Not saved. Copy your text, then reload the page.")).toBeTruthy();
   expect(p.button("Save").disabled).toBe(true);
   expect(notes.value).toBe("Keep my text");
+});
+
+it.each(["saved", "failed", "read only"])("does not take focus from chat when the editor action is %s", async (result) => {
+  const p = page({ notes: "Before" });
+  p.button("Edit").click();
+  const notes = p.box("Notes");
+  let respond!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => { respond = resolve; });
+  if (result !== "read only") {
+    p.type(notes, "After");
+    p.fetch.mockReturnValueOnce(response);
+    p.button("Save").click();
+  }
+  notes.blur();
+  vi.mocked(document.hasFocus).mockReturnValue(false);
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  if (result === "read only") await p.poll({ editable: { rules: true, notes: false } });
+  else {
+    respond(result === "saved" ? Response.json({ text: "After", editable: true, now }) : Response.json({}, { status: 500 }));
+    await flush();
+  }
+  expect(focus).not.toHaveBeenCalled();
+});
+
+it("keeps the draft and explains why a line cannot be saved", async () => {
+  const p = page({ rules: ["Before"] });
+  p.button("Edit").click();
+  const rules = p.box("Rules");
+  p.type(rules, "Test the /login page");
+  p.fetch.mockResolvedValueOnce(Response.json({}, { status: 422 }));
+  p.button("Save").click();
+  await flush();
+  expect(getByText(p.body, "Not saved. A line looks like a folder on the server. Change it and save again.")).toBeTruthy();
+  expect(p.box("Rules").value).toBe("Test the /login page");
+  expect(p.button("Save").disabled).toBe(false);
+});
+
+it("keeps both files and the draft without a conflict when the project is no longer available", async () => {
+  const p = page({ rules: ["Before"], notes: "Goal: tests." });
+  p.button("Edit", p.file("Rules")).click();
+  p.type(p.box("Rules"), "Draft");
+  await p.poll({ rules: ["Lead rule"] });
+  expect(getByText(p.body, /This file changed/)).toBeTruthy();
+  await p.poll(Response.json({}, { status: 404 }));
+  expect(getByText(p.body, "This project is not available.")).toBeTruthy();
+  expect(queryByText(p.body, /This file changed/)).toBeNull();
+  expect(p.box("Rules").value).toBe("Draft");
+  expect(p.box("Rules").readOnly).toBe(true);
+  expect(p.button("Save").disabled).toBe(true);
+  expect(getByText(p.file("Notes"), "Goal: tests.")).toBeTruthy();
+  expect(queryByRole(p.file("Notes"), "button", { name: "Edit" })).toBeNull();
+  p.button("Cancel").click();
+  p.button("Discard").click();
+  expect(getByText(p.file("Rules"), "Lead rule")).toBeTruthy();
+  expect(queryByRole(p.file("Rules"), "button", { name: "Edit" })).toBeNull();
+});
+
+it("tells the person to reload when the linked view expires on save", async () => {
+  const p = page({ notes: "Before" });
+  p.button("Edit").click();
+  p.type(p.box("Notes"), "Draft");
+  p.fetch.mockResolvedValueOnce(Response.json({}, { status: 410 }));
+  p.button("Save").click();
+  await flush();
+  expect(getByText(p.body, "Not saved. Copy your text, then reload the page.")).toBeTruthy();
+  expect(p.button("Save").disabled).toBe(true);
+  expect(p.box("Notes").value).toBe("Draft");
+});
+
+it.each(["Draft", " Before "])("clears the save error when a read confirms the draft %j", async (draft) => {
+  const p = page({ rules: ["Before"] });
+  p.button("Edit").click();
+  p.type(p.box("Rules"), draft);
+  p.fetch.mockRejectedValueOnce(new Error("request timed out"));
+  p.button("Save").click();
+  await flush();
+  expect(getByText(p.body, /Not saved/)).toBeTruthy();
+  await p.poll({ rules: [draft.trim()] });
+  expect(queryByText(p.body, /Not saved/)).toBeNull();
+  expect(p.box("Rules").value).toBe(draft);
+  if (draft === "Draft") {
+    expect(p.button("Save").disabled).toBe(true);
+    expect(p.send).toHaveBeenLastCalledWith({ type: "mage:project-dirty", dirty: false }, "*");
+  }
 });
 
 it("keeps the folder above both tabs and copies the path without the linked gateway name", async () => {

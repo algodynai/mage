@@ -383,7 +383,7 @@ async function read() {
       data = undefined;
       drawBoard();
       drawFolder(undefined);
-      editors.forEach((file) => file.accept("", false));
+      editors.forEach((file) => file.loseAccess());
       say("This project is not available.");
     } else if (response.ok) {
       const next = await response.json();

@@ -19,7 +19,7 @@ export type PanelDefinition = {
   back?: () => { label: string; run: () => void } | undefined;
   busy?: () => boolean;
   onOpen?: () => void;
-  /** Runs after an explicit close from the panel or its button. */
+  /** Runs after an explicit close from the panel, its button, or the shortcut. */
   onClose?: () => void;
   /** Keep this panel alongside view tabs in the desktop chat stage. */
   homeTab?: boolean;
@@ -54,13 +54,13 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   const namedTool = () => { const [first, ...rest] = tools(); return first?.named && !rest.length ? first : undefined; };
 
   /** `opened` runs after the panel opens, so it is skipped when the user keeps unsaved changes. */
-  function open(id: string, trigger?: HTMLElement, opened?: () => void) {
+  function open(id: string, trigger?: HTMLElement, opened?: () => void, remember = true) {
     if (busy() || activeId() === id || !panels().some((panel) => panel.id === id)) return;
     discard.request(() => {
       const panel = panels().find((entry) => entry.id === id);
       if (!panel) return;
       opener = trigger ?? opener;
-      if (!panel.quiet) {
+      if (remember && !panel.quiet) {
         lastId = id;
         if (sessionKey) lastUsedPanels.set(sessionKey, id);
       }
@@ -94,7 +94,7 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
     discard.request(dismiss);
   }
   function toggleLast(trigger?: HTMLElement) {
-    if (active()) close();
+    if (active()) closeExplicit();
     else {
       const next = tools().find((panel) => panel.id === lastId) ?? tools()[0];
       if (next) open(next.id, trigger);
@@ -125,6 +125,7 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
       else open(named.id, trigger);
     },
     busy, open, close, back,
+    openAutomatically: (id: string) => open(id, undefined, undefined, false),
     /** Runs `proceed` now, or after the user drops the unsaved changes. */
     confirm: discard.request, toggleLast, dismissOverlayAt, Dialog: discard.Dialog,
     isOpen: (id: string) => active()?.id === id,

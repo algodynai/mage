@@ -393,6 +393,15 @@ it("gives an owner who cannot choose a folder no server path, on the board, in F
     expect((await board(gateway, withFolder.id, "alice")).data).not.toHaveProperty("folder");
     expect((await read(gateway, withFolder.id, folderPage.token)).body).not.toHaveProperty("folder");
     expect((await read(gateway, project.id, own.token)).body).toMatchObject({ editable: { rules: false, notes: true } });
+    for (const key of ["rules", "notes"]) {
+      const blocked = await save(gateway, withFolder.id, folderPage.token, key, "", "  Test the /login page  ");
+      expect(blocked.status).toBe(422);
+      expect(JSON.stringify(blocked.body)).not.toContain("/login");
+    }
+    expect((await read(gateway, withFolder.id, folderPage.token)).body).toMatchObject({
+      rules: [], notes: "", editable: { rules: true, notes: true },
+    });
+    expect((await save(gateway, withFolder.id, folderPage.token, "rules", "", "Test the sign-in page")).status).toBe(200);
     // A write by the Lead can already be in progress when folder access changes.
     const { createProjectStore } = await import("../../../../packages/extensions/projects/src/store.js");
     await createProjectStore(path.join(gateway.home, "extensions", "projects")).setNotes(gateway.accountId("alice"), project.id, realNotes);

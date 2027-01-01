@@ -222,6 +222,7 @@ export function createProjectStore(dir: string) {
       } catch {
         return { status: 400 as const };
       }
+      if (permission.hasHiddenLine(text)) return { status: 422 as const };
       if (text !== current) {
         const target = file === "rules" ? rulesFile(id) : notesFile(id);
         await replaceFile(target, file === "rules" && text ? `${text}\n` : text);
@@ -230,7 +231,7 @@ export function createProjectStore(dir: string) {
           if (newRule && !text.split("\n").includes(newRule.text)) await saveRecord(project);
         }
       }
-      return { status: 200 as const, text: permission.show(text), editable: !permission.hasHiddenLine(text) };
+      return { status: 200 as const, text: permission.show(text), editable: true };
     }),
     /** The key that signs the board tokens. It stays, so an open board continues after a restart. */
     boardKey: () => write(async () => {

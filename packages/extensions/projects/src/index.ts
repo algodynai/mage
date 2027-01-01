@@ -655,6 +655,7 @@ export const projectsExtension: Extension = {
       if (result.status === 404) return c.json({ error: "not_found" }, 404);
       if (result.status === 403) return c.json({ error: "read_only" }, 403);
       if (result.status === 400) return c.json({ error: "invalid_edit" }, 400);
+      if (result.status === 422) return c.json({ error: "hidden_line" }, 422);
       return c.json({ text: result.text, editable: result.editable, now: new Date().toISOString() }, result.status);
     });
   },

@@ -284,6 +284,8 @@ section .open-loops-item.open.page .open-loops-row .open-loops-say { display: bl
 .open-loops-scroll.page { padding-inline: 16px; }
 .open-loops-scroll.page .open-loops-who { align-items: flex-start; gap: 12px; }
 .open-loops-scroll.page .open-loops-who h2 { margin: 0; }
+/* With the keyboard open, the box stops short of the edge, so its line and focus ring show. */
+.open-loops-scroll.page .open-loops-box { scroll-margin-bottom: 8px; }
 .open-loops-scroll.page .open-loops-box .open-loops-picker { top: auto; bottom: 48px; }
 
 .open-loops-loading { display: grid; gap: 8px; padding: 4px 0; }

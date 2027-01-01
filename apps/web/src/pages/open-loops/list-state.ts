@@ -1,3 +1,4 @@
+import type { AnswerValues } from "@mage/shared/types";
 import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { fetchOpenLoopExchange, type ClosedLoop, type OpenLoop, type OpenLoopExchange, type OpenLoopList } from "../../api/open-loops";
 import type { GatewayName } from "../../api/gateway";
@@ -5,13 +6,14 @@ import { markRoomRead } from "../../api/rooms";
 import { impersonationStatus, refetchImpersonationStatus } from "../../components/ImpersonationBanner";
 import { capabilities } from "../../lib/capabilities";
 import { markAgentReadAt } from "../../lib/agent-activity";
+import { renderMarkdownBlocks } from "../../lib/markdown";
 import { refreshRooms } from "../../lib/rooms";
 import { closeItem, closeWord, inClosedThreads, reopenItem, sameThread } from "./close";
 import { createGatewayReads } from "./gateway-reads";
 import { linkLabel, roomOf } from "./linked";
 import { createPlaces } from "./places";
 import { createReadMarks } from "./read-marks";
-import { connect, createDraftFiles, drafts, drop, keepFiles, patch, post, running, seen, setDrafts, threadKey, unsent, type Draft, type Open, type Section } from "./outbox";
+import { connect, createDraftFiles, drafts, drop, forgetChoices, keepFiles, patch, post, running, seen, setDrafts, threadKey, unsent, type Draft, type Open, type Section } from "./outbox";
 import { refuseStop, type Recipient } from "./reply";
 
 /** The message after a close, an undo or a reopen. */
@@ -19,7 +21,9 @@ export type Notice = { text: string; failed?: boolean; undo?: () => void; link?:
 /** A closed row leaves: the items that go, and the row below in the same section. */
 export type Leaving = { ids: string[]; next?: string };
 /** The items that are done with, and the message. A close has an Undo, a reply has none. */
-type Done = { text: string; left: OpenLoop[]; undo?: () => Promise<void> };
+type Done = { text: string; left: OpenLoop[]; undo?: () => Promise<void>; link?: Notice["link"] };
+/** A press on the button of a page: its sentence, and the values of the page. */
+export type Press = { button: string; sentence: string; values: AnswerValues };
 
 /** How long a row shows its word, and then how long it takes to collapse. */
 const confirmMs = 400;
@@ -44,6 +48,18 @@ type Going = Open & {
   draft?: Draft;
 };
 const reason = (error: unknown) => error instanceof Error ? error.message : "";
+
+/** What a second post of an item can change under a page: the question, the page, its reply, the place, the source. */
+const version = ({ text, place, source, href }: OpenLoop, { reply }: OpenLoopExchange) =>
+  JSON.stringify([text, reply?.text, reply?.message, place.kind, place.room?.id, place.thread?.id,
+    source?.url, source?.title, href]);
+
+/**
+ * The gateway gives a room plain text only. A drawn block says that the item left the room after the last list read:
+ * its page must not go to the room.
+ */
+const stale = ({ place }: OpenLoop, { reply }: OpenLoopExchange) => !!place.room && !!reply?.text.includes("openui-lang")
+  && renderMarkdownBlocks(reply.text, { visualFences: true }).some((block) => block.visual);
 
 async function sendMark(item: OpenLoop, mark: number): Promise<boolean> {
   const { agent, place } = item;
@@ -121,6 +137,15 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   /** The last exchange read failed: what the row shows can be old. */
   let exchangeFailed = false;
   let disposed = false;
+  /** The open item of the last list read. A row that shows a block can keep an older one. */
+  let latest: OpenLoop | undefined;
+  /** The newer version of the open item, while the row shows an older one. */
+  const [newer, setNewer] = createSignal<{ item: OpenLoop; data: OpenLoopExchange }>();
+  /** The open row draws a block: the person can have chosen something in it. */
+  const drawn = () => {
+    const row = untrack(open);
+    return !!row && row.item.place.kind !== "memory" && !!untrack(exchange).data?.reply?.text.includes("openui-lang");
+  };
 
   const load = async (item: OpenLoop) => {
     const current = ++request;
@@ -131,7 +156,28 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     try {
       const data = await fetchOpenLoopExchange(item);
       if (current !== request || disposed) return;
+      // The item changed during the read: this exchange is not of the item that the list has now.
+      const listed = latest?.id === item.id ? latest : item;
+      if (version(listed, data) !== version(item, data)) {
+        exchangeStale = true;
+        requestedAt = before;
+        return;
+      }
+      if (stale(item, data)) {
+        // One more list read, which tells the place. A failed one leaves the next timed read.
+        if (!exchangeFailed) void refresh();
+        throw new Error("The list is old");
+      }
       exchangeFailed = false;
+      if (drawn()) {
+        const row = untrack(open)!;
+        const next = latest ?? row.item;
+        if (version(next, data) !== version(row.item, untrack(exchange).data!)) return void setNewer({ item: next, data });
+        batch(() => {
+          setNewer(undefined);
+          setOpen({ ...row, item: next });
+        });
+      }
       seen.set(item.id, data);
       setExchange({ data });
     } catch {
@@ -143,7 +189,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     } finally {
       if (current === request && !disposed) {
         exchangeReading = 0;
-        if (exchangeStale) void load(item);
+        if (exchangeStale) void load(latest?.id === item.id ? latest : item);
       }
     }
   };
@@ -186,8 +232,11 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       const next = row && listed(row);
       if (!next) return;
       const found = next.item;
-      setOpen(next);
-      if (found.status === "waiting" || found.type === "loop") {
+      // A shown block stays until the exchange tells that nothing under it changed.
+      const pinned = drawn();
+      latest = found;
+      if (!pinned) setOpen(next);
+      if (pinned || found.status === "waiting" || found.type === "loop") {
         // A repeated question or posted loop keeps its ID and time: only the exchange tells.
         if (exchangeReading === request) exchangeStale = true;
         else void load(found);
@@ -304,13 +353,18 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     const id = open()?.item.id;
     if (!id || !visible() || !mayMark()) return;
     untrack(() => {
-      const item = waitingItem(id);
+      // With a newer version, the person saw the shown one.
+      const item = waitingItem(id) && (drawn() ? open()!.item : waitingItem(id));
       if (item && takesMarks(item) && !marks.read(item)) void marks.save(item, true).catch(() => {});
     });
   });
 
   onMount(() => {
     onCleanup(connect({
+      answered: (id) => {
+        alreadyPages.add(id);
+        show({ text: alreadyAnswered });
+      },
       sent: (item) => {
         // A list read that runs already can still have the item.
         hide([item]);
@@ -415,9 +469,18 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
 
   const closedElsewhere = (item: OpenLoop) => item.status === "quiet" ? seen.get(item.id) : undefined;
 
+  /** An older version that the row showed goes with its choices. */
+  const leaveVersion = () => {
+    const next = untrack(newer);
+    if (next) forgetChoices(next.item.id);
+    latest = undefined;
+    setNewer(undefined);
+  };
+
   const openRow = (row: Open | undefined) => {
     batch(() => {
       ++request;
+      leaveVersion();
       const kept = row && closedElsewhere(row.item);
       setExchange(kept ? { data: kept } : {});
       setOpen(row);
@@ -456,7 +519,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   };
 
   /** The closed rows leave. Returns what the page needs to place the focus. */
-  const leave = ({ text, left, undo }: Done, item: OpenLoop, section: Section, wasOpen?: Open): Leaving => {
+  const leave = ({ text, left, undo, link }: Done, item: OpenLoop, section: Section, wasOpen?: Open): Leaving => {
     // Without an Undo it is a send: it can still run, and then it keeps the item away.
     const ids = left.map((other) => other.id);
     const before = sectionIds(section);
@@ -485,7 +548,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       setKept((current) => new Map([...current].filter(([id]) => !ids.includes(id))));
       if (row && ids.includes(row.item.id)) openRow(undefined);
     });
-    show({ text, undo: undo && (() => {
+    show({ text, link, undo: undo && (() => {
       setNotice(undefined);
       void undo().then(() => { if (!disposed) restore(); void refresh(); },
         (error) => show({ text: `Couldn’t undo. ${reason(error)}`, failed: true }));
@@ -604,7 +667,10 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       const draft = current.get(item.id);
       const agent = draft && unsent(draft) ? draft.agent : item.agent;
       const files = draft?.files ?? createDraftFiles();
-      return new Map(current).set(item.id, { ...draft, born: draft?.born ?? {}, item, section, agent, text, files });
+      return new Map(current).set(item.id,
+        // Unsent content keeps the place where the person started it.
+        { ...draft, born: draft?.born ?? {}, item, section, agent, text, files,
+          typed: draft && unsent(draft) ? draft.typed : item.place });
     });
   };
 
@@ -633,36 +699,54 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     void refresh();
   };
 
+  /** The items whose press found an answer on the gateway. */
+  const alreadyPages = new Set<string>();
+  const alreadyAnswered = "Already answered in the chat";
+
   /**
    * Sends the draft of an item. The row leaves without a wait for the gateway. Undefined when nothing leaves.
+   * A `press` sends only its sentence, to the agent of the item. The text and the files of the box leave with the row.
    */
-  const send = async (item: OpenLoop): Promise<(() => Leaving) | undefined> => {
+  const send = async (item: OpenLoop, press?: Press): Promise<(() => Leaving) | undefined> => {
+    if (press && !locked(item.id)) type(item, drafts().get(item.id)?.text ?? "");
     const draft = drafts().get(item.id);
-    const text = draft?.text.trim() ?? "";
+    const text = press?.sentence ?? draft?.text.trim() ?? "";
     // A close of the thread takes this item too.
     const thread = threadKey(item);
-    const files = draft?.files.pendingFiles() ?? [];
+    const files = press ? [] : draft?.files.pendingFiles() ?? [];
     if (!draft || (!text && !files.length) || draft.sending || [...going()].some(([id, row]) =>
       id === item.id || (row.close && !!thread && threadKey(row.item) === thread))) return;
     // Here, before the word: such a text shows its error and never "Sent".
     try {
       refuseStop(text);
     } catch (error) {
-      return void patch(item.id, { error: reason(error) });
+      return void patch(item.id, { error: reason(error), button: undefined });
     }
-    const to = draft.to;
-    const agent = to ?? draft.agent;
+    const to = press ? undefined : draft.to;
+    // A private text goes to a room only after one more Send.
+    const room = item.place.room;
+    if (!press && !to && room && draft.typed && !draft.typed.room) {
+      return void patch(item.id, { typed: item.place, button: undefined,
+        error: `This question is now in #${room.name}. Send again to post your text there.` });
+    }
+    const agent = press ? item.agent : to ?? draft.agent;
     // The exchange that the open row shows, unless it can be old.
     const shown = closedElsewhere(item)
-      ?? (open()?.item.id === item.id && !exchangeReading && !exchangeFailed ? exchange().data : undefined);
+      // A shown block always gives its own: a press and a quote go with what the person saw.
+      ?? (open()?.item.id === item.id && (drawn() || (!exchangeReading && !exchangeFailed)) ? exchange().data : undefined);
     const section = sectionFor(item);
     batch(() => {
       const snapshot = { ...draft, sending: true, error: undefined };
       hold(item.id, { ...leavingRow(item, section), phase: "confirm", word: "Sent", draft: snapshot });
-      post({ ...draft, item, section }, { text, files, agent, to, shown });
+      alreadyPages.delete(item.id);
+      post({ ...draft, item, section, button: press?.button }, { text, files, agent, to, shown, values: press?.values });
     });
     if (!await confirm([item.id], "Sent")) return;
-    return () => leave({ text: `Sent to ${agent.name}`, left: [item] }, item, section);
+    // A redirect goes to another chat than that of the item.
+    const link = item.page && !to && item.place.kind !== "none"
+      ? { label: linkLabel(item.place), href: item.href } : undefined;
+    return () => leave(alreadyPages.has(item.id) ? { text: alreadyAnswered, left: [item] }
+      : { text: `Sent to ${agent.name}`, left: [item], link }, item, section);
   };
 
   return {
@@ -731,6 +815,20 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       if (item) openRow({ item, section: open()!.section });
     },
     exchange,
+    /** The open row shows an older version of this item. */
+    updated: (id: string) => newer()?.item.id === id,
+    /** Shows the newer version, with its start values. */
+    update: () => {
+      const next = newer();
+      const row = open();
+      if (!next || !row) return;
+      leaveVersion();
+      // The block of the old version goes first, so the new one starts fresh.
+      setExchange({});
+      setOpen({ ...row, item: next.item });
+      seen.set(next.item.id, next.data);
+      setExchange({ data: next.data });
+    },
     retry: () => {
       const item = open()?.item;
       if (!item) return;
@@ -741,6 +839,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       const closing = open()?.item.id === item.id;
       batch(() => {
         ++request;
+        leaveVersion();
         const kept = closedElsewhere(item);
         setExchange(kept ? { data: kept } : {});
         setOpen(closing ? undefined : { item, section: sectionOf(item) });

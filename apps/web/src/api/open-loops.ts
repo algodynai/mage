@@ -9,6 +9,8 @@ export type OpenLoop = {
   due?: string;
   /** Only on a waiting item. An older linked gateway sends none. */
   read?: boolean;
+  /** Only on a waiting item: its text has a page with a button. */
+  page?: boolean;
   agent: { id: string; name: string; avatar?: string };
   place: {
     kind: "main" | "thread" | "room" | "room-thread" | "none" | "memory";
@@ -39,7 +41,8 @@ export type ClosedLoop = Pick<OpenLoop, "agent" | "place" | "text" | "href" | "s
 
 export type OpenLoopExchange = {
   request?: { author: string; self: boolean; text: string; at: number };
-  reply?: { text: string; at: number };
+  /** `message` is the reply in the chat feed, whose page takes an answer. A posted item has none. */
+  reply?: { text: string; at: number; message?: string };
   mark?: number;
 };
 

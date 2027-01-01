@@ -5302,6 +5302,598 @@ it("brings a far row into view when it is marked unread on a phone", async () =>
   expect(seen.at(-1)).toContain("Question 13?");
 });
 
+/** A page with one control and a button, as an agent draws it. */
+const trashPage = (label = "Empty the Trash") => ["Two old runs are left.", "", "```openui-lang",
+  "root = Stack([hint, empty, go])", "$trash = true", 'hint = Text("Two folders hold work.")',
+  `empty = Toggle("${label}", $trash)`,
+  'go = Button($trash ? "Delete both" : "Keep all", @ToAssistant($trash ? "Empty the Trash." : "Keep the Trash."))',
+  "```"].join("\n");
+const decide = { id: "q_page", type: "question", status: "waiting", read: false, page: true, agent: orla,
+  place: { kind: "thread", thread: { id: "th_9", title: "Cleanup" } }, text: "Can I empty the Trash?",
+  at: monday - min, href: "/chat/orla?thread=th_9" };
+const decideExchange = (text = trashPage(), message: string | undefined = "m_9") => ({
+  request: { author: "You", self: true, text: "Clean up my disk.", at: monday - 2 * min },
+  reply: { text, at: monday - min, ...(message && { message }) }, mark: 4,
+});
+/** The drawn block loads with its first use. */
+const control = (page: ReturnType<typeof start>, name = "Empty the Trash") =>
+  page.findByRole("checkbox", { name }, { timeout: 5_000 }) as Promise<HTMLInputElement>;
+const pressable = (page: ReturnType<typeof start>, name: string) => page.findByRole("button", { name }, { timeout: 5_000 });
+
+it("shows Decide on a question with a page, and opens it with the page in place of the request", async () => {
+  atMonday();
+  items = [decide, ask(2)];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  const button = await page.findByRole("button", { name: "Decide: Can I empty the Trash?" });
+  expect(button.textContent).toBe("Decide");
+  expect(page.queryByRole("button", { name: "Decide: Question 2?" })).toBeNull();
+  fireEvent.click(button);
+  const row = page.getByRole("button", { name: /^Can I empty the Trash\?Orla/ });
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(page.queryByRole("button", { name: /^Decide/ })).toBeNull();
+  expect((await control(page)).checked).toBe(true);
+  expect(page.getByText("Two folders hold work.")).toBeTruthy();
+  expect(page.getByText("Two old runs are left.")).toBeTruthy();
+  expect(page.queryByText("Clean up my disk.")).toBeNull();
+  expect(page.getAllByText("Can I empty the Trash?")).toHaveLength(1);
+  expect(box().placeholder).toBe("Or answer in your own words…");
+  expect(document.activeElement).toBe(row);
+});
+
+const decideRow = (page: ReturnType<typeof start>) => page.getByRole("button", { name: /^Can I empty the Trash\?Orla/ });
+/** Opens the item with a page. Resolves when the page shows. */
+async function openDecide(page: ReturnType<typeof start>) {
+  fireEvent.click(await page.findByRole("button", { name: "Decide: Can I empty the Trash?" }));
+  return control(page);
+}
+
+it("sends a press on the page of a reply as its answer: one message, then the item leaves", async () => {
+  atMonday();
+  items = [decide, ask(2)];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  fireEvent.click(await openDecide(page));
+  // Text in the box is not part of a press.
+  type(box(), "Not this.");
+  const button = await pressable(page, "Keep all");
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await gone(page, /Can I empty the Trash/);
+  expect(changes()).toEqual([
+    { method: "POST", url: "/api/agents/orla/messages", body: {
+      sessionId: "thread:th_9", clientSendId: anyId, message: "Keep the Trash.",
+      answer: { to: { message: "m_9" }, values: { $trash: false } },
+    } },
+    { method: "PUT", url: "/api/me/open-loops/handled", body: { id: "q_page", at: decide.at, handled: true } },
+  ]);
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  expect(link(page, "Open thread")!.getAttribute("href")).toBe("/chat/orla?thread=th_9");
+});
+
+it("says that a page was answered in the chat when the gateway has the answer, and the item leaves", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing([], (url) => url.endsWith("/messages") ? Response.json({
+    error: "This page already has an answer", answered: { button: "go", sentence: "Keep the Trash.", values: {}, at: monday },
+  }, { status: 409 }) : undefined);
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  await waitFor(() => expect(status(page).textContent).toBe("Already answered in the chat"));
+  await gone(page, /Can I empty the Trash/);
+  expect(changes().map(({ url }) => url)).toEqual(["/api/agents/orla/messages", "/api/me/open-loops/handled"]);
+  expect(status(page).textContent).toBe("Already answered in the chat");
+});
+
+it("reopens a closed thread to take the answer of a page", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  let closed = true;
+  closing([], (url) => {
+    if (url.endsWith("/threads/th_9/reopen")) closed = false;
+    return url.endsWith("/messages") && closed ? Response.json({ error: "Thread is closed" }, { status: 409 }) : undefined;
+  });
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  await gone(page, /Can I empty the Trash/);
+  expect(changes().map(({ url }) => url)).toEqual(["/api/agents/orla/messages", "/api/agents/orla/threads/th_9/reopen",
+    "/api/agents/orla/messages", "/api/me/open-loops/handled"]);
+});
+
+it("brings a failed press back with its choices and the error below the button, and a retry sends one message", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  let down = true;
+  closing([], (url) => down && url.endsWith("/messages")
+    ? Response.json({ error: "The gateway is busy." }, { status: 500 }) : undefined);
+  const page = start();
+  fireEvent.click(await openDecide(page));
+  fireEvent.click(await pressable(page, "Keep all"));
+  const failure = await page.findByText("The gateway is busy.", { selector: ".drawn-block [role=alert]" });
+  expect(failure.previousElementSibling!.textContent).toBe("Keep all");
+  expect(decideRow(page).getAttribute("aria-expanded")).toBe("true");
+  expect((await control(page)).checked).toBe(false);
+  expect(page.getAllByRole("alert")).toEqual([failure]);
+
+  // The choices stay when the row closes and opens, and over a page change.
+  fireEvent.click(decideRow(page));
+  expect(decideRow(page).textContent).toContain("Not sent");
+  fireEvent.click(decideRow(page));
+  expect((await control(page)).checked).toBe(false);
+  fireEvent.click(within(page.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: "Chats" }));
+  fireEvent.click(within(page.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: /^Open loops/ }));
+  // A failed row comes back open.
+  await waitFor(() => expect(decideRow(page).getAttribute("aria-expanded")).toBe("true"));
+  expect((await control(page)).checked).toBe(false);
+
+  fireEvent.click(await pressable(page, "Keep all"));
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  await waitFor(async () => {
+    expect(page.getByText("The gateway is busy.", { selector: ".drawn-block [role=alert]" })).toBeTruthy();
+    expect((await control(page)).disabled).toBe(false);
+  });
+  down = false;
+  fireEvent.click(await control(page));
+  fireEvent.click(await pressable(page, "Delete both"));
+  await gone(page, /Can I empty the Trash/);
+  const ids = posts().map(({ body }) => (body as { clientSendId: string }).clientSendId);
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
+it("starts a page with its own values when its source is new", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  fireEvent.click(await openDecide(page));
+  fireEvent.click(decideRow(page));
+  fireEvent.click(decideRow(page));
+  expect((await control(page)).checked).toBe(false);
+  fireEvent.click(decideRow(page));
+  exchanges = { q_page: decideExchange(trashPage("Empty it all")) };
+  fireEvent.click(decideRow(page));
+  expect((await control(page, "Empty it all")).checked).toBe(true);
+});
+
+const postedPage = { ...decide, key: "cleanup", place: { kind: "none" }, href: "/chat/orla" };
+const postedExchange = () => ({ reply: { text: trashPage(), at: monday - min } });
+/** What the page said, as a quote: its words, and no source of the block. */
+function expectPlainQuote(message: string) {
+  expect(message).toContain("> **Orla:** Two old runs are left.");
+  expect(message).toContain("> Two folders hold work.");
+  expect(message).toContain("Empty the Trash");
+  expect(message).not.toMatch(/openui-lang|root =|\$trash/);
+}
+
+it.each([
+  ["without a chat, in a new thread", { kind: "none" }, "/api/agents/orla/threads"],
+  ["with a chat, in that chat", { kind: "main" }, "/api/agents/orla/messages"],
+])("sends a press on a posted page %s, with the sentence and then the page as plain text", async (_name, place, url) => {
+  atMonday();
+  items = [{ ...postedPage, place }];
+  exchanges = { q_page: postedExchange() };
+  closing([], (asked) => asked === "/api/agents/orla/threads" && requests.at(-1)?.method === "POST"
+    ? Response.json({ id: "th_new" }, { status: 201 }) : undefined);
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  await gone(page, /Can I empty the Trash/);
+  const [sent, mark] = changes() as unknown as { url: string; body: { message: string; answer?: unknown; thread?: string } }[];
+  expect(sent!.url).toBe(url);
+  expect(sent!.body.message.startsWith("Empty the Trash.\n\n> ")).toBe(true);
+  expect(sent!.body.message).toContain("Key: cleanup");
+  expect(sent!.body.answer).toBeUndefined();
+  expectPlainQuote(sent!.body.message);
+  expect(mark!.url).toBe("/api/me/open-loops/handled");
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  // A thread that starts now has no link yet.
+  if (place.kind === "none") expect(link(page, "Open chat")).toBeNull();
+  else expect(link(page, "Open chat")!.getAttribute("href")).toBe("/chat/orla");
+});
+
+it("redirects an item with a page with its plain text, not with the block", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  dispatching();
+  const page = start();
+  await openDecide(page);
+  type(box(), "Please take this.");
+  await waitFor(() => expect(picker().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(picker());
+  await waitFor(() => expect(page.getAllByRole("menuitemradio")).toHaveLength(2));
+  press("Escape");
+  pickAgent("Orla", "Bram");
+  expect(box("Bram").placeholder).toBe("Tell Bram what to do");
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await gone(page, /Can I empty the Trash/);
+  const [sent] = threadPosts();
+  expect(sent!.url).toBe("/api/agents/bram/threads");
+  expectPlainQuote((sent!.body as { message: string }).message);
+});
+
+const movedToRoom = { ...decide, text: "Can I empty it all?", at: monday, href: "/rooms/orchard?thread=th_1",
+  place: { kind: "room-thread", room: { id: "orchard", name: "Orchard" }, thread: { id: "th_1", title: "Crate sizes" } } };
+const exchangeReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/exchange?id=")).length;
+/** The agent posts again under the same key, and the page reads it. */
+// A room gets plain text only.
+async function postAgain(item: object = movedToRoom, next: object = { reply: { text: "Empty it all?", at: monday } }) {
+  items = [item];
+  exchanges = { q_page: next };
+  const before = exchangeReads();
+  listRead();
+  await waitFor(() => expect(exchangeReads()).toBeGreaterThan(before));
+}
+const updated = (page: ReturnType<typeof start>) => page.queryByRole("button", { name: "Updated, reopen" });
+
+it("keeps the shown question, page, place and choices when the agent posts again, and answers the old one", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  fireEvent.click(await openDecide(page));
+  await postAgain();
+  await waitFor(() => expect(updated(page)).toBeTruthy());
+  expect(page.getByText("Can I empty the Trash?")).toBeTruthy();
+  expect(page.queryByText("Can I empty it all?")).toBeNull();
+  expect((await control(page)).checked).toBe(false);
+  expect(link(page, "Open thread")!.getAttribute("href")).toBe("/chat/orla?thread=th_9");
+  fireEvent.click(await pressable(page, "Keep all"));
+  await gone(page, /Can I empty/);
+  expect(posts()).toEqual([{ method: "POST", url: "/api/agents/orla/messages", body: {
+    sessionId: "thread:th_9", clientSendId: anyId, message: "Keep the Trash.",
+    answer: { to: { message: "m_9" }, values: { $trash: false } },
+  } }]);
+});
+
+it("sends a typed reply to the shown private chat after a second post moved the item to a room", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  await openDecide(page);
+  await postAgain();
+  type(box(), "Leave it.");
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await gone(page, /Can I empty/);
+  expect(changes()[0]).toEqual({ method: "POST", url: "/api/agents/orla/messages",
+    body: { sessionId: "thread:th_9", clientSendId: anyId, message: "Leave it." } });
+});
+
+it.each([
+  ["the line above the page", (page: ReturnType<typeof start>) => fireEvent.click(updated(page)!)],
+  ["a close and an open of the row", (page: ReturnType<typeof start>) => {
+    fireEvent.click(decideRow(page));
+    fireEvent.click(page.getByRole("button", { name: /^Can I empty it all\?Orla/ }));
+  }],
+])("shows the new version with its start values after %s", async (_name, reopenItem) => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  fireEvent.click(await openDecide(page));
+  await postAgain({ ...decide, text: "Can I empty it all?" }, decideExchange(trashPage("Empty it all"), "m_10"));
+  await waitFor(() => expect(updated(page)).toBeTruthy());
+  reopenItem(page);
+  expect((await control(page, "Empty it all")).checked).toBe(true);
+  expect(page.getByText("Can I empty it all?")).toBeTruthy();
+  expect(updated(page)).toBeNull();
+});
+
+it("draws a page in New replies, with no Decide, and takes its answer", async () => {
+  atMonday();
+  items = [{ ...decide, id: "i-page", type: "reply", status: "new", page: undefined, place: { kind: "main" } }];
+  exchanges = { "i-page": decideExchange() };
+  closing();
+  const page = start();
+  const opener = await page.findByRole("button", { name: /^Can I empty the Trash\?/ });
+  expect(page.queryByRole("button", { name: /^Decide/ })).toBeNull();
+  fireEvent.click(opener);
+  await control(page);
+  // Without a page flag, the item keeps the layout of today.
+  expect(page.getByText("Clean up my disk.")).toBeTruthy();
+  fireEvent.click(await pressable(page, "Delete both"));
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  expect((posts()[0]!.body as { answer: unknown }).answer).toEqual({ to: { message: "m_9" }, values: { $trash: true } });
+});
+
+it("shows the page with its controls and its button off in an impersonated session", async () => {
+  atMonday();
+  impersonating = true;
+  multiUser = true;
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Decide: Can I empty the Trash?" }));
+  expect((await control(page)).disabled).toBe(true);
+  const button = await pressable(page, "Delete both");
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+});
+
+it("shows the fallback, the question and the reply box for a broken page, and takes a typed answer", async () => {
+  atMonday();
+  items = [{ ...decide, page: undefined }];
+  exchanges = { q_page: decideExchange('Pick one.\n\n```openui-lang\nroot = Stack([go]\ngo = Button("Go\n```') };
+  closing();
+  const page = start();
+  const opener = await page.findByRole("button", { name: /^Can I empty the Trash\?/ });
+  expect(page.queryByRole("button", { name: /^Decide/ })).toBeNull();
+  fireEvent.click(opener);
+  await page.findByText("This visual could not be drawn.", {}, { timeout: 5_000 });
+  expect(root.textContent).not.toContain("openui-lang");
+  expect(root.textContent).not.toContain("root = Stack");
+  expect(page.getAllByText("Can I empty the Trash?").length).toBeGreaterThan(0);
+  type(box(), "The second one.");
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await gone(page, /Can I empty/);
+  expect((posts()[0]!.body as { message: string }).message).toBe("The second one.");
+});
+
+it("keeps the reply box of an item with a page below the page at phone width, not in the dock", async () => {
+  onPhone();
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Decide: Can I empty the Trash?" }));
+  const dialog = page.getByRole("dialog");
+  await control(page);
+  const scroll = dialog.querySelector(".open-loops-scroll")!;
+  expect(scroll.contains(box())).toBe(true);
+  expect(within(scroll as HTMLElement).getByRole("heading", { name: "Can I empty the Trash?" })).toBeTruthy();
+  expect(page.queryByText("Clean up my disk.")).toBeNull();
+  expect(document.activeElement).toBe(page.getByRole("button", { name: "Back to the list" }));
+  // The box is after the page and before the links, so nothing covers the button.
+  const button = await pressable(page, "Delete both");
+  expect(button.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(box().compareDocumentPosition(link(page, "Open thread")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(button);
+  await gone(page, /Can I empty/);
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  expect(link(page, "Open thread")!.getAttribute("href")).toBe("/chat/orla?thread=th_9");
+});
+
+it.each([
+  ["a page of a reply", decide, decideExchange, { sessionId: "thread:th_9", clientSendId: anyId,
+    message: "Empty the Trash.", answer: { to: { message: "m_9" }, values: { $trash: true } } }],
+  ["a posted page", { ...postedPage, place: { kind: "main" } }, postedExchange, { sessionId: "durable-main",
+    clientSendId: anyId, message: expect.stringMatching(/^Empty the Trash\.\n\n> \*\*Grug:\*\* Two old runs/) }],
+])("takes the answer of %s of a linked gateway there", async (_name, local, exchanged, body) => {
+  atMonday();
+  items = [];
+  linked([fromLab({ ...local, id: "q_page@homelab", agent: grug, href: "/chat/grug%40homelab" })]);
+  exchanges = { "homelab/q_page": exchanged() };
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  // Read marks are not part of the answer.
+  const answers = () => outgoing.filter(({ url }) => /\/(messages|handled)$/.test(url));
+  await waitFor(() => expect(answers()).toHaveLength(2));
+  expect(answers()).toEqual([
+    { method: "POST", url: "/api/agents/grug%40homelab/messages", body },
+    { method: "PUT", url: `${lab}/api/me/open-loops/handled`,
+      body: { id: "q_page", at: local.at, handled: true } },
+  ]);
+});
+
+it("says where a typed reply to an item with a page went", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  await openDecide(page);
+  type(box(), "Later.");
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+  expect(link(page, "Open thread")!.getAttribute("href")).toBe("/chat/orla?thread=th_9");
+});
+
+const staleRoom = { ...postedPage, page: undefined, href: "/rooms/orchard",
+  place: { kind: "room", room: { id: "orchard", name: "Orchard" } } };
+
+it("draws no page in a row that the list still places in a room, so no private page goes there", async () => {
+  atMonday();
+  items = [staleRoom];
+  // The agent posted again in private: the gateway sends source only where a page is allowed.
+  exchanges = { q_page: postedExchange() };
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Can I empty the Trash\?/ }));
+  await page.findByText(/Couldn’t load this exchange/);
+  expect(page.queryByRole("checkbox")).toBeNull();
+  expect(page.queryByRole("button", { name: "Delete both" })).toBeNull();
+  items = [postedPage];
+  listRead();
+  expect((await control(page)).checked).toBe(true);
+});
+
+it("asks once more before a text that was typed in private goes to a room", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing();
+  const page = start();
+  await openDecide(page);
+  type(box(), "My bank code is in the Trash.");
+  await postAgain(movedToRoom, { reply: { text: "Rooms show text.", at: monday } });
+  await waitFor(() => expect(updated(page)).toBeTruthy());
+  fireEvent.click(updated(page)!);
+  await page.findByText("Rooms show text.");
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await page.findByText("This question is now in #Orchard. Send again to post your text there.");
+  expect(changes()).toEqual([]);
+  expect(box().value).toBe("My bank code is in the Trash.");
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(changes()[0]?.url).toBe("/api/rooms/orchard/threads/th_1/messages"));
+});
+
+it("keeps the shown source and links when a second post changes only the source", async () => {
+  atMonday();
+  const source = { url: "https://example.test/one", title: "Plan one" };
+  items = [{ ...postedPage, source }];
+  exchanges = { q_page: postedExchange() };
+  closing();
+  const page = start();
+  await openDecide(page);
+  await postAgain({ ...postedPage, source: { url: "https://example.test/two", title: "Plan two" } }, postedExchange());
+  await waitFor(() => expect(updated(page)).toBeTruthy());
+  expect(link(page, "Open Plan one")!.getAttribute("href")).toBe("https://example.test/one");
+  expect(link(page, "Open Plan two")).toBeNull();
+});
+
+it("uses a new send ID when only the values of a press change", async () => {
+  atMonday();
+  const text = ['```openui-lang', 'root = Stack([t, go])', '$big = false', 't = Toggle("All beds", $big)',
+    'go = Button("Water")', '```'].join("\n");
+  items = [decide];
+  exchanges = { q_page: decideExchange(text) };
+  closing([], (url) => url.endsWith("/messages") ? Response.json({ error: "Busy." }, { status: 500 }) : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Decide: Can I empty the Trash?" }));
+  await control(page, "All beds");
+  const pressAndWait = async (count: number) => {
+    fireEvent.click(await pressable(page, "Water"));
+    await waitFor(() => expect(posts()).toHaveLength(count));
+    await waitFor(async () => expect((await control(page, "All beds")).disabled).toBe(false));
+  };
+  await pressAndWait(1);
+  await pressAndWait(2);
+  fireEvent.click(await control(page, "All beds"));
+  await pressAndWait(3);
+  const ids = posts().map(({ body }) => (body as { clientSendId: string }).clientSendId);
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).not.toBe(ids[1]);
+});
+
+it("presses a posted page to its private chat after a second post moved it to a room", async () => {
+  atMonday();
+  items = [{ ...postedPage, place: { kind: "main" } }];
+  exchanges = { q_page: postedExchange() };
+  closing();
+  const page = start();
+  await openDecide(page);
+  await postAgain({ ...staleRoom, text: "Can I empty it all?" }, { reply: { text: "Rooms show text.", at: monday } });
+  await waitFor(() => expect(updated(page)).toBeTruthy());
+  fireEvent.click(await pressable(page, "Delete both"));
+  await gone(page, /Can I empty/);
+  expect(changes()[0]!.url).toBe("/api/agents/orla/messages");
+  expect((changes()[0]!.body as { message: string }).message).toContain("> **Orla:** Two old runs are left.");
+  expect(changes().filter(({ url }) => url.startsWith("/api/rooms/"))).toEqual([]);
+});
+
+/** Holds the next exchange read, until the test gives its answer. */
+function heldExchange() {
+  let hold = false;
+  let answer!: (body: object) => void;
+  const held = new Promise<Response>((resolve) => { answer = (body) => resolve(Response.json(body)); });
+  closing([], (url) => {
+    if (!hold || !url.includes("/exchange?")) return undefined;
+    hold = false;
+    return held;
+  });
+  return { next: () => { hold = true; }, answer };
+}
+const privatePosted = { ...postedPage, place: { kind: "main" } };
+const roomPosted = { ...staleRoom, text: "Can I empty it all?" };
+const roomText = { reply: { text: "Rooms show text.", at: monday } };
+
+it.each([
+  ["the first read of the row", false],
+  ["a read under a shown page", true],
+])("drops a private page that arrives after the item moved to a room, in %s", async (_name, shown) => {
+  atMonday();
+  items = [privatePosted];
+  exchanges = { q_page: postedExchange() };
+  const read = heldExchange();
+  const page = start();
+  const opener = await page.findByRole("button", { name: "Decide: Can I empty the Trash?" });
+  if (shown) {
+    fireEvent.click(opener);
+    await control(page);
+    read.next();
+    listRead();
+  } else {
+    read.next();
+    fireEvent.click(opener);
+  }
+  const before = exchangeReads();
+  await waitFor(() => expect(exchangeReads()).toBeGreaterThanOrEqual(shown ? before + 1 : 1));
+  items = [roomPosted];
+  exchanges = { q_page: roomText };
+  // The list read starts a moment after the nudge.
+  const listReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/me/open-loops").length;
+  const lists = listReads();
+  listRead();
+  await waitFor(() => expect(listReads()).toBeGreaterThan(lists));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  read.answer({ reply: { text: trashPage("Private choice"), at: monday } });
+  if (shown) {
+    await waitFor(() => expect(updated(page)).toBeTruthy(), { timeout: 3_000 });
+    fireEvent.click(updated(page)!);
+  }
+  await page.findByText("Rooms show text.");
+  expect(page.queryByRole("checkbox", { name: "Private choice" })).toBeNull();
+});
+
+it.each([
+  ["a file", (page: ReturnType<typeof start>) => fireEvent.change(page.getByLabelText("Choose attachments"),
+    { target: { files: [new File(["x"], "note.txt", { type: "text/plain" })] } })],
+  ["another agent and back", () => { pickAgent("Orla in #Orchard", "Bram"); pickAgent("Bram", "Orla"); }],
+])("still asks once more for a private text after %s in a room", async (_name, change) => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  dispatching();
+  const page = start();
+  await openDecide(page);
+  type(box(), "Private words.");
+  await postAgain();
+  await waitFor(() => expect(updated(page)).toBeTruthy());
+  fireEvent.click(updated(page)!);
+  await page.findByText("Empty it all?", { selector: ".open-loops-reply p" });
+  await waitFor(() => expect(picker("Orla in #Orchard").hasAttribute("disabled")).toBe(false));
+  change(page);
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await page.findByText("This question is now in #Orchard. Send again to post your text there.");
+  expect(posts()).toEqual([]);
+});
+
+it("shows the room warning also after a failed press", async () => {
+  atMonday();
+  items = [decide];
+  exchanges = { q_page: decideExchange() };
+  closing([], (url) => url.endsWith("/messages") ? Response.json({ error: "Busy." }, { status: 500 }) : undefined);
+  const page = start();
+  await openDecide(page);
+  type(box(), "Private words.");
+  fireEvent.click(await pressable(page, "Delete both"));
+  await page.findByText("Busy.", { selector: ".drawn-block [role=alert]" });
+  await waitFor(() => expect(box().readOnly).toBe(false));
+  await postAgain();
+  await waitFor(() => expect(updated(page)).toBeTruthy());
+  fireEvent.click(updated(page)!);
+  await page.findByText("Empty it all?", { selector: ".open-loops-reply p" });
+  // The head follows with the next list read.
+  await page.findByText("Can I empty it all?", {}, { timeout: 3_000 });
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await page.findByText("This question is now in #Orchard. Send again to post your text there.");
+});
+
 // Last: it turns continuous sessions off.
 it("is not available without continuous sessions", async () => {
   durable = false;

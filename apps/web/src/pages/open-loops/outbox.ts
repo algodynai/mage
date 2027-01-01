@@ -1,8 +1,9 @@
+import type { AnswerValues } from "@mage/shared/types";
 import { batch, createEffect, createRoot, createSignal } from "solid-js";
 import { setOpenLoopHandled, type OpenLoop, type OpenLoopExchange } from "../../api/open-loops";
 import { createChatAttachmentRuntime, type PendingFile } from "../../lib/chat-runtime";
 import { showToast } from "../../lib/toast";
-import { attempt, sendRedirect, sendReply, type Recipient, type Sending } from "./reply";
+import { attempt, sendPageAnswer, sendRedirect, sendReply, type Recipient, type Sending } from "./reply";
 
 /**
  * The drafts of the rows, and their sends. They live outside the page, so a send that runs and one that failed
@@ -21,10 +22,14 @@ export type Draft = Open & Sending & {
   born: object;
   /** The agent of the row when the text started. A room row can change its agent while the user types. */
   agent: OpenLoop["agent"];
+  /** Where the item was when the person last typed. */
+  typed?: OpenLoop["place"];
   /** Another agent than that of the item: the send starts a new thread with it. */
   to?: Recipient;
   /** A send of it failed: it stays when the page goes. */
   failed?: boolean;
+  /** The send is a press on this button of the page. Its error shows below that button. */
+  button?: string;
 };
 
 /** A draft with something to send. Unsent files count as unsent text. */
@@ -38,6 +43,8 @@ type Page = {
   /** Also the handled mark ended: the item is done. */
   sent: (item: OpenLoop) => void;
   failed: (id: string, agent: OpenLoop["agent"], why: string) => void;
+  /** The page of a reply has an answer already: the press sent no message. */
+  answered: (id: string) => void;
 };
 
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, Draft>>(new Map());
@@ -79,7 +86,9 @@ export function connect(next: Page) {
   return () => {
     page = undefined;
     setDrafts((current) => new Map([...current].filter(([, draft]) =>
-      draft.sending || (draft.failed && unsent(draft)))));
+      draft.sending || (draft.failed && (unsent(draft) || draft.button !== undefined)))));
+    // As the drafts: only a send that runs or failed keeps them.
+    for (const id of choices.keys()) if (!drafts().has(id)) choices.delete(id);
   };
 }
 
@@ -93,7 +102,20 @@ export const running = (match: (item: OpenLoop) => boolean) =>
  */
 export const seen = new Map<string, OpenLoopExchange>();
 
+/** What the person chose and opened in the page of an item. It is of one source: a new source has its own. */
+type Choices = { source: string; values: Map<string, unknown>; disclosures: Map<string, boolean> };
+const choices = new Map<string, Choices>();
+
+export function choicesOf(id: string, source: string): Choices {
+  let kept = choices.get(id);
+  if (kept?.source !== source) choices.set(id, kept = { source, values: new Map(), disclosures: new Map() });
+  return kept;
+}
+
+export const forgetChoices = (id: string) => choices.delete(id);
+
 export function forgetOutbox() {
+  choices.clear();
   seen.clear();
   setDrafts(new Map());
   runs.clear();
@@ -107,6 +129,8 @@ type Post = {
   to?: Recipient;
   /** The exchange that the open row shows. Without one, a quote reads it first. */
   shown?: OpenLoopExchange;
+  /** The values of the page, when the message is a press on its button. */
+  values?: AnswerValues;
 };
 
 /** Sends one draft, and then marks the item handled. It goes on also when the page goes. */
@@ -117,20 +141,24 @@ export function post(draft: Draft, message: Post) {
   void done.finally(() => { if (runs.get(item.id)?.done === done) runs.delete(item.id); });
 }
 
-async function deliver(draft: Draft, { text, files, agent, to, shown }: Post): Promise<boolean> {
+async function deliver(draft: Draft, { text, files, agent, to, shown, values }: Post): Promise<boolean> {
   const { item } = draft;
   setDrafts((current) => new Map(current).set(item.id, { ...draft, failed: false }));
   // The new thread of a posted item without a chat. A redirect has none: its thread is of another agent.
   let started: string | undefined;
   let why = "";
+  let answered = false;
+  // A posted item has no reply to answer: its press goes out as a typed reply.
+  const answers = values && shown?.reply?.message;
   const sent = await attempt(draft, (change) => {
     why = change.error ?? "";
     patch(item.id, change);
   }, agent.id, text, (id) => {
     if (to) return sendRedirect({ ...item, agent: draft.agent }, to, text, id, shown, files);
     if (item.place.kind === "none") started = id;
+    if (answers) return sendPageAnswer(item, text, id, answers, values).then((had) => { answered = had; });
     return sendReply({ ...item, agent }, text, id, shown, files);
-  }, files.map((file) => file.id));
+  }, values ? [JSON.stringify(values)] : files.map((file) => file.id));
   if (!sent) {
     patch(item.id, { failed: true });
     if (page) page.failed(item.id, agent, why);
@@ -143,7 +171,9 @@ async function deliver(draft: Draft, { text, files, agent, to, shown }: Post): P
   const handled = to || (item.place.kind === "memory" ? item.status === "waiting" : item.type !== "thread");
   const reply = !to && item.place.kind === "memory" ? true : undefined;
   if (handled) await setOpenLoopHandled(item, true, started, reply).catch(() => {});
+  forgetChoices(item.id);
   batch(() => {
+    if (answered) page?.answered(item.id);
     page?.sent(item);
     drop([item.id]);
   });

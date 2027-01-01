@@ -2,7 +2,7 @@ import { createEffect, createMemo, on, onCleanup, onMount, Show, type JSX } from
 import type { OpenLoop } from "../../api/open-loops";
 import { Icon } from "../../components/ui/Icon";
 import type { createAgents } from "./agents";
-import type { createOpenLoops } from "./list-state";
+import type { createOpenLoops, Press } from "./list-state";
 import { Avatar, Composer, Exchange, Links, MarkUnread, Place, span, stored } from "./parts";
 
 /**
@@ -16,7 +16,7 @@ export function FullItem(props: {
   message: JSX.Element;
   onBack: () => void;
   onClose: (item: OpenLoop) => void;
-  onSend: (item: OpenLoop) => void;
+  onSend: (item: OpenLoop, press?: Press) => void;
   onUnread: (item: OpenLoop) => void;
 }) {
   let dialog!: HTMLDialogElement;
@@ -39,6 +39,8 @@ export function FullItem(props: {
   const fit = () => {
     dialog.style.top = `${viewport!.offsetTop}px`;
     dialog.style.height = `${viewport!.height}px`;
+    // The box of an item with a page scrolls with the page, so the keyboard can cover it.
+    document.activeElement?.closest(".open-loops-scroll .open-loops-box")?.scrollIntoView?.({ block: "nearest" });
   };
   onMount(() => {
     if (dialog.showModal) dialog.showModal();
@@ -64,12 +66,17 @@ export function FullItem(props: {
 
   const word = () => props.state.going(item().id)?.word;
   const place = () => item().place.kind;
+  const page = () => !!item().page;
   const when = () => {
     const { at } = item();
     if (at === undefined) return "";
     const past = span(at, props.state.now());
     return past ? `${past} ago` : "just now";
   };
+
+  const composer = () => <Composer state={props.state} agents={props.agents} item={item()}
+    onSend={() => props.onSend(item())}
+    onEscape={() => props.onBack()} />;
 
   return <dialog ref={dialog} class="open-loops-full" role="dialog" aria-modal="true" aria-label={item().text}
     onCancel={(event) => event.preventDefault()}
@@ -103,10 +110,15 @@ export function FullItem(props: {
         {word() ?? props.state.closeWord(item())}
       </button>
     </div>
-    <div class="open-loops-scroll" ref={scroller}>
+    <div class="open-loops-scroll" classList={{ page: page() }} ref={scroller}>
       <div class="open-loops-who">
-        <Avatar agent={item().agent} size={36} />
+        <Avatar agent={item().agent} size={page() ? 28 : 36} />
         <div>
+          {/* The question of a page is its title: the page is below it. */}
+          <Show when={!page()} fallback={<>
+            <h2>{item().text}</h2>
+            <Place item={item()} name={item().agent.name} />
+          </>}>
           <b>{item().agent.name}</b>
           <Show when={place() !== "memory"} fallback={
             <p class="open-loops-meta">From memory, {stored(item(), props.state.now())}</p>
@@ -116,20 +128,20 @@ export function FullItem(props: {
               <span>{when()}</span>
             </p>
           </Show>
+          </Show>
         </div>
       </div>
-      <Show when={item().type === "loop"}><h2>{item().text}</h2></Show>
+      <Show when={item().type === "loop" && !page()}><h2>{item().text}</h2></Show>
       {/* A new item gets a new exchange, so no text of the last one stays. */}
-      <Show when={item().id} keyed>{(_id) => <Exchange state={props.state} item={item()} />}</Show>
+      <Show when={item().id} keyed>{(_id) => <Exchange state={props.state} item={item()} onPress={(press) => props.onSend(item(), press)} />}</Show>
+      <Show when={page()}>{composer()}</Show>
       <Links item={item()}>
         <MarkUnread state={props.state} id={item().id} onClick={() => props.onUnread(item())} />
       </Links>
     </div>
     <div class="open-loops-dock">
       {props.message}
-      <Composer state={props.state} agents={props.agents} item={item()}
-        onSend={() => props.onSend(item())}
-        onEscape={() => props.onBack()} />
+      <Show when={!page()}>{composer()}</Show>
     </div>
   </dialog>;
 }

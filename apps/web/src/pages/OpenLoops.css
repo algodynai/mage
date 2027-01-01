@@ -100,7 +100,11 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-item.read .open-loops-
 .open-loops-markdown th, .open-loops-markdown td { padding: 4px 8px; border: 1px solid var(--line-control); }
 .open-loops-markdown img { max-width: 100%; }
 .open-loops-markdown a { color: var(--accent-ink); }
+.open-loops .open-loops-updated { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 4px 10px; border: 0; border-radius: var(--r-full); background: var(--accent-wash); color: var(--accent-ink); font: 500 13px/18px var(--font); }
 .open-loops-reply { max-width: 64ch; font: 400 15px/23px var(--font); text-wrap: pretty; }
+/* A drawn block is as wide as the reply box. The words around it keep their measure. */
+.open-loops-reply:has(> .message-visual) { max-width: none; }
+.open-loops-reply:has(> .message-visual) > :not(.message-visual) { max-width: 64ch; }
 .open-loops-question { margin-top: 10px; font-weight: 500; font-size: 15px; }
 .open-loops-box { position: relative; margin-top: 14px; padding: 10px 8px 8px 12px; border-radius: 12px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-control); }
 .open-loops-box:focus-within { box-shadow: 0 0 0 1px var(--line-control), 0 0 0 3px color-mix(in oklch, var(--accent) 35%, transparent); }
@@ -180,6 +184,17 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-item.read .open-loops-
 .open-loops-skeleton i { display: block; height: 12px; border-radius: 4px; background: var(--field); }
 .open-loops-skeleton i:first-child { flex: none; width: 28px; height: 28px; margin-left: 28px; border-radius: 50%; }
 
+/* Decide, at the right end of the line of the place. The unread dot moves to the line of the time. */
+.open-loops .open-loops-decide { position: absolute; right: 12px; bottom: 9px; height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-control); font: 500 13px/18px var(--font); }
+.open-loops .open-loops-decide:hover { background: var(--selected); }
+/* A question of one line: Decide stays clear of the time. */
+.open-loops-item.decide .open-loops-say { min-height: 31px; }
+.open-loops-item.decide .open-loops-place { padding-right: 76px; }
+.open-loops-item.decide:not(.read) .open-loops-when, .open-loops-item.decide .open-loops-entry:hover .open-loops-when { padding-right: 16px; }
+.open-loops .open-loops-item.decide .open-loops-mark { top: 6px; right: 2px; }
+/* The head of an item with a page has its whole question, in the text color also when it is read. */
+section .open-loops-item.open.page .open-loops-row .open-loops-say { display: block; overflow: visible; color: var(--ink); font-weight: 600; }
+
 @media (max-width: 768px) {
   /* 4px plus the 12px of each row: text starts 16px from the screen edge. */
   .open-loops-column { padding: 0 4px 72px; }
@@ -201,6 +216,12 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-item.read .open-loops-
   /* A 44px touch area, with the dot still under the time. */
   .open-loops .open-loops-mark { top: 22px; right: 0; width: 44px; height: 44px; justify-items: end; padding-right: 12px; }
   .open-loops .open-loops-mark:hover:not(:disabled) { background: none; }
+  /* Below the place line, under the question. The dot keeps its place. */
+  .open-loops .open-loops-decide { position: static; grid-column: 2; justify-self: start; height: 44px; margin: -4px 0 12px 38px; padding: 0 20px; }
+  .open-loops-item.decide .open-loops-say { min-height: 0; }
+  .open-loops-item.decide .open-loops-place { padding-right: 0; }
+  .open-loops-item.decide:not(.read) .open-loops-when, .open-loops-item.decide .open-loops-entry:hover .open-loops-when { padding-right: 0; }
+  .open-loops .open-loops-item.decide .open-loops-mark { top: 22px; right: 0; }
   .open-loops-detail { padding-left: 86px; }
   /* At the top, as in the mockup: a thumb does not cover it. */
   .open-loops-message { top: 60px; bottom: auto; }
@@ -258,6 +279,12 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-item.read .open-loops-
 .open-loops-dock .open-loops-box .open-loops-picker { top: auto; bottom: 48px; }
 /* Above the box, not on it. */
 .open-loops-dock .open-loops-message { position: absolute; top: auto; bottom: calc(100% + 14px); }
+
+/* An item with a page: the question is its title, and the box is in the scroll area, below the page. */
+.open-loops-scroll.page { padding-inline: 16px; }
+.open-loops-scroll.page .open-loops-who { align-items: flex-start; gap: 12px; }
+.open-loops-scroll.page .open-loops-who h2 { margin: 0; }
+.open-loops-scroll.page .open-loops-box .open-loops-picker { top: auto; bottom: 48px; }
 
 .open-loops-loading { display: grid; gap: 8px; padding: 4px 0; }
 .open-loops-loading i { display: block; width: 70%; height: 12px; border-radius: 4px; background: var(--field); }

@@ -7,7 +7,7 @@ import { impersonationStatus } from "../components/ImpersonationBanner";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Icon } from "../components/ui/Icon";
 import { Button } from "../components/ui/Button";
-import { collapseMs, createOpenLoops } from "./open-loops/list-state";
+import { collapseMs, createOpenLoops, type Press } from "./open-loops/list-state";
 import { createKeys } from "./open-loops/keys";
 import { createAgents } from "./open-loops/agents";
 import { createNewTask } from "./open-loops/new-task";
@@ -190,7 +190,7 @@ function Page() {
       <Show when={full()} fallback={message()}>
         <FullItem state={state} agents={agents} message={message()} onBack={() => goBack(state, page)}
           onClose={(item) => void close(state, item, page)}
-          onSend={(item) => void reply(state, item, page)}
+          onSend={(item, press) => void reply(state, item, page, press)}
           onUnread={(item) => toggleRead(state, item.id, page)} />
       </Show>
       <div class="open-loops-column">
@@ -250,7 +250,7 @@ function Page() {
 function Detail(props: { state: State; agents: Agents; item: OpenLoop }) {
   const page = () => document.querySelector<HTMLElement>(".open-loops")!;
   return <div class="open-loops-detail">
-    <Exchange state={props.state} item={props.item} />
+    <Exchange state={props.state} item={props.item} onPress={(press) => void reply(props.state, props.item, page(), press)} />
     <Composer state={props.state} agents={props.agents} item={props.item}
       onEscape={() => {
         const row = entry(page(), props.item.id)!.querySelector<HTMLButtonElement>(".open-loops-row")!;
@@ -299,6 +299,8 @@ const phone = () => window.matchMedia("(max-width: 768px)").matches;
 function focusOpen(page: Element, id: string) {
   const row = entry(page, id);
   const target = impersonationStatus()?.active
+    // The box of a page is below the page: the row keeps the focus.
+    || row?.classList.contains("page")
     ? row?.querySelector<HTMLElement>(".open-loops-row") : row?.querySelector<HTMLElement>("textarea");
   target?.focus({ preventScroll: true });
   row?.scrollIntoView?.({ block: "nearest" });
@@ -333,9 +335,9 @@ const entry = (page: Element, id: string) =>
 const close = async (state: State, item: OpenLoop, page: HTMLElement) =>
   leaveRow(state, await state.close(item), item, page);
 
-/** Send the draft of one item. */
-const reply = async (state: State, item: OpenLoop, page: HTMLElement) =>
-  leaveRow(state, await state.send(item), item, page);
+/** Send the draft of one item, or a press on the button of its page. */
+const reply = async (state: State, item: OpenLoop, page: HTMLElement, press?: Press) =>
+  leaveRow(state, await state.send(item, press), item, page);
 
 /**
  * Reopen one item of **Closed by agents**. The row that opens gets the focus, as a row that the user opens.
@@ -404,8 +406,8 @@ function Row(props: { state: State; agents: Agents; section: Section; id: string
     let element!: HTMLLIElement;
     // At phone width, the open item is full screen and its row stays closed: the list keeps its height.
     const expanded = () => !isPhone() && props.state.isOpen(props.id);
-    // A memory loop has no chat: its open row keeps the head of the closed row.
-    const head = () => !expanded() || item().place.kind === "memory";
+    // A memory loop has no chat, and a page is below its question: their open rows keep the head of the closed row.
+    const head = () => !expanded() || item().place.kind === "memory" || !!item().page;
     const when = () => {
       const due = item().due;
       return due ? "Due " + dueWords(due, props.state.now()) : age(item().at, props.state.now());
@@ -419,6 +421,7 @@ function Row(props: { state: State; agents: Agents; section: Section; id: string
     const unread = () => props.section === "waiting" ? props.state.unread(props.id) : undefined;
     // No dot on the head of an open row or on a row that leaves. Touch has no hover: no dot on a read row.
     const dot = () => !expanded() && !going() && unread() !== undefined && !(isPhone() && !unread());
+    const decide = () => !!item().page && !expanded() && !going();
     const markName = () => unread() ? "Mark as read" : "Mark as unread";
     const mark = (button: HTMLButtonElement) => {
       const row = button.parentElement!.querySelector<HTMLButtonElement>(".open-loops-row")!;
@@ -428,7 +431,7 @@ function Row(props: { state: State; agents: Agents; section: Section; id: string
     };
     collapse(() => element, () => going()?.phase === "collapse" && !props.state.collapses(props.section));
     return <li ref={element} class="open-loops-item" data-id={props.id}
-      classList={{ open: expanded(), read: unread() === false }}>
+      classList={{ open: expanded(), read: unread() === false, page: !!item().page, decide: decide() }}>
       <div class="open-loops-entry" classList={{ done: !!going() && going()!.phase !== "held" }}>
       <button type="button" class="open-loops-circle" title={props.state.closeWord(item())}
         aria-label={`${props.state.closeWord(item())}: ${item().text}`}
@@ -454,6 +457,12 @@ function Row(props: { state: State; agents: Agents; section: Section; id: string
         </Show>
         <Show when={unread() && !going()}><span class="open-loops-sr">Unread</span></Show>
       </button>
+      <Show when={decide()}>
+        <button type="button" class="open-loops-decide" aria-label={`Decide: ${item().text}`}
+          onClick={(event) => press(props.state, item(), event.currentTarget.parentElement!.querySelector(".open-loops-row")!)}>
+          Decide
+        </button>
+      </Show>
       <Show when={dot()}>
         <button type="button" class="open-loops-mark" title={`${markName()} (U)`} aria-label={`${markName()}: ${item().text}`}
           disabled={impersonationStatus()?.active} onClick={(event) => mark(event.currentTarget)}><i /></button>

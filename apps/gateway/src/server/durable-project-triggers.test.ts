@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Hono } from "hono";
 import { JSDOM } from "jsdom";
+import { getByRole } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { call, fakeWorker, lead, newProject, startGateway, type Gateway, type Lead, type User } from "../test-utils/projects-gateway.js";
 
@@ -717,9 +718,12 @@ function open(html: string, name = "") {
   });
   windows.push(window);
   const { document } = window;
+  expect(getByRole(document.body, "tab", { name: "Files", selected: true })).toBeTruthy();
+  getByRole<HTMLButtonElement>(document.body, "tab", { name: "Board" }).click();
+  const tasks = getByRole(document.body, "tabpanel", { name: "Board" });
   const pill = document.querySelector<HTMLElement>("[data-listening]");
   const texts = (node: Element) => [...node.children].map((child) => child.textContent);
-  const groups = [...document.querySelectorAll("main section")].map((section) => ({
+  const groups = [...tasks.querySelectorAll("section")].map((section) => ({
     heading: texts(section.querySelector("h2")!).length ? section.querySelector("h2")!.firstChild!.textContent : "",
     count: section.querySelector("h2 span")!.textContent,
     rows: [...section.querySelectorAll(".row")].map((row) => [row.querySelector(".title")!.textContent, row.querySelector(".sub")?.textContent]),
@@ -748,7 +752,7 @@ it("shows a pill on the desktop, and the groups on a phone or when the pill does
     const phone = await page("phone");
     expect(phone.pill).toBeNull();
     expect(phone.groups).toEqual([listeningRow]);
-    expect(phone.document.querySelector("main")!.textContent).toContain("No tasks yet.");
+    expect(getByRole(phone.document.body, "tabpanel", { name: "Board" }).textContent).toContain("No tasks yet.");
 
     const added = await addWebhook(gateway, project);
     const waiting = await page();
@@ -764,13 +768,13 @@ it("shows a pill on the desktop, and the groups on a phone or when the pill does
       text: `Listening: ${label}+1`, name: `Listening: ${label}, Linear bugs`, tip: `Listening: ${label}, Linear bugs`,
     });
     expect(two.groups).toEqual([{ heading: "Listening", count: "2", rows: [[label, "Wakes this project"], ["Linear bugs", "Wakes this project"]] }]);
-    expect(two.document.querySelector("main")!.textContent).not.toContain("Open Webhooks");
-    two.document.querySelector<HTMLElement>('[data-tab="files"]')!.click();
+    expect(getByRole(two.document.body, "tabpanel", { name: "Board" }).textContent).not.toContain("Open Webhooks");
+    getByRole<HTMLButtonElement>(two.document.body, "tab", { name: "Files" }).click();
     expect(two.document.querySelector("[data-listening]:not([hidden])")!.textContent).toBe(`Listening: ${label}+1`);
-    expect(two.document.querySelector("main")!.textContent).not.toContain("Wakes this project");
+    expect(getByRole(two.document.body, "tabpanel", { name: "Files" }).textContent).not.toContain("Wakes this project");
 
     await fs.writeFile(path.join(gateway.home, "extensions", "projects", project.id, "tasks.json"), "not json");
-    const broken = (await page()).document.querySelector("main")!.textContent;
+    const broken = getByRole((await page()).document.body, "tabpanel", { name: "Board" }).textContent;
     expect(broken).toContain("The tasks cannot be read.");
     expect(broken).toContain("Linear bugsWakes this project");
   } finally {

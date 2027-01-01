@@ -1,5 +1,5 @@
+// @vitest-environment jsdom
 import { getByRole, getByText, queryByRole, queryByText, within } from "@testing-library/dom";
-import { JSDOM } from "jsdom";
 import { afterEach, expect, it, vi } from "vitest";
 import { boardPage } from "./board-page.js";
 import type { BoardData } from "./board.js";
@@ -7,8 +7,14 @@ import type { BoardData } from "./board.js";
 const now = "2026-12-01T10:00:00.000Z";
 const initial: BoardData = { now, groups: [], triggers: [], rules: [], notes: "", changed: {}, editable: { rules: true, notes: true } };
 const task: BoardData["groups"] = [{ id: "todo", count: 1, tasks: [{ title: "Check the invoice" }] }];
-let dom: JSDOM;
-afterEach(() => dom?.window.close());
+afterEach(() => {
+  document.body.replaceChildren();
+  document.documentElement.classList.remove("phone");
+  Reflect.deleteProperty(document, "execCommand");
+  window.name = "";
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 function page(data: Partial<BoardData> = {}, name = "") {
@@ -16,20 +22,21 @@ function page(data: Partial<BoardData> = {}, name = "") {
   const send = vi.fn();
   const copy = vi.fn();
   const timers = new Map<number, () => void>();
-  dom = new JSDOM(boardPage({ data: { ...initial, ...data }, token: "test-token" }), {
-    url: "http://localhost/x/projects/board/example", runScripts: "dangerously", pretendToBeVisual: true,
-    beforeParse(window) {
-      window.name = name;
-      window.fetch = fetch;
-      window.postMessage = send;
-      window.document.execCommand = copy.mockImplementation(() => {
-        expect((window.document.activeElement as HTMLTextAreaElement).value).toBe("~/code/example");
-        return true;
-      });
-      window.setInterval = (callback, ms) => { timers.set(ms!, callback as () => void); return ms!; };
-    },
+  window.name = name;
+  vi.stubGlobal("fetch", fetch);
+  vi.spyOn(window, "postMessage").mockImplementation(send);
+  document.execCommand = copy.mockImplementation(() => {
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe("~/code/example");
+    return true;
   });
-  const body = dom.window.document.body;
+  vi.stubGlobal("setInterval", (callback: () => void, ms: number) => {
+    timers.set(ms, callback);
+    return ms;
+  });
+  const html = new DOMParser().parseFromString(boardPage({ data: { ...initial, ...data }, token: "test-token" }), "text/html");
+  const body = document.body;
+  body.replaceChildren(...html.body.children);
+  new Function(body.querySelector("script:not([type])")!.textContent!)();
   const button = (name: string, scope = body) => getByRole<HTMLButtonElement>(scope, "button", { name });
   const tab = (name: string) => getByRole<HTMLButtonElement>(body, "tab", { name });
   const file = (name: string) => getByRole<HTMLElement>(body, "region", { name });
@@ -41,10 +48,10 @@ function page(data: Partial<BoardData> = {}, name = "") {
   }
   function type(box: HTMLTextAreaElement, value: string) {
     box.value = value;
-    box.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    box.dispatchEvent(new Event("input", { bubbles: true }));
   }
   function key(box: HTMLTextAreaElement, key: string, extra?: KeyboardEventInit) {
-    box.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key, bubbles: true, ...extra }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...extra }));
   }
   return { body, button, tab, file, box, poll, fetch, send, copy, type, key };
 }
@@ -57,6 +64,13 @@ it("selects Board only for the first task unless the person uses Files or a tab"
   expect(getByText(p.body, "Check the invoice")).toBeTruthy();
   p.tab("Files").click();
   await p.poll({ groups: [] });
+  await p.poll({ groups: task });
+  expect(p.tab("Files").getAttribute("aria-selected")).toBe("true");
+});
+
+it("does not switch to Board after a new visit if the first task was removed", async () => {
+  const p = page({ hadTasks: true });
+  expect(p.tab("Files").getAttribute("aria-selected")).toBe("true");
   await p.poll({ groups: task });
   expect(p.tab("Files").getAttribute("aria-selected")).toBe("true");
 });
@@ -79,7 +93,7 @@ it("keeps Files selected after an editor opens, and preserves both drafts across
   await p.poll({ groups: task, notes: "Goal: all tests." });
   expect(p.box("Rules")).toBe(rules);
   expect(p.box("Notes")).toBe(notes);
-  expect(dom.window.document.activeElement).toBe(rules);
+  expect(document.activeElement).toBe(rules);
   expect([rules.selectionStart, rules.selectionEnd, rules.selectionDirection]).toEqual([2, 4, "backward"]);
   expect(getByText(p.body, "Goal: all tests.")).toBeTruthy();
   expect(notes.value).toBe("My notes");
@@ -95,12 +109,12 @@ it("keeps Files selected after an editor opens, and preserves both drafts across
   p.key(rules, "Escape", { isComposing: true });
   expect(queryByText(p.body, "Discard changes?")).toBeNull();
   p.key(rules, "Escape");
-  expect(dom.window.document.activeElement).toBe(p.button("Keep editing"));
+  expect(document.activeElement).toBe(p.button("Keep editing"));
   p.button("Keep editing").click();
-  expect(dom.window.document.activeElement).toBe(rules);
+  expect(document.activeElement).toBe(rules);
   p.button("Cancel").click();
   p.button("Discard").click();
-  expect(dom.window.document.activeElement).toBe(p.button("Edit", p.file("Rules")));
+  expect(document.activeElement).toBe(p.button("Edit", p.file("Rules")));
   expect(p.send).toHaveBeenLastCalledWith({ type: "mage:project-dirty", dirty: false }, "*");
 });
 
@@ -135,7 +149,7 @@ it("keeps a failed draft, checks limits without cutting text, and saves against 
   expect(JSON.parse(String(writes.at(-1)?.[1].body))).toEqual({ token: "test-token", file: "rules", start: "First\nLead rule", text: "First\nMy rule" });
   expect(getByText(p.body, "My rule")).toBeTruthy();
   expect(getByText(p.body, "Just now")).toBeTruthy();
-  expect(dom.window.document.activeElement).toBe(p.button("Edit"));
+  expect(document.activeElement).toBe(p.button("Edit"));
 });
 
 it("shows the notes count, suppresses equal conflicts, and keeps text when the session ends", async () => {
@@ -161,7 +175,8 @@ it("shows the notes count, suppresses equal conflicts, and keeps text when the s
 
 it("keeps the folder above both tabs and copies the path without the linked gateway name", async () => {
   const name = "Mac-<Studio>";
-  const p = page({ groups: task, folder: { name: "example", path: "~/code/example" } }, "mage-project:" + JSON.stringify({ phone: true, gateway: name }));
+  const p = page({ groups: task, folder: { name: "example", path: "~/code/example" } }, "phone");
+  window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: { type: "mage:project-gateway", name } }));
   expect(p.tab("Board").getAttribute("aria-selected")).toBe("true");
   const folder = getByText(p.body, name + " ·");
   expect(folder.parentElement?.title).toBe(name + " · ~/code/example");

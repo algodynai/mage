@@ -21,7 +21,7 @@ function fileSection(key, title, filename, placeholder) {
   const head = el("div", { class: "file-head" });
   const body = el("div");
   const section = el("section", { class: "file", "aria-label": title }, head, body);
-  let current = "", editable = false, changeTime, marked, snapshot;
+  let current = "", editable = false, emptySaved = false, changeTime, marked, snapshot;
   let edit, action, renderedHead, renderedConflict;
 
   const changed = () => !!edit && edit.box.value !== boxText(edit.start);
@@ -50,7 +50,7 @@ function fileSection(key, title, filename, placeholder) {
     const hadFocus = head.contains(document.activeElement);
     const heading = el("h2", { tabindex: "-1" }, title, el("span", null, filename));
     action = editable ? button(current ? "Edit" : "Add", start) : null;
-    head.replaceChildren(heading, current && changeTime ? el("time", { "data-ago": changeTime }, ago(changeTime)) : "", action || "");
+    head.replaceChildren(heading, (current || emptySaved) && changeTime ? el("time", { "data-ago": changeTime }, ago(changeTime)) : "", action || "");
     if (hadFocus) focus(action || heading);
     if (current) { body.replaceChildren(readText(current, marked)); return; }
     const empty = el("p", { class: "file-text quiet" }, "No " + key + " yet.");
@@ -117,10 +117,20 @@ function fileSection(key, title, filename, placeholder) {
     return editable && !edit.expired && !edit.composing && !edit.saving && changed() && !invalid;
   }
   function update() {
+    if (hasConflict() && !edit.saving && !edit.composing && (!changed() || boxText(canonical(key, edit.box.value)) === boxText(current))) {
+      edit.start = current;
+      if (edit.box.value !== boxText(current)) {
+        const { selectionStart, selectionEnd, selectionDirection } = edit.box;
+        edit.box.value = current;
+        edit.box.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+        if (tab === "files") grow();
+      }
+    }
     const conflict = hasConflict();
     const invalid = validation();
     const allowed = maySave(invalid);
     const state = edit.saving ? "saving" : conflict ? "conflict" : edit.discard ? "discard" : "edit";
+    if (conflict) edit.discard = false;
     if (renderedHead !== state) {
       const hadFocus = head.contains(document.activeElement);
       const heading = el("h2", null, state === "discard" ? "Discard changes?" : title);
@@ -163,13 +173,6 @@ function fileSection(key, title, filename, placeholder) {
     if (!editable && !changed() && !edit.composing && !edit.saving) { finish(true); return; }
     if (!editable) edit.message = SAVE_READ_ONLY;
     else if (edit.message === SAVE_READ_ONLY) edit.message = "";
-    if (hasConflict() && !edit.saving && !edit.composing && (!changed() || boxText(canonical(key, edit.box.value)) === boxText(current))) {
-      const { selectionStart, selectionEnd, selectionDirection } = edit.box;
-      edit.start = current;
-      edit.box.value = current;
-      edit.box.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-      if (tab === "files") grow();
-    }
     update();
   }
   async function save() {
@@ -186,9 +189,10 @@ function fileSection(key, title, filename, placeholder) {
         const result = await response.json();
         edit.saving = false;
         offset = Date.parse(result.now) - Date.now();
+        if (response.ok) emptySaved = result.text === "";
         accept(result.text, result.editable, response.ok ? result.now : changeTime,
           rules && result.text.split("\n").includes(marked?.text) ? marked : undefined);
-        if (response.ok) { finish(true); return; }
+        if (response.ok) { finish(section.contains(document.activeElement) || document.activeElement === document.body); return; }
       } else if (response.status === 401) {
         edit.expired = true;
         edit.message = SAVE_EXPIRED;

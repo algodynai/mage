@@ -108,6 +108,11 @@ export async function countActiveProjects(dir: string): Promise<number> {
   return (await readRegistry(dir)).filter((project) => project.status === "active").length;
 }
 
+export async function projectForThread(dir: string, owner: string, lead: string, thread: string) {
+  const project = (await readRegistry(dir)).find((item) => item.owner === owner && item.leadAgentId === lead && item.threadId === thread);
+  return project && { title: project.title, archived: project.status === "archived" };
+}
+
 export function createProjectStore(dir: string) {
   const registry = path.join(dir, "registry.json");
   const rulesFile = (id: string) => path.join(dir, id, "preferences.md");
@@ -240,6 +245,7 @@ export function createProjectStore(dir: string) {
     folders: async () => (await all()).map(({ owner, projectDir, folderMade }) => ({ owner, projectDir, folderMade })),
     list: async (owner: string) => (await usable()).filter((project) => project.owner === owner),
     tasks: async (owner: string, id: string) => (await taskFile(owner, id)).tasks,
+    hasHadTasks: async (owner: string, id: string) => (await taskFile(owner, id)).next > 1,
     /** One change of the task list. `saved` runs after the save and before the next write of this store. */
     changeTasks: <T>(
       owner: string, id: string,

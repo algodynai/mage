@@ -23,6 +23,8 @@ export type BoardData = {
   /** The time of the gateway, so that a wrong clock in the browser does no harm. */
   now: string;
   groups: { id: (typeof GROUPS)[number]; count: number; tasks: BoardTask[] }[];
+  /** A removed task still counts as a past task. */
+  hadTasks?: true;
   /** tasks.json cannot be read. The Files tab still works. */
   tasksFailed?: true;
   /** What the project listens for, the oldest first. */
@@ -121,11 +123,12 @@ function folder(dir: string | undefined) {
 
 export async function boardData(host: TaskHost, triggerHost: TriggerHost, project: Project, paths: boolean, editable: boolean): Promise<BoardData> {
   const { store } = triggerHost;
-  const readable = await store.tasks(project.owner, project.id).then(() => true, () => false);
+  const history = await store.hasHadTasks(project.owner, project.id).catch(() => undefined);
   return {
     now: new Date().toISOString(),
-    groups: readable ? await boardGroups(host, store, project, paths) : [],
-    ...(!readable && { tasksFailed: true }),
+    groups: history !== undefined ? await boardGroups(host, store, project, paths) : [],
+    ...(history && { hadTasks: true }),
+    ...(history === undefined && { tasksFailed: true }),
     triggers: await boardTriggers(triggerHost, project, paths),
     ...(paths && { folder: folder(project.projectDir) }),
     ...await files(store, project, paths, editable),

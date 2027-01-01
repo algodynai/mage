@@ -769,10 +769,15 @@ it("makes a project thread read-only while the Projects extension is off", async
       });
       expect(answer.status).toBe(200);
     };
+    expect(await feed(project.threadId)).toMatchObject({ project: { title: "Kiln", archived: false } });
     expect(await feed(project.threadId)).not.toHaveProperty("threadExtensionOff");
     await toggle(false);
-    expect(await feed(project.threadId)).toMatchObject({ threadExtensionOff: { id: "projects", name: "Projects" } });
-    expect(await feed(ordinaryId)).not.toHaveProperty("threadExtensionOff");
+    expect(await feed(project.threadId)).toMatchObject({
+      threadExtensionOff: { id: "projects", name: "Projects" }, project: { title: "Kiln", archived: false },
+    });
+    const ordinaryFeed = await feed(ordinaryId);
+    expect(ordinaryFeed).not.toHaveProperty("threadExtensionOff");
+    expect(ordinaryFeed).not.toHaveProperty("project");
 
     const refused = await gateway.send("local", "Fire the pots.", { sessionId, clientSendId: "off" });
     expect(refused.status).toBe(403);

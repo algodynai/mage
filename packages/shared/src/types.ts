@@ -3434,6 +3434,7 @@ export type FeedWindow = {
   roomRuns?: RoomRunStatus[];
   roomQueued?: { agentId: string; messageId: string }[];
   threadExtensionOff?: { id: string; name?: string };
+  project?: { title: string; archived: boolean };
 };
 
 type FeedFrame = Pick<FeedWindow, "hasBefore" | "live" | "roomRuns" | "roomQueued" | "threadExtensionOff"> & { seq: number; revokedCloseKeys?: string[] };

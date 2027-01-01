@@ -15,7 +15,7 @@ import { runTriggerTool, triggerHandoff, TriggerInputSchema, triggerList } from 
 import { assertLocalMachine, checkFolder, localSystem, makeProjectFolder, prepareFolder, prepareProjectsFolder, readFolder, readPickerStart, readRepoUrl, searchFolders, type MadeFolder } from "./workspace.js";
 
 export { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectSettings, type Level } from "./access.js";
-export { countActiveProjects } from "./store.js";
+export { countActiveProjects, projectForThread } from "./store.js";
 export { prepareProjectsFolder } from "./workspace.js";
 
 const LEAD = "project-lead";
@@ -65,7 +65,10 @@ async function boardProject(userId: string | undefined, id: string) {
   return { project, paths: await canChooseFolder(context.getConfig(), owner) };
 }
 
-const boardEditable = (project: Project) => project.status === "active" && running().context.getConfig().extensions?.projects?.enabled === true;
+function boardEditable(project: Project) {
+  const config = running().context.getConfig().extensions?.projects as { enabled?: boolean } | undefined;
+  return project.status === "active" && config?.enabled === true;
+}
 const boardPaths = ["/board/:project/data", "/board/:project/save"] as const;
 const BoardEdit = z.object({ file: z.enum(["rules", "notes"]), start: z.string(), text: z.string() });
 
@@ -638,7 +641,12 @@ export const projectsExtension: Extension = {
         return c.json(await boardData(taskHost(), running(), found.project, found.paths, boardEditable(found.project)));
       }
       const edit = BoardEdit.safeParse(body);
-      if (!edit.success) return c.json({ error: "invalid_edit" }, 400);
+      if (!edit.success) {
+        const found = await boardProject(owner, id);
+        if (!found) return c.json({ error: "not_found" }, 404);
+        if (!boardEditable(found.project)) return c.json({ error: "read_only" }, 403);
+        return c.json({ error: "invalid_edit" }, 400);
+      }
       const { file, start, text } = edit.data;
       const result = await store.editMemory(owner, id, file, start, text, async () => {
         const found = await boardProject(owner, id);

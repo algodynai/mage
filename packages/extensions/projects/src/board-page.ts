@@ -65,7 +65,7 @@ p+section{margin-top:20px}
 background:conic-gradient(var(--accent),var(--e2),var(--surface),var(--e3),var(--accent));animation:sign 1.8s linear infinite}
 @keyframes sign{50%{border-radius:56% 44% 42% 58%}to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sign{animation:none}}
-.folder{flex:none;display:flex;align-items:center;gap:10px;padding:8px 20px;border-bottom:1px solid var(--line)}
+.folder{flex:none;display:flex;align-items:center;gap:10px;padding:8px 12px 8px 20px;border-bottom:1px solid var(--line)}
 .folder>svg{width:16px;height:16px;color:var(--ink-muted)}
 .folder-body{flex:1;min-width:0}
 .folder-name,.folder-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -75,7 +75,7 @@ background:conic-gradient(var(--accent),var(--e2),var(--surface),var(--e3),var(-
 .folder-copy:hover,.file-action:hover:not(:disabled){background:var(--field);color:var(--ink)}
 .files .file+.file{margin-top:28px}
 .file-head{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:6px}
-.file-head h2{margin:0 auto 0 0;font:600 14px/20px var(--font)}
+.file-head h2{flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:600 14px/20px var(--font)}
 .file-head h2 span,.file-head time{color:var(--ink-faint);font:400 12px/16px var(--font)}
 .file-head time,.file-help{font-variant-numeric:tabular-nums}
 .file-action{flex:none;padding:0 10px;min-height:28px;border-radius:var(--r-md);color:var(--ink-muted);font-weight:500}
@@ -96,8 +96,8 @@ background:conic-gradient(var(--accent),var(--e2),var(--surface),var(--e3),var(-
 .your-version{margin-bottom:4px}
 .file-conflict{margin-bottom:10px;padding:10px 12px;border-radius:var(--r-md);background:var(--accent-wash);font-size:13px}
 .file-conflict .file-text{max-height:140px;margin-top:6px;overflow:auto}
-.phone .folder{padding-inline:16px}
-.phone .folder-copy{width:44px;height:44px}
+.phone .folder{padding-inline:16px 6px}
+.phone .folder-copy{width:44px;height:44px;margin-block:-4px}
 .phone .file-head,.phone .file-action{min-height:44px}
 .phone .file-editor{max-height:300px;font-size:16px;line-height:24px}
 .phone header{height:40px;padding:0 48px 0 8px}
@@ -105,6 +105,7 @@ background:conic-gradient(var(--accent),var(--e2),var(--surface),var(--e3),var(-
 .phone .tabs button{height:30px;padding:0 10px;border-radius:7px}
 .phone .tabs button[aria-selected="true"]{background:var(--selected);box-shadow:none}
 .phone main{padding:20px 16px 32px}
+.phone main:has(.files:not([hidden])){padding-top:12px}
 .phone .status{padding-inline:16px}
 .phone section+section{margin-top:24px}
 .phone .row{padding:11px 0}
@@ -122,12 +123,8 @@ const SCRIPT = String.raw`
 "use strict";
 const first = JSON.parse(document.getElementById("board").textContent);
 const limits = { rule: ${MAX_RULE}, notes: ${MAX_NOTES} };
-let frame = { phone: window.name === "phone" };
-if (window.name.startsWith("mage-project:")) {
-  try { frame = JSON.parse(window.name.slice("mage-project:".length)); } catch {}
-}
-const phone = frame.phone === true;
-const gatewayName = typeof frame.gateway === "string" ? frame.gateway : "";
+const phone = window.name === "phone";
+let gatewayName = "";
 document.documentElement.classList.toggle("phone", phone);
 const view = document.querySelector("main");
 const status = document.querySelector(".status");
@@ -285,7 +282,7 @@ function drawPill() {
 }
 
 function drawFolder(next) {
-  const key = JSON.stringify(next);
+  const key = JSON.stringify([next, gatewayName]);
   if (key === folderDrawn) return;
   folderDrawn = key;
   folder.hidden = !next;
@@ -350,7 +347,7 @@ function take(next) {
   const hasTasks = next.groups.some(({ count }) => count > 0);
   if (!tab) selectTab(hasTasks ? "board" : "files");
   else if (hasTasks && !firstTaskSeen && !tabChosen && document.visibilityState === "visible") selectTab("board");
-  firstTaskSeen ||= hasTasks;
+  firstTaskSeen ||= hasTasks || next.hadTasks === true;
   drawFolder(next.folder);
   editors[0].accept(next.rules.join("\n"), next.editable.rules, next.changed.rules, next.newRule);
   editors[1].accept(next.notes, next.editable.notes, next.changed.notes);
@@ -367,7 +364,7 @@ function request(action, body) {
   return fetch(location.pathname.replace(/\/+$/, "") + "/" + action, {
     // text/plain needs no preflight request.
     method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ token: first.token, ...body }),
-    signal: AbortSignal.timeout(15000),
+    credentials: "omit", signal: AbortSignal.timeout(15000),
   });
 }
 
@@ -393,7 +390,7 @@ async function read() {
       if (version === readVersion) { take(next); say(""); }
     } else throw new Error(String(response.status));
   } catch {
-    say("Not up to date. Trying again…");
+    if (version === readVersion) say("Not up to date. Trying again…");
   } finally {
     reading = false;
     if (again) { again = false; read(); }
@@ -414,8 +411,14 @@ for (const button of tabs) {
   };
 }
 take(first.data);
+window.addEventListener("message", (event) => {
+  if (event.source !== parent || event.data?.type !== "mage:project-gateway" || typeof event.data.name !== "string") return;
+  gatewayName = event.data.name;
+  drawFolder(data?.folder);
+});
 setInterval(tick, 1000);
 setInterval(read, 5000);
+window.addEventListener("resize", () => { if (tab === "files") editors.forEach((file) => file.show()); });
 document.addEventListener("visibilitychange", () => {
   again = reading && document.visibilityState === "visible";
   read();

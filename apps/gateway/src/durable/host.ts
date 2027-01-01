@@ -25,7 +25,7 @@ import { type AgentConversationSource, type RoomRunTrace, type Schedule,
 import { drawingText } from "@mage/shared/ui-drawing";
 import { visualSource } from "@mage/shared/ui-fence";
 import { marked } from "marked";
-import { getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
+import { CONFIG_DIR, getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { isSafeModelAccessError } from "../desktop/model-auth.js";
 import { messageText, oneLine } from "../history/condense.js";
@@ -4022,10 +4022,16 @@ export class DurableHost {
     const window = conversation ? await this.feed.window(conversation, limit, { selector, includePlan: !thread, owner })
       : selector ? undefined : emptyFeedWindow;
     const scope = thread && this.threadExtension(thread);
-    if (!window || !scope?.off) return { window };
+    if (!window) return { window };
+    // The sidebar does not list archived projects or list projects while the feature is off.
+    const project = threadId && thread?.ownerExtension === "projects" && Object.keys(selector ?? {}).length === 0
+      ? await (await import("@mage/extension-projects")).projectForThread(path.join(CONFIG_DIR, "extensions", "projects"), owner, this.agent.id, threadId).catch(() => undefined)
+      : undefined;
+    const page = project ? { ...window, project } : window;
+    if (!scope?.off) return { window: page };
     const registered = getBuiltInExtensionRegistrations().find(({ id }) => id === scope.id);
     const extension = scope.extension ?? await registered?.load().catch(() => undefined);
-    return { window: { ...window, threadExtensionOff: { id: scope.id, name: extension?.displayName } } };
+    return { window: { ...page, threadExtensionOff: { id: scope.id, name: extension?.displayName } } };
   }
 
   private async waitForMain(owner: string, signal: AbortSignal) {

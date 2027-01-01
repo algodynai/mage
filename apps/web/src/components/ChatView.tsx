@@ -23,7 +23,7 @@ import { createFirstChat } from "../desktop-setup/first-chat";
 import { setupRepairHref } from "../desktop-setup/repair";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
 import { MissingItems, MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
-import type { AgentRun, FileAttachment, McpAppViewReference, SubagentRun, Answered, ChatAnswer } from "@mage/shared/types";
+import type { AgentRun, FeedWindow, FileAttachment, McpAppViewReference, SubagentRun, Answered, ChatAnswer } from "@mage/shared/types";
 import { decodeRouteParam } from "../lib/path";
 import { createChatSession } from "./chat/createChatSession";
 import { RemoteAgentMark } from "./RemoteAgentMark";
@@ -67,7 +67,7 @@ import { createDeviceAccess } from "./chat/deviceAccess";
 import { createAskAccess } from "./chat/askAccess";
 import { createAppViews, chatAppViewCalls, appViewKey } from "./chat/appViews";
 import { load as loadPanelTabs } from "./chat/appViewStorage";
-import { ChatSidePanel, canSplitPanel } from "./chat/ChatSidePanel";
+import { ChatSidePanel, canOpenProjectPanel, canSplitPanel } from "./chat/ChatSidePanel";
 import { ChatPanelTabs } from "./chat/ChatPanelTabs";
 import { createChatSubagents } from "./chat/chat-subagents";
 import { createChatAgentRuns } from "./chat/chat-agent-runs";
@@ -684,7 +684,19 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     draft: () => threads.draftActive(),
     refreshKey: () => session.deviceApprovals().length,
   });
-  /** The extension page of the item. It stays the same object, so its frame loads again only for a new page. */
+  const projectItem = () => itemPage()?.extension.id === "projects" ? itemPage() : undefined;
+  const boardClosedKey = (address: string) => `mage:project-board-closed:${address}`;
+  const boardWasClosed = (address: string) => {
+    try { return localStorage.getItem(boardClosedKey(address)) === "1"; }
+    catch { return false; }
+  };
+  const rememberBoard = (address: string, closed: boolean) => {
+    try {
+      if (closed) localStorage.setItem(boardClosedKey(address), "1");
+      else localStorage.removeItem(boardClosedKey(address));
+    } catch { /* The browser can block local storage. */ }
+  };
+  /** Keep the page in its frame until the address changes. */
   const itemPanelAddress = createMemo(() => {
     const page = itemPage();
     const panel = page?.item.thread?.panel;
@@ -693,6 +705,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const itemPanel = createMemo(on(itemPanelAddress, (address): PanelDefinition | undefined => {
     if (!address) return;
     const [gateway, extensionId, url] = JSON.parse(address) as [string | null, string, string];
+    const project = extensionId === "projects";
+    const [dirty, setDirty] = createSignal(false);
     const panel = () => itemPage()?.item.thread?.panel;
     const label = () => panel()?.name ?? "";
     return {
@@ -703,26 +717,36 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       named: true,
       bare: true,
       question: () => itemPage()?.item.question,
+      ...(project && { dirty, onOpen: () => rememberBoard(address, false), onClose: () => rememberBoard(address, true) }),
       content: () => {
-        // Read once: a change of the window size applies when the panel opens again.
+        // Read the window size when the panel opens.
         const name = untrack(isPhone) ? "phone" : undefined;
         // False after the person closes this panel or leaves the chat, also when they open it again.
         let shown = true;
-        onCleanup(() => { shown = false; });
+        onCleanup(() => { shown = false; setDirty(false); });
         return <FrameView mode="panel" renderHeader={() => null} errorReload name={name}
-          onMessage={(data) => void onPanelMessage(data, () => shown)}
+          onFrameLoad={project && gateway ? (frame) => frame.contentWindow?.postMessage({ type: "mage:project-gateway", name: gateway }, "*") : undefined}
+          onMessage={(data) => {
+            if (!shown) return;
+            const message = (data ?? {}) as { type?: unknown; dirty?: unknown };
+            if (message.type === "mage:project-dirty") {
+              if (project && typeof message.dirty === "boolean") setDirty(message.dirty);
+            } else void onPanelMessage(data, () => shown, project);
+          }}
           target={{ kind: "extension", gateway: gateway ?? undefined, extensionId, key: address, url, title: untrack(label) }} />;
       },
     };
   }));
   /** The messages of a panel page. All other messages and fields do nothing. */
-  async function onPanelMessage(data: unknown, shown: () => boolean) {
+  async function onPanelMessage(data: unknown, shown: () => boolean, project: boolean) {
     const { type, run } = (data ?? {}) as { type?: unknown; run?: unknown };
-    if (type === "mage:answer") {
-      // On a phone, an open file or dashboard covers the chat too.
-      panels.close(isPhone() ? appViews.close : undefined);
-      // The close is drawn by now, so the chat is no longer inert and the box can take the focus.
-      textareaRef?.focus();
+    if (type === "mage:answer" || (project && type === "mage:ask-lead")) {
+      const phone = isPhone();
+      if (type === "mage:answer" || phone) panels.close(() => {
+        if (phone) appViews.close();
+        queueMicrotask(() => textareaRef?.focus());
+      });
+      else textareaRef?.focus();
       return;
     }
     if (type === "mage:open-webhooks") {
@@ -734,7 +758,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const chat = feedChat()?.subagents;
     const found = await chat?.find(run);
     if (!shown()) return;
-    if (found) chat!.openLog(found);
+    if (found) panels.confirm(() => { if (shown()) chat!.openLog(found); });
     else showToast("This log is not available.");
   }
   /** An item page has no panels of the agent. The chat itself still opens these two, so no card has a dead button. */
@@ -1052,6 +1076,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     });
     // The first tail read can use the one that a pointer on the sidebar row started. The live
     // subscription then reads or sends the tail again, so an answer some seconds old is safe here.
+    const cached = peekCached<FeedWindow>(cacheKey);
+    const [project, setProject] = createSignal(cached?.project);
     let first = true;
     const read = (selector: FeedSelector = {}) => {
       const newest = Object.keys(selector).length === 0;
@@ -1061,10 +1087,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       if (!newest) return page;
       return page.then((found) => {
         confirmed = true;
+        setProject(found.project);
         return found;
       });
     };
-    const feed = createFeedWindow(read, preserveFeedScroll, peekCached(cacheKey));
+    const feed = createFeedWindow(read, preserveFeedScroll, cached);
     const details = createFeedDetails((id, signal) => fetchFeedDetail(agentId, id, signal, thread), preserveFeedScroll);
     const subagents = createChatSubagents(agentId, thread ? `thread:${thread}` : "main", (run) => void jumpToSubagentReport(run), panels.close);
     const agentRuns = createChatAgentRuns(agentId, thread ? `thread:${thread}` : "main");
@@ -1115,11 +1142,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       watch?.stop();
       stop?.();
     });
-    return { feed, details, watch, subagents, agentRuns };
+    return { feed, details, watch, subagents, agentRuns, project };
   }));
   const feed = () => feedChat()?.feed;
   const threadExtensionOff = () => threadId() ? feed()?.threadExtensionOff() : undefined;
   const composerBlocked = () => !!threadExtensionOff();
+  const projectTitle = () => projectItem()?.item.title ?? feedChat()?.project()?.title;
+  const projectWelcome = () => !!projectItem() && !feedChat()?.project()?.archived && !composerBlocked();
   const projectsFeaturesHref = () => {
     if (threadExtensionOff()?.id !== "projects" || !extensionsAgent()) return;
     const requester = extensionsRequester();
@@ -1334,6 +1363,22 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
     setPanelStorageReady(true);
   });
+  let boardVisit: string | undefined;
+  let boardDecided = false;
+  createEffect(() => {
+    const visit = JSON.stringify([params.agentId, linkThread()]);
+    if (visit !== boardVisit) { boardVisit = visit; boardDecided = false; }
+    if (boardDecided || routing() || !linkThread()) return;
+    if (searchParams.panel || searchParams.tab || dashboardFromUrl() || location.state?.openPanel) {
+      boardDecided = true;
+      return;
+    }
+    const address = itemPanelAddress();
+    if (!projectItem() || !address || !panelStorageReady() || historyLoaded()?.scope !== currentSession()) return;
+    boardDecided = true;
+    if (!projectWelcome() || isPhone() || boardWasClosed(address) || panels.active() || log() || appViews.tabs().length) return;
+    if (canOpenProjectPanel(chatViewRef?.getBoundingClientRect().width ?? 0)) panels.open("item-panel");
+  });
   // Opens the queued views from the oldest on, and stops at the first one the conversation does not hold yet:
   // a history response older than a live result drops it until the next response. A view that a history
   // requested after it arrived and after the run ended still lacks, for example one beyond the loaded page,
@@ -1418,7 +1463,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // centered position to the docked one.
   const heroEmpty = createMemo(
     () =>
-      threads.draftActive() || (!unresolved() && !composerBlocked() && !loading() &&
+      threads.draftActive() || (!unresolved() && (!composerBlocked() || !!projectTitle()) && !loading() &&
       !isStreaming() &&
       (!linked() || historyLoaded()?.scope === currentSession()) &&
       (feed() ? historyLoaded()?.empty === true : simpleMessages().length === 0 && fullMessages().length === 0) &&
@@ -2346,12 +2391,17 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
       <div class="chat-body" role="region" aria-label="Chat transcript">
         <div class="hero-spacer hero-spacer-top" />
-        <div class="hero" aria-hidden={linked() ? !heroShown() : undefined}>
+        <div class="hero" aria-hidden={linked() || projectTitle() ? !heroShown() : undefined}>
           <div class="hero-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
               label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={shownWorking() ? "working" : "idle"} />
           </div>
-          <h1 class="hero-one-liner">{heroOneLiner()}</h1>
+          <Show when={projectTitle()} fallback={<h1 class="hero-one-liner">{heroOneLiner()}</h1>}>
+            {(title) => <>
+              <h1 class="hero-one-liner hero-project-name" classList={{ "hero-project-name-active": projectWelcome() }} title={title()}>{title()}</h1>
+              <Show when={projectWelcome()}><p class="hero-project-intro">Let's tackle this project.</p></Show>
+            </>}
+          </Show>
         </div>
 
         <div
@@ -2571,7 +2621,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
                   ? `Message about ${activeDashboardTitle()}…`
                   : isStreaming() && busyMode() === "steer"
                     ? `Add to what ${spokenName()} is doing…`
-                    : `Message ${spokenName()}…`
+                    : heroShown() && projectTitle() ? "Message the Lead…" : `Message ${spokenName()}…`
             }
             value={input()}
             disabled={composerBlocked() || impersonationStatus()?.active}
@@ -2617,7 +2667,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       </Show>
       </div>
       <Show when={panels.active() || viewsCovered() || appViews.tabs().length > 0}>
-        <ChatSidePanel defaultWidth={panels.active()?.bare ? 384 : undefined} durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
+        <ChatSidePanel defaultWidth={panels.active()?.bare ? 384 : undefined} project={!!projectItem() && panels.isOpen("item-panel")} durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
           label={log() ? (itemPage() ? "Worker log" : "Subagent log") : undefined}>
           <div class="chat-artifact-layer" hidden={viewsCovered()}>
             <ChatPanelTabs appViews={appViews} agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading}

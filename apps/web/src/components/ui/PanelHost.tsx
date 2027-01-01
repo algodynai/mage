@@ -19,6 +19,8 @@ export type PanelDefinition = {
   back?: () => { label: string; run: () => void } | undefined;
   busy?: () => boolean;
   onOpen?: () => void;
+  /** Runs after an explicit close from the panel or its button. */
+  onClose?: () => void;
   /** Keep this panel alongside view tabs in the desktop chat stage. */
   homeTab?: boolean;
   /**
@@ -71,6 +73,10 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
     if (busy()) return;
     discard.request(() => batch(() => { setActiveId(undefined); then?.(); }));
   }
+  function closeExplicit(then?: () => void) {
+    const panel = active();
+    close(() => { panel?.onClose?.(); then?.(); });
+  }
   function back() {
     const way = active()?.back?.();
     if (way && !busy()) discard.request(way.run);
@@ -115,15 +121,15 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
     toggleTools: (trigger?: HTMLElement) => {
       const named = namedTool();
       if (!named) toggleLast(trigger);
-      else if (active()?.id === named.id) close();
+      else if (active()?.id === named.id) closeExplicit();
       else open(named.id, trigger);
     },
     busy, open, close, back,
     /** Runs `proceed` now, or after the user drops the unsaved changes. */
     confirm: discard.request, toggleLast, dismissOverlayAt, Dialog: discard.Dialog,
     isOpen: (id: string) => active()?.id === id,
-    toggle: (id: string, trigger?: HTMLElement) => active()?.id === id ? close() : open(id, trigger),
-    closeFromSurface: () => close(() => { if (opener?.isConnected) opener.focus(); }),
+    toggle: (id: string, trigger?: HTMLElement) => active()?.id === id ? closeExplicit() : open(id, trigger),
+    closeFromSurface: () => closeExplicit(() => { if (opener?.isConnected) opener.focus(); }),
     anyAttention: () => tools().some(needsAttention),
     anyQuestion: () => tools().some((panel) => !!panel.question?.()),
   };

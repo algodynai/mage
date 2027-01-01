@@ -27,7 +27,7 @@ vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false,
   data: session.role ? { user: { id: "reader", role: session.role } } : null,
 }) }));
 
-type Options = { agentId?: string; phone?: boolean; threadsAsTabs?: boolean; path?: string; respond?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined };
+type Options = { agentId?: string; phone?: boolean; width?: number; threadsAsTabs?: boolean; path?: string; respond?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined };
 
 const project = (title = "Billing tests", thread: object = {}, agentId = "lead") => ({
   type: "project", id: "billing", key: "ext//projects/project/billing", title,
@@ -81,10 +81,12 @@ afterEach(() => {
   clearCached();
   resetExtensionItemsForTests();
   resetCapabilitiesForTests();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-async function mount({ agentId = "lead", phone = false, threadsAsTabs = true, path, respond }: Options = {}) {
+async function mount({ agentId = "lead", phone = false, width, threadsAsTabs = true, path, respond }: Options = {}) {
+  if (width !== undefined) vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, width, 700));
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: phone, addEventListener() {}, removeEventListener() {} })));
   const gateway = agentId.split("@")[1];
   const agent = { id: agentId, name: "Project Lead", durable: true, ...(gateway && { gateway }) };
@@ -564,6 +566,100 @@ it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone:
 
 const post = (frame: HTMLIFrameElement, data: unknown, source: Window | null = frame.contentWindow) =>
   window.dispatchEvent(new MessageEvent("message", { data, source }));
+const emptyFeed = (archived = false, off = false) => Response.json({
+  items: [], hasBefore: false, hasAfter: false, live: null, project: { title: "Billing tests", archived },
+  ...(off && { threadExtensionOff: { id: "projects", name: "Projects" } }),
+});
+
+it("opens the Board on a desktop and remembers only an explicit close", async () => {
+  give(projects(project("Billing tests", board)));
+  const visit = () => mount({ width: 900 });
+  const first = await visit();
+  const frame = await first.view.findByTitle<HTMLIFrameElement>("Board view");
+  expect(within(first.view.getByRole("region", { name: "Chat transcript" })).queryByRole("heading", { name: "Billing tests" })).toBeNull();
+  post(frame, { type: "mage:answer" });
+  await vi.waitFor(() => expect(first.view.queryByTitle("Board view")).toBeNull());
+  dispose?.();
+  const second = await visit();
+  await second.view.findByTitle("Board view");
+  second.header().getByRole("button", { name: "Board" }).click();
+  expect(second.view.queryByTitle("Board view")).toBeNull();
+  dispose?.();
+  const third = await visit();
+  await third.view.findByText(reply.text);
+  const button = third.header().getByRole("button", { name: "Board" });
+  expect(third.view.queryByTitle("Board view")).toBeNull();
+  button.click();
+  await third.view.findByTitle("Board view");
+  dispose?.();
+  const fourth = await visit();
+  await fourth.view.findByTitle("Board view");
+});
+
+it("keeps the cursor in the message box when the Board opens by default", async () => {
+  give(projects(project("Billing tests", board)));
+  const feed = Promise.withResolvers<Response>();
+  const { view } = await mount({ width: 900, respond: (url) => url.includes("/feed?") ? feed.promise : undefined });
+  try {
+    const composer = await view.findByPlaceholderText("Message the Lead…");
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+    feed.resolve(emptyFeed());
+    await view.findByTitle("Board view");
+    expect(document.activeElement).toBe(composer);
+  } finally { feed.resolve(emptyFeed()); }
+});
+
+it.each([{ width: 805, phone: false }, { width: 390, phone: true }])("leaves the welcome screen clear at $width px", async (layout) => {
+  give(projects(project("Billing tests", { ...board, role: undefined })));
+  const { header, view } = await mount({ ...layout, respond: (url) => url.includes("/feed?") ? emptyFeed() : undefined });
+  const transcript = within(view.getByRole("region", { name: "Chat transcript" }));
+  const heading = await transcript.findByRole("heading", { name: "Billing tests" });
+  expect(heading.title).toBe("Billing tests");
+  expect(transcript.getByText("Let's tackle this project.")).toBeTruthy();
+  const composer = view.getByPlaceholderText<HTMLTextAreaElement>("Message the Lead…");
+  expect(view.queryByTitle("Board view")).toBeNull();
+  header().getByRole("button", { name: "Board" }).click();
+  post(await view.findByTitle<HTMLIFrameElement>("Board view"), { type: "mage:ask-lead" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(composer));
+  expect(composer.value).toBe("");
+  expect(!!view.queryByTitle("Board view")).toBe(!layout.phone);
+});
+
+it("opens the linked Board named in the address and gives the frame the gateway name", async () => {
+  const agentId = "lead@Mac-Studio";
+  items = studioItems(project("Billing tests", board, agentId));
+  const { view } = await mount({ agentId, phone: true, path: "/chat/lead%40Mac-Studio?thread=t-1&panel=item-panel", respond: linkedView });
+  const frame = await view.findByTitle<HTMLIFrameElement>("Board view");
+  expect(frame.name).toBe("phone");
+  const send = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+  fireEvent.load(frame);
+  expect(send).toHaveBeenCalledWith({ type: "mage:project-gateway", name: "Mac-Studio" }, "*");
+});
+
+it("uses the Mage discard prompt on close and when leaving a project with unsaved edits", async () => {
+  const { view, header, frame } = await openPanel(places[0]!);
+  post(frame, { type: "mage:project-dirty", dirty: true });
+  const prompt = () => within(document.body).findByRole("alertdialog", { name: "Discard unsaved changes?" });
+  header().getByRole("button", { name: "Board" }).click();
+  within(await prompt()).getByRole("button", { name: "Keep editing" }).click();
+  expect(view.getByTitle("Board view")).toBe(frame);
+  view.getByRole("link", { name: "Sidebar: new thread" }).click();
+  expect(location.search).toContain("thread=t-1");
+  within(await prompt()).getByRole("button", { name: "Discard" }).click();
+  await vi.waitFor(() => expect(location.search).not.toContain("thread=t-1"));
+  expect(view.queryByTitle("Board view")).toBeNull();
+});
+
+it.each([{ archived: true, off: false }, { archived: false, off: true }])("shows only the project name in the welcome screen: %j", async ({ archived, off }) => {
+  give();
+  const { view } = await mount({ width: 900, respond: (url) => url.includes("/feed?") ? emptyFeed(archived, off) : undefined });
+  const transcript = within(view.getByRole("region", { name: "Chat transcript" }));
+  await transcript.findByRole("heading", { name: "Billing tests" });
+  expect(transcript.queryByText("Let's tackle this project.")).toBeNull();
+  expect(view.queryByTitle("Board view")).toBeNull();
+});
+
 const openLog = (frame: HTMLIFrameElement, run: unknown = "run-1") => post(frame, { type: "mage:open-log", run, extra: 1 });
 const worker = { id: "run-1", label: "Survey", status: "done", mode: "async", cwd: "/tmp", prompt: "Count the areas.",
   startedAt: "2026-10-01T10:00:00.000Z", finishedAt: "2026-10-01T10:06:00.000Z", updates: [], archived: true };

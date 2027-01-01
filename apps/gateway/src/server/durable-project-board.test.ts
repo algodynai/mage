@@ -20,6 +20,9 @@ it("gives the board page with the tasks in groups, the question first", async ()
   try {
     const project = await newProject(gateway);
     expect((await board(gateway, project.id)).data.groups).toEqual([]);
+    const removed = await task(gateway, project, { action: "add", title: "Check the setup" });
+    await task(gateway, project, { action: "remove", task: removed.id });
+    expect((await board(gateway, project.id)).data).toMatchObject({ groups: [], hadTasks: true });
     await task(gateway, project, { action: "add", title: "Payments", status: "done", note: "148 lines", prUrl: "https://example.test/o/r/pull/212" });
     await task(gateway, project, { action: "add", title: "Invoices", note: "Starts when a worker is free" });
     await task(gateway, project, { action: "add", title: "Refunds", status: "needs_you", question: "Round up?", note: "PR #215 waits for this." });
@@ -163,6 +166,7 @@ it("reads the data with the token of its page only, also after a restart, for 8 
     expect((await read(gateway, project.id, page.token)).status).toBe(200);
     vi.setSystemTime(Date.now() + 120_000);
     expect(await read(gateway, project.id, page.token)).toMatchObject({ status: 401, cors: "*" });
+    expect(await save(gateway, project.id, page.token, "notes", "", "No")).toMatchObject({ status: 401, cors: "*" });
   } finally {
     vi.useRealTimers();
     await gateway.close();
@@ -198,7 +202,10 @@ it("saves project files with the page token and keeps concurrent writes apart", 
     let next = (await read(gateway, id, token)).body;
     expect(next).toMatchObject({ rules: ["First", "Second"], notes: current });
     expect(next).not.toHaveProperty("newRule");
-    expect((await save(gateway, id, token, "notes", current, "  \n")).body).toMatchObject({ text: "" });
+    const spaced = "  Keep this space  \n";
+    expect((await save(gateway, id, token, "notes", current, spaced)).body).toMatchObject({ text: spaced });
+    expect((await read(gateway, id, token)).body.notes).toBe(spaced);
+    expect((await save(gateway, id, token, "notes", spaced, "  \n")).body).toMatchObject({ text: "" });
 
     const configFile = path.join(gateway.home, "mage.json");
     const config = JSON.parse(await fs.readFile(configFile, "utf8"));
@@ -213,6 +220,8 @@ it("saves project files with the page token and keeps concurrent writes apart", 
     reloadConfig();
 
     expect((await call(gateway, "project_archive", { project: id })).isError).toBe(false);
+    const feed = await gateway.request("local", `/api/agents/pilot/feed?thread=${project.threadId}`);
+    expect(await feed.json()).toMatchObject({ project: { title: "Orchard", archived: true } });
     expect((await save(gateway, id, token, "notes", "", "No")).status).toBe(403);
     next = (await read(gateway, id, token)).body;
     expect(next).toMatchObject({ notes: "", rules: ["First", "Second"], editable: { rules: false, notes: false } });
@@ -366,7 +375,8 @@ it("gives an owner who cannot choose a folder no server path, on the board, in F
     const folder = path.join(gateway.home, "orchard");
     await fs.mkdir(folder);
     const withFolder = (await call(gateway, "project_create", { title: "Folder", lead: "pilot", folder }, { user: "alice" })).json();
-    expect((await board(gateway, withFolder.id, "alice")).data.folder).toMatchObject({ name: "orchard", path: expect.stringMatching(/\/orchard$/) });
+    const folderPage = await board(gateway, withFolder.id, "alice");
+    expect(folderPage.data.folder).toMatchObject({ name: "orchard", path: expect.stringMatching(/\/orchard$/) });
     await tell("project_memory", { action: "add_rule", text: "One PR per area." });
     await tell("project_memory", { action: "add_rule", text: "Build in /srv/orchard." });
     await tell("project_task", { action: "add", title: "Clean /srv/orchard", status: "needs_you", question: "Delete /srv/orchard?" });
@@ -381,6 +391,7 @@ it("gives an owner who cannot choose a folder no server path, on the board, in F
     (await import("../config/index.js")).reloadConfig();
 
     expect((await board(gateway, withFolder.id, "alice")).data).not.toHaveProperty("folder");
+    expect((await read(gateway, withFolder.id, folderPage.token)).body).not.toHaveProperty("folder");
     expect((await read(gateway, project.id, own.token)).body).toMatchObject({ editable: { rules: false, notes: true } });
     // A write by the Lead can already be in progress when folder access changes.
     const { createProjectStore } = await import("../../../../packages/extensions/projects/src/store.js");

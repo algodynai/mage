@@ -1,6 +1,7 @@
 // The board of a project: the data that the page draws. All rules about groups and texts are here.
 import type { Project, ProjectStore } from "./store.js";
 import { shownText, taskList, type TaskHost } from "./tasks.js";
+import { triggerList, type TriggerHost } from "./triggers.js";
 
 const GROUPS = ["needs_you", "not_running", "working", "todo", "done"] as const;
 type ShownTask = Awaited<ReturnType<typeof taskList>>["tasks"][number];
@@ -15,12 +16,15 @@ export type BoardTask = {
   since?: string;
   ended?: { how: "failed" | "stopped"; at?: string };
 };
+export type BoardTrigger = Pick<Awaited<ReturnType<typeof triggerList>>[number], "kind" | "label" | "state">;
 export type BoardData = {
   /** The time of the gateway, so that a wrong clock in the browser does no harm. */
   now: string;
   groups: { id: (typeof GROUPS)[number]; count: number; tasks: BoardTask[] }[];
   /** tasks.json cannot be read. The Files tab still works. */
   tasksFailed?: true;
+  /** What the project listens for, the oldest first. */
+  triggers: BoardTrigger[];
   rules: string[];
   newRule?: { text: string; addedAt: string };
   notes: string;
@@ -84,12 +88,26 @@ async function files(store: ProjectStore, { owner, id, newRule }: Project, paths
   };
 }
 
-export async function boardData(host: TaskHost, store: ProjectStore, project: Project, paths: boolean): Promise<BoardData> {
+/** A one-time schedule that ran is over. An archived project listens for nothing. A broken list takes away only itself. */
+async function boardTriggers(host: TriggerHost, project: Project, paths: boolean): Promise<BoardTrigger[]> {
+  if (project.status === "archived") return [];
+  const list = await triggerList(host, project, paths).catch((error: Error) => {
+    host.context.logger.warn(`[projects] Cannot read the triggers: ${error.message}`);
+    return [];
+  });
+  return list
+    .filter(({ state, schedule, lastRunAt }) => !(state === "off" && schedule?.runAt && lastRunAt))
+    .map(({ kind, label, state }) => ({ kind, label, state }));
+}
+
+export async function boardData(host: TaskHost, triggerHost: TriggerHost, project: Project, paths: boolean): Promise<BoardData> {
+  const { store } = triggerHost;
   const readable = await store.tasks(project.owner, project.id).then(() => true, () => false);
   return {
     now: new Date().toISOString(),
     groups: readable ? await boardGroups(host, store, project, paths) : [],
     ...(!readable && { tasksFailed: true }),
+    triggers: await boardTriggers(triggerHost, project, paths),
     ...await files(store, project, paths),
   };
 }

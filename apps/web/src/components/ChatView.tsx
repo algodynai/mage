@@ -712,6 +712,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       textareaRef?.focus();
       return;
     }
+    if (type === "mage:open-webhooks") {
+      // The agent of this chat: a linked page does not know the ID that its lead has here.
+      navigate(`/chat/${encodeURIComponent(params.agentId)}?panel=webhooks`);
+      return;
+    }
     if (type !== "mage:open-log" || typeof run !== "string") return;
     const chat = feedChat()?.subagents;
     const found = await chat?.find(run);

@@ -51,6 +51,10 @@ linked agent. The linked gateway fills in its values. This gateway adds its name
 ID that the relay does not support or that a local agent has. An older local gateway shows such an extension of a
 newer linked gateway as not available.
 
+## New project on a linked gateway
+
+The [New project form](web-ui.md#new-project) can create a project on a linked gateway, as the account of the link. That gateway decides the leads and the folder right. Its folder path is a path on that computer. The linked gateway needs a version with the form and Natural conversations on for the account.
+
 ## Open loops of a linked gateway
 
 The [Open loops page](web-ui.md#open-loops) shows the items of each linked gateway. You can reply to an item,

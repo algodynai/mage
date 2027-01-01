@@ -1,12 +1,17 @@
 /* The items of extensions as items of the sidebar. */
-import { createMemo, createSignal, Show } from "solid-js";
-import { answeredExtensions, extensionAnswers, extensionItemHref, runExtensionAction, watchExtensionItems, type AnsweredExtension, type ExtensionItem } from "../../lib/extension-items";
+import { createMemo, createSignal, lazy, Show, Suspense } from "solid-js";
+import { useNavigate } from "@solidjs/router";
+import { Portal } from "solid-js/web";
+import { answeredExtensions, awayGateways, extensionAnswers, extensionItemHref, findThreadItem, readExtensionItems, runExtensionAction, watchExtensionItems, type AnsweredExtension, type ExtensionItem } from "../../lib/extension-items";
+import { putAtTopOfGroup } from "../../lib/sidebar-arrangement";
 import { showToast } from "../../lib/toast";
 import type { Screen } from "../../lib/unread";
 import { impersonationStatus } from "../ImpersonationBanner";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { iconName } from "../ui/Icon";
 import type { SidebarEntry, SidebarItem, SidebarSourceFactory } from "./items";
+
+const LazyNewProjectDialog = lazy(async () => ({ default: (await import("../projects/NewProjectDialog")).NewProjectDialog }));
 
 type Found = { extension: AnsweredExtension; item: ExtensionItem };
 
@@ -20,6 +25,7 @@ export function extensionSource(props: {
   onSelect?: () => void;
 }): SidebarSourceFactory {
   return (host) => {
+    const navigate = useNavigate();
     watchExtensionItems(() => props.visible);
     const listed = createMemo(() => new Map(answeredExtensions().flatMap((extension) =>
       extension.items.map((item) => [item.key, { extension, item }] as const))));
@@ -29,6 +35,27 @@ export function extensionSource(props: {
     const [asking, setAsking] = createSignal<{ question: string; label: string; run: () => Promise<void> }>();
     const [askError, setAskError] = createSignal("");
     const failed = (reason: unknown) => (reason as Error).message;
+
+    /** The open New project form: its gateways as they were at the click, and the group that the project goes to. */
+    const [creating, setCreating] = createSignal<{ gateways: (string | undefined)[]; group?: string }>();
+    /** The gateways that let this person start a project, and the linked ones that did not answer. */
+    const projectGateways = () => {
+      const allowed = answeredExtensions().filter((extension) => extension.newProject).map((extension) => extension.gateway);
+      // This computer comes first: the local answers are first in the list.
+      return allowed.length ? [...allowed, ...awayGateways().filter((gateway) => !allowed.includes(gateway))] : [];
+    };
+    const offersProject = createMemo(() => !readOnly() && answeredExtensions().some((extension) => extension.newProject));
+
+    async function openProject(agentId: string, threadId: string) {
+      const group = creating()?.group;
+      // This read starts after the create, so it has the new item.
+      await readExtensionItems();
+      const item = findThreadItem(agentId, threadId);
+      if (item && group) await putAtTopOfGroup(item.key, group, item.title);
+      setCreating(undefined);
+      navigate(extensionItemHref("projects", { type: "project", id: threadId, thread: { agentId, id: threadId } }));
+      props.onSelect?.();
+    }
 
     /** Entries with the same extension and path are one entry. The local one comes first, so it names it. */
     const menu = createMemo(() => {
@@ -125,14 +152,26 @@ export function extensionSource(props: {
         return item;
       },
       loaded: () => extensionAnswers() !== undefined,
-      entries: (group) => readOnly() ? [] : menu().map(({ name, icon, path, gateways }): SidebarEntry => {
+      entries: (group) => readOnly() ? [] : [
+        // The form asks for the gateway, so this entry never does.
+        ...(offersProject() ? [{ label: "New project", icon: "square-kanban" as const, order: 2.5,
+          run: () => { host.dismissMenu(); setCreating({ gateways: projectGateways(), group }); } }] : []),
+        ...menu().map(({ name, icon, path, gateways }): SidebarEntry => {
         const href = (gateway?: string) => "/items/new?" + new URLSearchParams(
           { entry: path, ...(gateway === undefined ? {} : { gateway }), ...(group ? { group } : {}) });
         const entry = { label: name, icon: iconName(icon), order: 3 };
         if (gateways.length === 1) return { ...entry, href: href(gateways[0]) };
         return { ...entry, title: `${name} on`, choices: gateways.map((gateway) => ({ label: gateway ?? "This computer", href: href(gateway) })) };
       }),
-      overlay: () => (
+      ],
+      overlay: () => (<>
+        <Show when={creating()}>{(open) =>
+          <Suspense>
+            <Portal>
+              <LazyNewProjectDialog gateways={open().gateways} onClose={() => setCreating(undefined)} onCreate={openProject} />
+            </Portal>
+          </Suspense>
+        }</Show>
         <Show when={asking()}>{(ask) =>
           <ConfirmDialog title={ask().question} confirmLabel={ask().label} error={askError()}
             onCancel={() => setAsking(undefined)}
@@ -147,7 +186,7 @@ export function extensionSource(props: {
               }
             }} />
         }</Show>
-      ),
+      </>),
     };
   };
 }

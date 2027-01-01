@@ -35,6 +35,8 @@ export type ExtensionItem = {
 /** `gateway` is the name of the linked gateway. A local extension has none. */
 export type ExtensionAnswer = { id: string; name: string; gateway?: string } & ({ status: "unavailable" } | {
   status: "ok";
+  /** The person can start a project on this gateway. Only `projects` gives it. */
+  newProject?: boolean;
   types: { id: string; name: string; icon: string }[];
   entries: { name: string; icon: string; path: string }[];
   items: ExtensionItem[];

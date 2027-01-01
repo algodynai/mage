@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionContext } from "@mage/shared";
+import { isPiSdk, parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionContext } from "@mage/shared";
 import type { Context } from "hono";
 import { z } from "zod";
 import { boardPage } from "./board-page.js";
@@ -149,13 +149,32 @@ async function send(input: z.infer<typeof inputs.project_send>, owner: string, c
   return { status: "sent", ...target, summary: sentenceOf(input.message) };
 }
 
-function checkLead(leadId: string): AgentConfig {
+const noLead = (leadId: string) => `You cannot use the agent "${leadId}" as lead. Choose another lead.`;
+const noSandbox = (leadId: string) => `The agent "${leadId}" has no sandbox, so it cannot lead your project. Choose a sandboxed lead, ` +
+  "or ask a superadmin to turn on the sandbox of Project Lead (sandbox.enabled and sandbox.durable: true).";
+
+/**
+ * The one rule for a lead: the create and the lead list of the New project form share it.
+ * The access comes first, so a refusal tells nothing about an agent that the person cannot use.
+ */
+async function checkLead(leadId: string, owner: string, chooses: boolean): Promise<AgentConfig> {
   const { context } = running();
   const lead = context.getAgent(leadId);
-  if (!lead || !context.isAgentActive(leadId)) throw new Error(`The lead agent "${leadId}" does not exist or is not active.`);
+  // Project Lead is no secret, so a person can learn that its sandbox is missing.
+  if (leadId === LEAD && !chooses && lead && !lead.sandbox?.enabled) throw new Error(noSandbox(leadId));
+  // The access check says yes for an unknown ID, so a missing agent gets the same answer here.
+  if (!lead || !await context.canUserAccessAgent!(owner, leadId)) throw new Error(noLead(leadId));
+  if (!context.isAgentActive(leadId)) throw new Error(`The lead agent "${leadId}" does not exist or is not active.`);
   if (optedOut(lead)) throw new Error(`The agent "${leadId}" has Projects turned off. Choose another lead.`);
-  if (lead.sandbox?.enabled && !lead.sandbox.durable) {
-    throw new Error(`The agent "${leadId}" runs in a sandbox without sandbox.durable: true, so it cannot lead a project. Set it, or choose another lead.`);
+  if (lead.sandbox?.enabled) {
+    if (!lead.sandbox.durable) {
+      throw new Error(`The agent "${leadId}" runs in a sandbox without sandbox.durable: true, so it cannot lead a project. Set it, or choose another lead.`);
+    }
+    // A sandboxed agent gets no private thread on another runtime.
+    if (!isPiSdk(lead.sdk)) throw new Error(noLead(leadId));
+  } else if (!chooses) {
+    // A lead without a sandbox can read the whole server.
+    throw new Error(noSandbox(leadId));
   }
   return lead;
 }
@@ -190,7 +209,7 @@ async function newFolder(owner: string, title: string): Promise<MadeFolder> {
   }
 }
 
-async function createProject(input: z.infer<typeof inputs.project_create>, owner: string, chatAgentId: string, chooses: boolean) {
+async function createProject(input: z.infer<typeof inputs.project_create>, owner: string, chatAgentId: string | undefined, chooses: boolean) {
   const { context, store } = running();
   const machine = input.machine ?? "local";
   assertLocalMachine(machine);
@@ -205,14 +224,7 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
   }
   const leadAgentId = input.lead ?? LEAD;
   if (leadAgentId === LEAD) await context.ensureProjectLead!({ agentId: chatAgentId });
-  const lead = checkLead(leadAgentId);
-  // A lead without a sandbox can read the whole server.
-  if (!chooses && !lead.sandbox?.enabled) {
-    throw new Error(`The agent "${leadAgentId}" has no sandbox, so it cannot lead your project. Choose a sandboxed lead, ` +
-      "or ask a superadmin to turn on the sandbox of Project Lead (sandbox.enabled and sandbox.durable: true).");
-  }
-  const noLead = `You cannot use the agent "${leadAgentId}" as lead. Choose another lead.`;
-  if (!await context.canUserAccessAgent!(owner, leadAgentId)) throw new Error(noLead);
+  const lead = await checkLead(leadAgentId, owner, chooses);
 
   let made: MadeFolder | undefined;
   let projectDir: string | undefined;
@@ -231,7 +243,7 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
     try {
       threadId = await context.createPrivateThread!(leadAgentId, owner, { title: input.title, hiddenFromSidebar: true });
     } catch (error) {
-      if (error instanceof Error && error.message === "Agent not found") throw new Error(noLead);
+      if (error instanceof Error && error.message === "Agent not found") throw new Error(noLead(leadAgentId));
       throw error;
     }
     const project = await store.create(
@@ -243,6 +255,53 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
   } catch (error) {
     await made?.remove();
     throw error;
+  }
+}
+
+/** An error from the disk can name a folder of the server. A person who cannot choose a folder gets no path. */
+function withoutPaths(error: unknown, chooses: boolean, what: string): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (chooses || !/(^|[\s'"(=])\/[^\s/]/.test(message)) return error;
+  running().context.logger.warn(`[projects] ${what} failed: ${message}`);
+  return new Error("Projects cannot do this now. Ask a superadmin for help.");
+}
+
+/** Why this person gets no New project form, or nothing. */
+export async function newProjectRefusal(userId: string | undefined): Promise<string | undefined> {
+  const config = running().context.getConfig();
+  if (await canCreateProject(config, userId)) return undefined;
+  return await projectAccount(config, userId)
+    ? "You cannot create a project yet. Ask a superadmin to set the Projects folder."
+    : "You cannot use Projects now. Ask an admin for access.";
+}
+
+/** What the New project form offers this person. Project Lead comes first, then the other leads by name. */
+export async function newProjectOptions(userId: string | undefined): Promise<{ chooseFolder: boolean; leads: { id: string; name: string }[] }> {
+  const { context } = running();
+  const config = context.getConfig();
+  const owner = await projectAccount(config, userId);
+  if (!owner) throw new Error("You cannot use Projects now. Ask an admin for access.");
+  const chooseFolder = await canChooseFolder(config, userId);
+  // As at the create, so Project Lead is in the first list too. Without it, the list has the other agents.
+  await context.ensureProjectLead!({}).catch((error: unknown) => {
+    context.logger.warn(`[projects] Project Lead is not set up: ${error instanceof Error ? error.message : String(error)}`);
+  });
+  const leads = await Promise.all(context.getAgents().map((agent) =>
+    checkLead(agent.id, owner, chooseFolder).then(() => [{ id: agent.id, name: agent.name }], () => [])));
+  const first = (lead: { id: string }) => Number(lead.id === LEAD);
+  return { chooseFolder, leads: leads.flat().sort((a, b) => first(b) - first(a) || a.name.localeCompare(b.name)) };
+}
+
+/** The create of the New project form: the same one as `project_create`. A refusal throws with a text for the person. */
+export async function createProjectFor(userId: string | undefined, input: { title: string; lead: string; folder?: string }) {
+  const config = running().context.getConfig();
+  const owner = await projectAccount(config, userId);
+  if (!owner) throw new Error("You cannot use Projects now. Ask an admin for access.");
+  const chooses = await canChooseFolder(config, userId);
+  try {
+    return await createProject(inputs.project_create.parse(input), owner, undefined, chooses);
+  } catch (error) {
+    throw withoutPaths(error, chooses, "create");
   }
 }
 
@@ -465,6 +524,7 @@ export const projectsExtension: Extension = {
     const projects = owner ? (await store.list(owner)).filter((project) => project.status === "active") : [];
     const tasksOf = sidebarTasks(taskHost(), store, !!owner && await canChooseFolder(context.getConfig(), owner));
     return {
+      newProject: await canCreateProject(context.getConfig(), userId),
       types: [{ id: "project", name: "Project", icon: "square-kanban" }],
       items: await Promise.all(projects.map(async (project) => ({
         type: "project",
@@ -553,10 +613,7 @@ export const projectsExtension: Extension = {
           try {
             return await runTool(name, args, verified, chooses, call);
           } catch (error) {
-            // An error from the disk can name a folder of the server. Other members of a room read it too.
-            if ((chooses && !inRoom(call.sessionId)) || !/(^|[\s'"(=])\/[^\s/]/.test(error instanceof Error ? error.message : String(error))) throw error;
-            running().context.logger.warn(`[projects] ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
-            throw new Error("Projects cannot do this now. Ask a superadmin for help.");
+            throw withoutPaths(error, chooses && !inRoom(call.sessionId), name);
           }
         },
       }));

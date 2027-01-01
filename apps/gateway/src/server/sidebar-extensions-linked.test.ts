@@ -419,3 +419,21 @@ it("passes the panel of a linked thread item, and drops only a panel that the pr
     await gateway.close();
   }
 }, 20_000);
+
+it("passes newProject of a local and a linked answer, and gives none for an older answer", async () => {
+  const gateway = await startDurableTestGateway({ fixtureExtensions: [
+    fixture("garden", { getSidebar: async () => ({ ...beds(), newProject: true }) }),
+  ] });
+  const studio = await link("studio", items(() => ({ extensions: [{ ...theirs(), newProject: true }] })));
+  const old = await link("old", items(() => ({ extensions: [theirs()] })));
+  try {
+    const body = await (await gateway.request("local", read)).json();
+    expect(body.extensions[0].newProject).toBe(true);
+    expect(body.linked[0].extensions[0].newProject).toBe(true);
+    expect(body.linked[1].extensions[0]).not.toHaveProperty("newProject");
+  } finally {
+    studio.close();
+    old.close();
+    await gateway.close();
+  }
+}, 20_000);

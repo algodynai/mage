@@ -1899,6 +1899,8 @@ const sidebarId = z.string().min(1);
 
 /** What one person gets from an extension for the sidebar. Parsing removes all other fields. */
 export const ExtensionSidebarSchema = z.object({
+  /** The person can start a project here, so New and Add offer "New project". Only `projects` sets it. */
+  newProject: z.boolean().optional(),
   types: z.array(z.object({ id: sidebarId, name: z.string(), icon: z.string() })),
   /** Shown in the New menu and in Add on a group page. */
   entries: z.array(z.object({ name: z.string(), icon: z.string(), path: z.string() })).optional(),

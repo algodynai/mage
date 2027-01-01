@@ -56,8 +56,10 @@ async function saveSettings(c: Context) {
       recordSettingsChange({ ...actor, actorUserId: actor.actorUserId ?? "local", action: "projects.update",
         targetType: "projects", changes });
     }
-    // Project rows go or come back at once, for each person.
-    if (change.use !== undefined && change.use !== before.use) notifySidebarChanged();
+    // Project rows and New project go or come back at once, for each person.
+    if ((["use", "chooseFolder", "projectsFolder"] as const).some((key) => change[key] !== undefined && change[key] !== before[key])) {
+      notifySidebarChanged();
+    }
     return c.json(readSettings());
   } catch (error) {
     if (error instanceof ExtensionOperationBusyError) return c.json({ error: error.message }, 409);

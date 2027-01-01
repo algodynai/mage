@@ -565,6 +565,15 @@ for the sidebar order). The save sets `updatedAt` and pushes only the agent
 layout to linked gateways. A save through `/api/me/sidebar-order` moves only
 agents, groups and the pins of agents and rooms.
 
+### New project
+
+The New project form uses two routes. The account comes from the request only. Both pass to a linked gateway under `/api/relay/gateways/:name`.
+
+- `GET /api/projects/new` returns `{ chooseFolder, leads: [{ id, name }] }`. `leads` has each agent that can lead a project of the caller now. Project Lead comes first, then by name.
+- `POST /api/projects` takes `{ title, lead, folder? }` and returns the result of `project_create`. A refusal is 400 `{ error }` with a message for the person. The route needs a trusted `Origin`.
+
+Both give 401 without a needed account, 404 with Projects off, and 403 `{ error }` for a person who cannot create a project or has Natural conversations off.
+
 ### Sidebar items of extensions
 
 A single-user gateway serves both routes too. Multi-user gateways return 401

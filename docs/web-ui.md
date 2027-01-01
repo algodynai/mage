@@ -453,6 +453,10 @@ A run of an agent on a linked gateway shows its steps and files in the run detai
 
 ### Rooms
 
+### New project
+
+**New** then **New project**, or **Add** on a group page, opens the form. The entry shows when one gateway or more lets you start a project. It is not there while you view the app as another person. The form asks for a name, the gateway (only with a linked gateway, and nothing is picked at first), an optional folder path (only when you can choose folders) and the lead. **Create project** makes the project on that gateway and opens its chat. From **Add**, the project goes to the top of the group. A linked gateway that does not answer stays a choice, with **Try again**.
+
 Rooms are in the one list of the sidebar. Use **New** then **New room** to create one and choose its gateway. If a linked multi-user gateway is available, it is selected by default. Pin a room from its row menu or from the Room panel to keep it at the top. A new agent or room shows first in the list. If a pin, move or group change cannot be saved, the row goes back and Mage tells you. While an agent works in a room or in one of its threads, the room shows a spinner on its `#`. An unread reply in the room or in an open thread gives the room a dot, also while the spinner shows. A closed group of agents shows the spinner, else the dot.
 
 The owner renames a room with **Rename** in its row menu, also on a pinned tile. A text field takes the place of the name. Enter or a click outside saves, and Escape cancels. An empty name keeps the old one. The name has at most 200 characters. Everyone in the room sees the new name without a reload. It also works for a room on a linked gateway. If that gateway is too old, the old name stays and a message asks you to update it.

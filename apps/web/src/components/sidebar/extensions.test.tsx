@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { within } from "@testing-library/dom";
+import { fireEvent, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { Route, Router } from "@solidjs/router";
 import { createSignal, Show } from "solid-js";
@@ -323,6 +323,275 @@ describe("New and row menus", () => {
   });
 });
 
+const projects = (newProject = true) => ({ id: "projects", name: "Projects", status: "ok", newProject,
+  types: [{ id: "project", name: "Project", icon: "square-kanban" }], entries: [], items: [] });
+const lead = { id: "project-lead", name: "Project Lead" };
+
+/** The two routes of the form, by URL. Other requests keep the answers of the sidebar fixture. */
+function formRoutes(routes: Record<string, (body?: unknown) => Response | Promise<Response>>) {
+  const sent: [string, unknown][] = [];
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const route = routes[String(input)];
+    if (!route) return base(input, init);
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (body) sent.push([String(input), body]);
+    return route(body);
+  }));
+  return sent;
+}
+
+async function openForm() {
+  const mounted = await mount();
+  const menu = mounted.menu("New");
+  (await vi.waitFor(() => menu.getByRole("button", { name: "New project" }))).click();
+  const dialog = await within(document.body).findByRole("dialog", { name: "New project" });
+  const form = within(dialog);
+  const type = (label: string | RegExp, value: string) => fireEvent.input(form.getByLabelText(label), { target: { value } });
+  const submit = () => form.getByRole("button", { name: "Create project" }) as HTMLButtonElement;
+  return { ...mounted, dialog, form, type, submit };
+}
+
+describe("New project", () => {
+  it("creates with Project Lead as the default, and opens the chat", async () => {
+    give(projects());
+    const sent = formRoutes({
+      "/api/projects/new": () => Response.json({ chooseFolder: false, leads: [lead, connie] }),
+      "/api/projects": () => Response.json({ id: "p1", leadAgentId: "project-lead", threadId: "t-9" }),
+    });
+    const { form, type, submit } = await openForm();
+    await vi.waitFor(() => expect(form.getByRole("button", { name: "Who leads it" }).textContent).toContain("Project Lead"));
+    expect(submit().disabled).toBe(true);
+    expect(form.queryByText("Gateway")).toBeNull();
+    expect(form.getByText("The project gets its own folder for its files.")).toBeTruthy();
+    type("Name", "Orchard");
+    submit().click();
+    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/project-lead?thread=t-9"));
+    expect(sent).toEqual([["/api/projects", { title: "Orchard", lead: "project-lead" }]]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("brings the entry and takes it away when the right changes, without a reload", async () => {
+    give(projects(false));
+    const { menu } = await mount();
+    const open = menu("New");
+    expect(open.queryByRole("button", { name: "New project" })).toBeNull();
+    give(projects());
+    window.dispatchEvent(new Event("sidebar-changed"));
+    await vi.waitFor(() => expect(open.queryByRole("button", { name: "New project" })).toBeTruthy());
+    give(projects(false));
+    window.dispatchEvent(new Event("sidebar-changed"));
+    await vi.waitFor(() => expect(open.queryByRole("button", { name: "New project" })).toBeNull());
+  });
+
+  it("has no entry when no gateway allows it, or during impersonation", async () => {
+    give(projects(false), pantry());
+    const first = await mount();
+    await first.shown("Plum jam");
+    expect(first.menu("New").queryByRole("button", { name: "New project" })).toBeNull();
+    dispose!();
+    document.body.innerHTML = "";
+    resetExtensionItemsForTests();
+    setImpersonationStatus({ active: true } as never);
+    give(projects(), pantry());
+    const second = await mount();
+    await second.shown("Plum jam");
+    expect(second.menu("New").queryByRole("button", { name: "New project" })).toBeNull();
+  });
+});
+
+const two = () => { answer = () => Response.json({ extensions: [projects()], linked: [
+  { gateway: "studio", status: "ok", extensions: [projects()] },
+] }); };
+const local = "/api/projects/new";
+const studioNew = "/api/relay/gateways/studio/api/projects/new";
+const offers = (...leads: object[]) => () => Response.json({ chooseFolder: true, leads });
+
+describe("New project with a linked gateway", () => {
+  it("picks nothing at first, ignores a late answer and creates on the chosen gateway", async () => {
+    two();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const sent = formRoutes({
+      [local]: offers(lead),
+      [studioNew]: async () => { await held; return Response.json({ chooseFolder: true, leads: [{ id: "moss", name: "Moss" }] }); },
+      "/api/relay/gateways/studio/api/projects": () => Response.json({ id: "p1", leadAgentId: "moss", threadId: "t-9" }),
+    });
+    const { form, type, submit } = await openForm();
+    type("Name", "Orchard");
+    const radios = () => form.getAllByRole("radio") as HTMLInputElement[];
+    expect(radios().map((radio) => [radio.parentElement!.textContent, radio.checked])).toEqual([["This computer", false], ["studio", false]]);
+    expect(submit().disabled).toBe(true);
+    expect(form.queryByText(/sleeps/)).toBeNull();
+    const before = form.getByRole("button", { name: "Who leads it" }) as HTMLButtonElement;
+    expect([before.textContent?.includes("Project Lead"), before.disabled]).toEqual([true, true]);
+
+    radios()[1]!.click();
+    expect(form.getByText("The project keeps running when this computer sleeps.")).toBeTruthy();
+    expect(form.getByRole("status").textContent).toContain("Loading");
+    radios()[0]!.click();
+    expect(form.getByText("The project pauses when this computer sleeps.")).toBeTruthy();
+    await vi.waitFor(() => expect(form.getByRole("button", { name: "Who leads it" }).textContent).toContain("Project Lead"));
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(form.getByRole("button", { name: "Who leads it" }).textContent).toContain("Project Lead");
+
+    radios()[1]!.click();
+    await vi.waitFor(() => expect(form.getByRole("button", { name: "Who leads it" }).textContent).toContain("Choose a lead"));
+    expect(submit().disabled).toBe(true);
+    form.getByRole("button", { name: "Who leads it" }).click();
+    form.getByRole("option", { name: "Moss" }).click();
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    submit().click();
+    await vi.waitFor(() => expect(sent).toEqual([["/api/relay/gateways/studio/api/projects", { title: "Orchard", lead: "moss" }]]));
+    await vi.waitFor(() => expect(location.pathname).toBe("/chat/moss%40studio"));
+    expect(location.search).toBe("?thread=t-9");
+  });
+
+  it("says when a gateway does not answer, keeps the name and tries again", async () => {
+    answer = () => Response.json({ extensions: [projects()], linked: [{ gateway: "studio", status: "unavailable" }] });
+    let up = false;
+    formRoutes({ [local]: offers(lead), [studioNew]: () => up ? offers(lead)() : Response.json({ error: "gateway_offline" }, { status: 502 }) });
+    const { form, type, submit } = await openForm();
+    type("Name", "Orchard");
+    form.getByRole("radio", { name: "studio" }).click();
+    await vi.waitFor(() => expect(form.getByText("studio isn't answering. Check that it's awake and online.")).toBeTruthy());
+    expect(form.queryByText("Who leads it")).toBeNull();
+    expect(form.queryByText(/^Folder/)).toBeNull();
+    expect(submit().disabled).toBe(true);
+    up = true;
+    form.getByRole("button", { name: "Try again" }).click();
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    expect((form.getByLabelText("Name") as HTMLInputElement).value).toBe("Orchard");
+  });
+
+  it("shows the sentence of a refusal, or its own for a gateway without the route", async () => {
+    two();
+    const off = "Turn on Natural conversations on this gateway to start a project.";
+    let asked = 0;
+    formRoutes({
+      [local]: () => Response.json({ error: "not_found" }, { status: 404 }),
+      [studioNew]: () => ++asked === 1 ? Response.json({ error: off }, { status: 403 }) : Response.json({ error: "not_found" }, { status: 404 }),
+    });
+    const { form, submit } = await openForm();
+    form.getByRole("radio", { name: "studio" }).click();
+    await vi.waitFor(() => expect(form.getByText(off)).toBeTruthy());
+    expect(submit().disabled).toBe(true);
+    form.getByRole("radio", { name: "This computer" }).click();
+    await vi.waitFor(() => expect(form.getByText("You can't start a project on this computer.")).toBeTruthy());
+    form.getByRole("radio", { name: "studio" }).click();
+    await vi.waitFor(() => expect(form.getByText("You can't start a project on studio.")).toBeTruthy());
+    expect(submit().disabled).toBe(true);
+  });
+
+  it("offers no linked gateway of an older version or with Projects off", async () => {
+    const older = { ...projects(), newProject: undefined };
+    answer = () => Response.json({ extensions: [projects()], linked: [
+      { gateway: "studio", status: "ok", extensions: [projects()] },
+      { gateway: "older", status: "ok", extensions: [older] },
+      { gateway: "off", status: "ok", extensions: [] },
+    ] });
+    formRoutes({});
+    const { form } = await openForm();
+    expect(form.getAllByRole("radio").map((radio) => radio.parentElement!.textContent)).toEqual(["This computer", "studio"]);
+  });
+
+  it("does not wait for the agent list to offer the leads", async () => {
+    give(projects());
+    formRoutes({ [local]: offers(lead) });
+    const { type, submit } = await openForm();
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/agents" ? new Promise<Response>(() => {}) : base(input, init)));
+    type("Name", "Orchard");
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+  });
+
+  it("keeps an error of the create in the form, and says when there is no lead", async () => {
+    give(projects());
+    let reply = () => Response.json({ error: "Choose an absolute folder." }, { status: 400 });
+    formRoutes({ [local]: offers(lead), "/api/projects": () => reply() });
+    const { form, type, submit, dialog } = await openForm();
+    type("Name", "Orchard");
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    submit().click();
+    await vi.waitFor(() => expect(form.getByRole("alert").textContent).toBe("Choose an absolute folder."));
+    reply = () => { throw new TypeError("offline"); };
+    submit().click();
+    await vi.waitFor(() => expect(form.getByRole("alert").textContent)
+      .toBe("Mage did not answer. The project can still appear in the sidebar."));
+    expect((form.getByLabelText("Name") as HTMLInputElement).value).toBe("Orchard");
+    expect(dialog.isConnected).toBe(true);
+  });
+
+  it("says when no agent can lead", async () => {
+    give(projects());
+    formRoutes({ [local]: offers() });
+    const { form, submit } = await openForm();
+    await vi.waitFor(() => expect(form.getByText("No agent can lead your project yet. Ask a superadmin for help.")).toBeTruthy());
+    expect(submit().disabled).toBe(true);
+  });
+});
+
+describe("New project with a folder", () => {
+  it("keeps one folder for each gateway, takes the name from it and never sends the folder of another one", async () => {
+    two();
+    const sent = formRoutes({
+      [local]: offers(lead), [studioNew]: offers(lead),
+      "/api/projects": () => Response.json({ id: "p1", leadAgentId: "project-lead", threadId: "t-1" }),
+    });
+    const { form } = await openForm();
+    const box = () => form.getByRole("button", { name: /Choose a folder/ }) as HTMLButtonElement;
+    expect(box().disabled).toBe(true);
+    expect(form.getByText("Pick a gateway first.")).toBeTruthy();
+    form.getByRole("radio", { name: "studio" }).click();
+    await vi.waitFor(() => expect(form.getByText("Folder on studio")).toBeTruthy());
+    box().click();
+    const path = within(document.body).getByRole("dialog", { name: "Choose a folder" });
+    expect(within(document.body).queryByRole("dialog", { name: "New project" })).toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(path.isConnected).toBe(false);
+    const again = () => within(within(document.body).getByRole("dialog", { name: "New project" }));
+    again().getByRole("button", { name: /Choose a folder/ }).click();
+    const field = within(within(document.body).getByRole("dialog", { name: "Choose a folder" }));
+    fireEvent.input(field.getByRole("textbox", { name: "Folder path" }), { target: { value: "/srv/repos/website/" } });
+    field.getByRole("button", { name: "Use this folder" }).click();
+    await vi.waitFor(() => expect(within(document.body).getByRole("dialog", { name: "New project" })).toBeTruthy());
+    expect((again().getByLabelText("Name") as HTMLInputElement).value).toBe("website");
+    expect(again().getByRole("button", { name: "Change folder, now /srv/repos/website/" }).textContent).toContain("Change");
+
+    again().getByRole("radio", { name: "This computer" }).click();
+    await vi.waitFor(() => expect(again().getByText("Folder on this computer")).toBeTruthy());
+    await vi.waitFor(() => expect((again().getByRole("button", { name: "Create project" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(again().queryByRole("button", { name: /Change folder/ })).toBeNull();
+    again().getByRole("button", { name: "Create project" }).click();
+    await vi.waitFor(() => expect(sent).toEqual([["/api/projects", { title: "website", lead: "project-lead" }]]));
+  });
+
+  it("sends the folder, and drops it after Remove", async () => {
+    give(projects());
+    const sent = formRoutes({ [local]: offers(lead), "/api/projects": () => Response.json({ error: "Choose an absolute folder." }, { status: 400 }) });
+    const { type } = await openForm();
+    const form = () => within(within(document.body).getByRole("dialog", { name: "New project" }));
+    const submit = () => form().getByRole("button", { name: "Create project" }) as HTMLButtonElement;
+    type("Name", "Orchard");
+    const choose = await vi.waitFor(() => form().getByRole("button", { name: /Choose a folder/ }));
+    expect(form().getByText("Folder")).toBeTruthy();
+    choose.click();
+    const field = within(within(document.body).getByRole("dialog", { name: "Choose a folder" }));
+    fireEvent.input(field.getByRole("textbox", { name: "Folder path" }), { target: { value: "~/code/orchard" } });
+    field.getByRole("button", { name: "Use this folder" }).click();
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    submit().click();
+    await vi.waitFor(() => expect(form().getByRole("alert").textContent).toBe("Choose an absolute folder."));
+    form().getByRole("button", { name: "Remove folder" }).click();
+    submit().click();
+    await vi.waitFor(() => expect(sent.map(([, body]) => body)).toEqual([
+      { title: "Orchard", lead: "project-lead", folder: "~/code/orchard" }, { title: "Orchard", lead: "project-lead" },
+    ]));
+  });
+});
+
 describe("groups", () => {
   beforeEach(() => {
     stored = { items: [], pinned: [], groups: [{ id: "g1", name: "Autumn", items: [plum.key, figs.key] }] };
@@ -343,6 +612,33 @@ describe("groups", () => {
     const heading = view.getByRole("link", { name: /^Autumn/ });
     expect(heading.querySelector("canvas")).toBeTruthy();
     expect(heading.querySelector(".durable-agent-dot")).toBeNull();
+  });
+
+  it("puts a new project from Add at the top of its group, and opens its chat", async () => {
+    await saveDurableMode(true);
+    const made = { type: "project", id: "p1", key: "ext//projects/project/p1", title: "Orchard", thread: { agentId: "project-lead", id: "t-9" } };
+    let created = false;
+    answer = () => Response.json({ extensions: [pantry([plum, figs]), { ...projects(), items: created ? [made] : [] }] });
+    formRoutes({
+      "/api/projects/new": () => Response.json({ chooseFolder: false, leads: [lead] }),
+      "/api/projects": () => { created = true; return Response.json({ id: "p1", leadAgentId: "project-lead", threadId: "t-9" }); },
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => <Router><Route path="*" component={() =>
+      <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><GroupPage groupId="g1" sources={sidebarSources({
+        selectedPath: "/groups/g1", visible: true, screen: {}, now: Date.now(), relativeTime: () => "1h",
+      })} /></>}</PageToolbarSlot>} /></Router>, container);
+    const view = within(container);
+    await vi.waitFor(() => expect(view.getByRole("link", { name: /Plum jam/ })).toBeTruthy());
+    view.getByRole("button", { name: "Add" }).click();
+    (await within(document.body).findByRole("button", { name: "New project" })).click();
+    const form = within(await within(document.body).findByRole("dialog", { name: "New project" }));
+    fireEvent.input(form.getByLabelText("Name"), { target: { value: "Orchard" } });
+    const submit = form.getByRole("button", { name: "Create project" }) as HTMLButtonElement;
+    await vi.waitFor(() => expect(submit.disabled).toBe(false));
+    submit.click();
+    await vi.waitFor(() => expect(location.pathname + location.search).toBe("/chat/project-lead?thread=t-9"));
+    expect(stored.groups[0]!.items).toEqual([made.key, plum.key, figs.key]);
   });
 
   it("shows type, message and state on the group page, and Add has the entry with the group", async () => {

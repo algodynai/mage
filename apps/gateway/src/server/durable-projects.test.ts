@@ -109,7 +109,7 @@ it("refuses another machine, a sandboxed lead and a lead without Projects before
       [{ machine: "other" }, "is not supported"],
       [{ lead: "boxed" }, "sandbox.durable"],
       [{ lead: "quiet" }, "Projects turned off"],
-      [{ lead: "nobody" }, "does not exist"],
+      [{ lead: "nobody" }, "You cannot use the agent"],
     ] as const) {
       const result = await call(gateway, "project_create", { title: "Orchard", folder, ...args });
       expect(result).toMatchObject({ isError: true, text: expect.stringContaining(error) });

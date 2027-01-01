@@ -82,7 +82,7 @@ const itemKey = (...parts: string[]) => ["ext", ...parts.map(encodeURIComponent)
 
 /** One answer of an extension, local or linked, after the checks. */
 function checkAnswer(id: string, name: string, gateway: string, answer: unknown) {
-  const { types, entries = [], items } = AnswerSchema.parse(answer);
+  const { types, entries = [], items, newProject } = AnswerSchema.parse(answer);
   function drop(reason: string, fields: Record<string, string>) {
     logWarn(`[extensions] "${id}" sidebar: dropped ${reason}`, { extensionId: id, ...(gateway && { gateway }), ...fields });
     return false;
@@ -111,7 +111,7 @@ function checkAnswer(id: string, name: string, gateway: string, answer: unknown)
   const declared = new Set(types.map((type) => type.id));
   const seen = new Set<string>();
   return {
-    id, name, status: "ok" as const, types,
+    id, name, status: "ok" as const, types, newProject,
     entries: entries.filter(inPages),
     items: items.filter(opensOne)
       .filter(({ path }) => path === undefined || inPages({ path }))

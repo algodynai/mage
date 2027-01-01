@@ -181,6 +181,11 @@
       "import": "./dist/ui-page.js",
       "types": "./dist/ui-page.d.ts"
     },
+    "./ui-drawing": {
+      "development": "./src/ui-drawing.ts",
+      "import": "./dist/ui-drawing.js",
+      "types": "./dist/ui-drawing.d.ts"
+    },
     "./ui-values": {
       "development": "./src/ui-values.ts",
       "import": "./dist/ui-values.js",

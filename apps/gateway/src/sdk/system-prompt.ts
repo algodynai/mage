@@ -46,6 +46,8 @@ export async function buildRuntimeSystemPrompt(
   firstRun: boolean,
   name: string,
   tools: { contributions: string[]; runtimePath: string; deferredToolsSummary?: string },
+  /** A fixed text. It goes before the text of the extensions, which changes, so that the prompt cache holds. */
+  drawing?: string,
 ): Promise<{ text: string; renderedContext?: string }> {
   const { loadSkillsFromDir } = await import("@earendil-works/pi-coding-agent");
   const workspaceSkillsDir = path.join(workspaceDir, "skills");
@@ -68,6 +70,7 @@ export async function buildRuntimeSystemPrompt(
     preamble,
     ...files.map((file) => file.content),
     renderedContext,
+    drawing,
     bootstrap,
     ...tools.contributions,
     tools.deferredToolsSummary,

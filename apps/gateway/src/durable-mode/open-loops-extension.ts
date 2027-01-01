@@ -11,7 +11,8 @@ const postDescription =
   "and a post with other words later shows it twice. Use the same key for the same topic, for example the Linear issue: " +
   "a second post updates the item. Set waiting to false for a loop that does not wait for the person. " +
   "Such an open item does not show on the Open loops page of the person, and open_loops_list still gives it. " +
-  "Withdraw the item when it is settled elsewhere. In a room, the other members can read the text of this call in the run.";
+  "Withdraw the item when it is settled elsewhere. In a room, the other members can read the text of this call in the run. " +
+  "`context` can hold one openui-lang block when your instructions describe it.";
 
 const listDescription =
   "Read the open loops of the person who started this run: what waits for them, what is new, who works and what is open. " +

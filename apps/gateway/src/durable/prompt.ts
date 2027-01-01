@@ -87,6 +87,7 @@ export async function durableInstructions(
   deferralSummary?: string,
   room?: { files: string; instructions?: string; notes: string; agents?: string },
   agentsBlock?: string,
+  drawing?: string,
 ) {
   const workspaceDir = resolveWorkspaceDir(agent.workspaceDir ?? agent.workspace);
   const firstRun = await ensureWorkspaceFiles(workspaceDir);
@@ -97,6 +98,8 @@ export async function durableInstructions(
   return [
     piSystemPrompt(platformName(config.branding)),
     ...files.map(({ content }) => content),
+    // Before the text of the extensions, which changes: the prompt cache holds up to here.
+    drawing,
     firstRun && FIRST_RUN_BOOTSTRAP_PROMPT,
     ...contributions,
     selfImprovementPrompt(agent),

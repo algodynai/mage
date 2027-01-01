@@ -153,7 +153,7 @@ export async function preflight(ref: string, variant: "cheap" | "full" | "baseli
   const realModel: RealTestModel = { ...reference(ref), limits: variant === "full" ? undefined : {
     maxTokens: OUTPUT_CAP, ...(variant === "cheap" && { contextWindow: CHEAP_WINDOW }),
   } };
-  const gateway = await startDurableTestGateway({ realModel }); // No Main admission or model stream.
+  const gateway = await startDurableTestGateway({ realModel, drawing: true }); // No Main admission or model stream.
   try {
     const budget = await resolveBudget(ref, realModel);
     console.log(`Preflight ${ref} ${variant}: contextWindow=${budget.contextWindow} maxTokens=${budget.maxTokens} ceiling=${budget.ceiling} tail=${budget.tail}`);
@@ -248,6 +248,7 @@ export async function run(ref: string, variant: "cheap" | "full" | "baseline", b
   const turn: Turn = { id: "", firstRequest: 0, capped: false };
   const redact = (value: string) => options.apiKey ? value.replaceAll(options.apiKey, "[redacted]") : value;
   const gateway = await startDurableTestGateway({
+    drawing: true,
     realModel: options.faux ? undefined : { ...reference(ref), apiKey: options.apiKey, limits: variant === "full" ? undefined : {
       maxTokens: OUTPUT_CAP, ...(variant === "cheap" && { contextWindow: CHEAP_WINDOW }),
     } },

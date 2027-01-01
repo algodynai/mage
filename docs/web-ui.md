@@ -183,6 +183,8 @@ Flow and Diagram show **Drawing…** until the block is complete. All three foll
 
 A place that cannot draw shows a plain Markdown version of each block (a Mockup gives **A mockup. Open it in Mage.**). Channels, `mage notify` and the question check get the text of the reply with that version in the place of the block. Short previews (sidebar, threads, rooms and Open loops) show the text of the reply without the block, or the plain version when the reply has no other text. The stored message, **Copy**, search and the history that agents read keep the source. See [Drawn blocks in channels](channels.md#drawn-blocks).
 
+**Who is told.** Mage adds one fixed drawing text to the prompt. It has the language, the components of the catalog and the rules for a decision page. The kind of conversation decides: Main (also a turn from a paired DM), a private thread, a project chat, and a scheduled job of an agent with Open loops on. Rooms and their threads, shared channels, group and unpaired DMs, webhook runs, runs for another agent, subagents and chats outside Natural conversations get no drawing text. The text goes after the system files of the agent and before the text of extensions, so that the prompt cache holds.
+
 ### Durable Main
 
 Press **Stop** to interrupt a reply. Any text already streamed stays in the

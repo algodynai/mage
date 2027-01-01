@@ -12,7 +12,7 @@ const MAX_CHARACTERS = 200_000;
 const OPEN_BRACKET_TOKEN = 1;
 const BUILTIN_CALL_TOKEN = 35;
 /** The functions that a block can use. Their result is a number that is never larger than their input. */
-const OPEN_FUNCTIONS = new Set(["Count", "Sum", "Avg", "Min", "Max", "Round", "Abs", "Floor", "Ceil"]);
+export const OPEN_FUNCTIONS = new Set(["Count", "Sum", "Avg", "Min", "Max", "Round", "Abs", "Floor", "Ceil"]);
 /** A number that an operator or a function gives, and a value without a length, count as this many characters. */
 const NUMBER_CHARACTERS = 25;
 const INPUT_CHARACTERS = 2_000;

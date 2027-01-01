@@ -301,6 +301,43 @@ export const AgentSandboxConfigSchema = z
   }));
 export type AgentSandboxConfig = z.infer<typeof AgentSandboxConfigSchema>;
 
+/** A tick or call that goes to another extension in place of an agent run. Only the gateway sets it. */
+export const HandoffSchema = z.object({
+  /** The ID of the extension. */
+  to: z.string().min(1),
+  /** A value that only this extension reads. */
+  ref: z.string(),
+});
+export type Handoff = z.infer<typeof HandoffSchema>;
+
+export type HandoffSource = {
+  kind: "schedule" | "webhook";
+  agentId: string;
+  /** The job ID or the webhook name. */
+  id: string;
+  ref: string;
+  /** The owner of a Mine job or webhook. */
+  ownerUserId?: string;
+};
+
+export type HandoffInput = HandoffSource & {
+  /** The tick time, or the delivery ID (the request ID when there is none). */
+  key: string;
+  /** The message of the job, or the prompt of the webhook without its frontmatter. */
+  instruction: string;
+  /** Webhook only, already cut and masked. */
+  call?: { headers: string; body: string };
+  /** The context of the check or filter script. */
+  scriptResult?: string;
+};
+
+export type ExtensionHandoff = {
+  /** Asked before any script. `false` drops the tick or call. */
+  accepts(source: HandoffSource): Promise<boolean>;
+  /** Returns when the message is stored. */
+  deliver(input: HandoffInput): Promise<{ duplicate: boolean }>;
+};
+
 const WebhookAskedBySchema = z.object({
   at: z.string().datetime(),
   userId: z.string().optional(),
@@ -326,6 +363,7 @@ export const WebhookConfigSchema = z.object({
   /** Set when an agent created the webhook; cleared when a person turns it on or off. */
   pendingApproval: z.boolean().optional(),
   askedBy: WebhookAskedBySchema.optional(),
+  handoff: HandoffSchema.optional(),
 });
 export type WebhookConfig = z.infer<typeof WebhookConfigSchema>;
 
@@ -370,9 +408,11 @@ export type WebhookAdminActor = WebhookToolActor & { kind: "user" | "tool"; mult
 
 export type WebhookAdminRequest =
   | { action: "list" }
-  | { action: "create"; input: unknown }
+  /** `handoff` is set by the gateway's own extensions only, never from the input of a person or a model. */
+  | { action: "create"; input: unknown; handoff?: Handoff }
   | { action: "update"; name: string; patch: unknown }
-  | { action: "delete"; name: string }
+  /** With `handoff`, only the webhook that still carries it is deleted. */
+  | { action: "delete"; name: string; handoff?: Handoff }
   | { action: "rotate"; name: string };
 
 export const SystemFileEntrySchema = z.union([
@@ -621,6 +661,7 @@ export const ScheduleJobFileSchema = z.object({
   deliver: z.array(DeliverTargetSchema).optional(),
   createdAt: z.string().optional(),
   timeoutMs: z.number().positive().optional(),
+  handoff: HandoffSchema.optional(),
 });
 export type ScheduleJobFile = z.infer<typeof ScheduleJobFileSchema>;
 
@@ -2153,6 +2194,11 @@ export interface ExtensionContext {
   waitingThreadQuestions?(agentId: string, owner: string): Promise<string[]>;
   /** Run one scheduled tick in its owner's Durable child when eligible. */
   runJobTick?(input: JobTickInput): Promise<JobTickResult>;
+  /**
+   * Only for the scheduler and webhooks extensions. Waits until the gateway is up, and fails when the
+   * extension is off or takes no handoff.
+   */
+  getHandoff?(extensionId: string): Promise<ExtensionHandoff>;
   registerUserNotifier(id: string, notifier: UserNotifier): () => void;
   getUserNotifiers(): Map<string, UserNotifier>;
   resolveConnectPath?(agentId: string, hints: CredentialConnectHints): Promise<string | undefined>;
@@ -2403,6 +2449,8 @@ export interface Extension {
   runSidebarAction?(person: { userId: string }, action: ExtensionSidebarAction): Promise<void>;
   /** POST patterns relative to the page prefix; extension-issued tokens replace cookies. */
   tokenAuthenticatedRoutes?: Array<{ method: "POST"; path: string }>;
+  /** Takes the ticks and calls of the jobs and webhooks that carry its ID in `handoff`. */
+  handoff?: ExtensionHandoff;
   start(ctx: ExtensionContext): Promise<void>;
   stop(): Promise<void>;
   /** Called after each config reload, for every loaded extension. */
@@ -2515,6 +2563,7 @@ export const ExtensionDefinitionSchema = z.object({
   getAgentTools: z.function().optional(),
   getChatCommands: z.function().optional(),
   getPrivateThreadScope: z.function().optional(),
+  handoff: z.custom<ExtensionHandoff>().optional(),
   reviewsReplies: z.function().optional(),
   getReplyReviewer: z.function().optional(),
   getDiscoveryTools: z.function().optional(),

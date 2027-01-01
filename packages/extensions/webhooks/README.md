@@ -164,3 +164,7 @@ mage webhooks rotate sales github
 
 Running gateways pick up the new secret without restart. Update the provider
 right away.
+
+## Handoff
+
+A webhook with `handoff` gives its calls to another extension and answers after the message is stored (`manageWebhooks`). See [webhooks](../../../docs/webhooks.md#webhooks-with-a-handoff).

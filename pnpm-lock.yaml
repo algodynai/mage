@@ -593,9 +593,15 @@ importers:
       '@mage/extension-multi-user':
         specifier: workspace:*
         version: link:../multi-user
+      '@mage/extension-scheduler':
+        specifier: workspace:*
+        version: link:../scheduler
       '@mage/extension-subagents':
         specifier: workspace:*
         version: link:../subagents
+      '@mage/extension-webhooks':
+        specifier: workspace:*
+        version: link:../webhooks
       '@mage/shared':
         specifier: workspace:*
         version: link:../../shared

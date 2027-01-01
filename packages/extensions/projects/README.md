@@ -165,6 +165,25 @@ The page reads `POST /x/projects/board/<project ID>/data` every 5 seconds while 
 - While an admin views the app as another person, the page has its data and no token. It does not update.
 - A person who cannot choose a folder gets no server path on the board and in `question`.
 
+## Triggers
+
+`project_trigger` is offered in the project's own thread only. It wakes the Lead there, with the full history.
+
+| Action | Input |
+|---|---|
+| `add` | `kind` (`schedule` or `webhook`), `label` (1 to 60), `instruction`; for a schedule `cron` and `tz` (optional `startAt`), or `runAt`, and optional `script` |
+| `pause`, `resume`, `remove` | `trigger` |
+| `list` | none |
+
+- `list`, `add` and `project_get` give `id`, `kind`, `label`, `state` (`on`, `paused`, `waiting_for_approval`, `off`), the schedule or webhook name, and `lastRunAt`.
+- A webhook is added only in a turn that a person started. It is off until a person turns it on at the Webhooks page. The signing secret goes there too.
+- The webhook has a neutral name (`project-1a2b3c4d`). On a multi-user gateway the job and webhook are Mine, owned by the project's owner.
+- Each tick or call is one message: the instruction, then the headers, body and script result in a marked block. The Lead treats the block as data.
+- Nothing is stored while the project is archived, the trigger is paused, Projects is off for the lead, the owner cannot use Projects or the lead, or the source is not Mine of the owner.
+- The records are in `triggers.json` beside `tasks.json`. A job or webhook that was deleted elsewhere is not listed.
+
+For Linear bugs, copy [linear-webhook.md](../../../docs/examples/webhooks/linear-webhook.md) and [linear-bug-filter.mjs](../../../docs/examples/webhooks/linear-bug-filter.mjs) to `webhooks/` in the Lead's workspace, and use `webhooks/linear-webhook.md` as the instruction. Keep the script executable.
+
 ## Project Lead
 
 The default lead is the agent `project-lead`, created when Projects is on with the model of an existing agent. It is a normal agent: change its model and connections in its settings. It has no row in the sidebar, because its file has `hiddenFromSidebar: true`. On a multi-user gateway it is Private and needs a superadmin; other admins get access through a team. A deleted Project Lead is not created again: restore it, or choose another lead.

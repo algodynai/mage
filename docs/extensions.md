@@ -348,6 +348,10 @@ Throw to refuse. The message is for the person:
 
 The gateway refuses the thread in the same way while your extension is off.
 
+## Handoff of jobs and webhooks
+
+An extension with a `handoff` hook takes the ticks and calls of the jobs and webhooks that name its ID. `accepts(source)` is asked before any script; `deliver(input)` returns when the message is stored. The types are `HandoffSource` and `HandoffInput` in `@mage/shared`. Only the scheduler and webhooks extensions get `ctx.getHandoff`.
+
 ## Project Lead setup
 
 `ctx.ensureProjectLead?({ agentId? })` makes sure that the agent `project-lead` exists, and returns `project-lead`. It changes nothing when the agent exists. `agentId` is the preferred agent to copy the model from. It is bound to the `projects` extension only. It waits until the gateway is up and until a running extension operation ends, so do not await it inside `start`. It rejects when the agent was deleted (it is in the trash), when the ID is not free, when the discovery rules refuse the folder, and on a multi-user gateway with no superadmin.

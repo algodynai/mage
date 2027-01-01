@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentConfig,
   ExtensionContext,
+  ExtensionHandoff,
+  HandoffInput,
   RunAgentParams,
   RunAgentResult,
   WebhookConfig,
@@ -18,7 +20,7 @@ import {
   registerWebhookRoutes,
   setWebhooksRuntime,
 } from "./routes.js";
-import { getWebhookSecretsPath, loadWebhookSecrets, saveWebhookSecrets } from "./secrets.js";
+import { getWebhookSecretsPath, loadWebhookSecrets, saveWebhookSecrets, webhookSecretKey } from "./secrets.js";
 import { webhooksExtension } from "./index.js";
 import { getWebhookCallStore } from "./calls.js";
 
@@ -1786,5 +1788,61 @@ describe("webhook call history", () => {
       { id: expect.stringMatching(/^[0-9a-f-]{36}$/), at: expect.any(String), outcome: "refused", reason: "bad_signature" },
     ]);
     expect(calls[0]!.id).not.toBe(calls[1]!.id);
+  });
+});
+
+describe("a webhook with a handoff", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    clearWebhooksRuntime();
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function setup(handoff: ExtensionHandoff) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mage-webhook-handoff-"));
+    dirs.push(dir);
+    const agent = AgentConfigSchema.parse({
+      id: "alpha", name: "Alpha", workspace: dir, model: { provider: "faux", model: "fixture" },
+      webhooks: { inbound: { prompt: "Handle $WEBHOOK_PAYLOAD", handoff: { to: "projects", ref: "one" } } },
+    });
+    const runs: RunAgentParams[] = [];
+    const ctx = createContext({ agent, dataDir: dir, onRunAgent: async (params) => {
+      runs.push(params);
+      return { payloads: [], meta: { durationMs: 0, sessionId: "session" } };
+    } });
+    ctx.getHandoff = async () => handoff;
+    await webhooksExtension.start(ctx);
+    const secret = loadWebhookSecrets(dir)[webhookSecretKey("alpha", "inbound")]!;
+    const send = (headers: Record<string, string> = {}) => createApp().request(`/hooks/alpha/inbound/${secret}`, {
+      method: "POST", headers, body: '{"n":1}',
+    });
+    const last = () => getWebhookCallStore(dir)!.listCalls("alpha", "inbound")[0];
+    return { send, last, runs };
+  }
+
+  const cases: [string, ExtensionHandoff, number, "done" | "skipped" | "failed", "duplicate" | undefined][] = [
+    ["stored", { accepts: async () => true, deliver: async () => ({ duplicate: false }) }, 200, "done", undefined],
+    ["a repeat", { accepts: async () => true, deliver: async () => ({ duplicate: true }) }, 200, "skipped", "duplicate"],
+    ["not accepted", { accepts: async () => false, deliver: async () => ({ duplicate: false }) }, 200, "skipped", undefined],
+    ["failed", { accepts: async () => true, deliver: async () => { throw new Error("Thread not found"); } }, 503, "failed", undefined],
+  ];
+  it.each(cases)("answers after the handoff: %s", async (_name, handoff, status, outcome, reason) => {
+    const { send, last, runs } = await setup(handoff);
+    expect((await send()).status).toBe(status);
+    expect(last()).toMatchObject({ outcome });
+    expect(last()?.reason).toBe(reason);
+    expect(runs).toEqual([]);
+  });
+
+  it("gives the delivery ID of Linear, the raw instruction and the masked call", async () => {
+    const inputs: HandoffInput[] = [];
+    const { send } = await setup({ accepts: async () => true, deliver: async (input) => {
+      inputs.push(input);
+      return { duplicate: false };
+    } });
+    await send({ "linear-delivery": "delivery-1", "linear-signature": "abc", "linear-event": "Issue" });
+    expect(inputs).toMatchObject([{ key: "delivery-1", instruction: "Handle $WEBHOOK_PAYLOAD", ref: "one", call: { body: '{"n":1}' } }]);
+    expect(inputs[0]!.call!.headers).toContain("linear-event");
+    expect(inputs[0]!.call!.headers).not.toContain("linear-signature");
   });
 });

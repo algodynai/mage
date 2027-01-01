@@ -17,7 +17,9 @@
   },
   "dependencies": {
     "@mage/extension-multi-user": "workspace:*",
+    "@mage/extension-scheduler": "workspace:*",
     "@mage/extension-subagents": "workspace:*",
+    "@mage/extension-webhooks": "workspace:*",
     "@mage/shared": "workspace:*",
     "hono": "^4.11.4",
     "zod": "^3.23.8"

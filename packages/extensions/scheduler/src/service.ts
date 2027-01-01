@@ -11,6 +11,9 @@ import type {
   StreamEvent,
   CredentialConnectHints,
   AccountConnectedEvent,
+  ExtensionHandoff,
+  Handoff,
+  HandoffSource,
 } from "@mage/shared";
 import { ACCOUNT_CONNECTED_EVENT, DEVICE_OFFLINE_CALL_TEXT, resolveWebBaseUrl } from "@mage/shared";
 import { deliverRunResult, deliveryText, withDeliveryTimeout, type DeliveryOutcome } from "./deliver.js";
@@ -33,6 +36,7 @@ import {
 const CREDENTIAL_REFUSAL_PAUSE_THRESHOLD = 3;
 const warnedOverrides = new Set<string>();
 
+const HANDOFF_SCRIPT_CHARS = 1_000;
 const DEFAULT_JOB_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 
 /** The error text of a job that needs the device when the device is not connected. */
@@ -418,7 +422,8 @@ export class SchedulerService {
   async add(
     agentId: string,
     input: Omit<CreateScheduleRequest, "agentId">,
-    ownerUserId?: string
+    ownerUserId?: string,
+    handoff?: Handoff
   ): Promise<ScheduleJob> {
     await this.load();
     const ctx = getSchedulerContext();
@@ -441,6 +446,7 @@ export class SchedulerService {
       requiresDevice: input.requiresDevice,
       deliver: input.deliver,
       timeoutMs: input.timeoutMs,
+      handoff,
       createdAt: new Date().toISOString(),
       state: {},
     };
@@ -839,6 +845,30 @@ export class SchedulerService {
       detached?.sessionId ??
       payload.sessionId ??
       `scheduler:${job.id}:${uuidv7()}`;
+    // A job with a handoff never starts an agent run, also when the handoff fails.
+    const handoff = job.handoff;
+    const source: HandoffSource | undefined = handoff && {
+      kind: "schedule", agentId: job.agentId, id: job.id, ref: handoff.ref,
+      ...(credentialMode === "owner" && ownerUserId && { ownerUserId }),
+    };
+    let target: ExtensionHandoff | undefined;
+    let handoffFailure: Error | undefined;
+    if (source && agent && ctx.isAgentActive(job.agentId)) {
+      try {
+        target = await ctx.getHandoff!(handoff!.to);
+        if (!await target.accepts(source)) {
+          // No script and no record of a run.
+          this.releaseExecution(key);
+          job.state = job.state ?? {};
+          if (scheduledRunAt !== undefined) this.disableCompletedOneShot(job, scheduledRunAt);
+          else job.state.nextRunAtMs = computeNextRunAtMs(job.schedule, Date.now());
+          await this.saveAgent(job.agentId);
+          return { job, status: "skipped", firedAt: firedAt.toISOString(), finishedAt: new Date().toISOString() };
+        }
+      } catch (error) {
+        handoffFailure = error instanceof Error ? error : new Error(String(error));
+      }
+    }
     const ledgerRun: ScheduleRun | undefined = config.enableCronMonitoring &&
       (!agent || ctx.isAgentActive(job.agentId))
       ? {
@@ -849,7 +879,7 @@ export class SchedulerService {
         startedAt: firedAt.toISOString(),
         status: "running",
         runKind: payload.script ? "script_only" : "woke_agent",
-        sessionId: payload.script ? undefined : sessionId,
+        sessionId: payload.script || handoff ? undefined : sessionId,
         prompt: payload.message ?? "",
         storageOwnerId: credentialMode === "owner" ? ownerUserId ?? null : null,
         pinnedSession: payload.sessionId !== undefined,
@@ -952,8 +982,14 @@ export class SchedulerService {
       return this.completeAndRelease(key, { ledgerRun, payload, job, scheduledRunAt, agent, workspaceDir, model: outputModel, firedAt, status: "error", statusLabel: "error", error: new Error(DEVICE_OFFLINE_JOB_TEXT), errorMessage: DEVICE_OFFLINE_JOB_TEXT, errorCode: DEVICE_OFFLINE_CODE });
     }
 
+    if (handoffFailure) {
+      ctx.logger.error("[scheduler] job failed", handoffFailure.message, { jobId: job.id, jobName: job.name, agentId: job.agentId, runId: ledgerRun?.id, kind: "handoff" });
+      return this.completeAndRelease(key, { ledgerRun, payload, job, scheduledRunAt, agent, workspaceDir, model: outputModel, firedAt, status: "error", statusLabel: "error", error: handoffFailure, errorMessage: handoffFailure.message });
+    }
+
     let prompt = payload.message ?? "";
     let gateOutput: string | undefined;
+    let scriptResult: string | undefined;
     let runKind: SchedulerRunKind | undefined;
 
     // A `script` payload runs the script itself before (or instead of) the LLM,
@@ -1091,13 +1127,14 @@ export class SchedulerService {
 
       runKind = "woke_agent";
       gateOutput = script.stdout;
+      scriptResult = gate.context;
       if (gate.context) prompt = `${prompt}\n\nGate context:\n${gate.context}`;
     }
 
     if (ledgerRun && payload.script) {
       ledgerRun.runKind = "woke_agent";
       ledgerRun.prompt = prompt;
-      ledgerRun.sessionId = sessionId;
+      ledgerRun.sessionId = handoff ? undefined : sessionId;
       ledgerRun.gateOutput = gateOutput;
       await this.saveRun(ledgerRun);
     }
@@ -1112,6 +1149,26 @@ export class SchedulerService {
         kind: "gated",
       });
       return this.completeAndRelease(key, { ledgerRun, payload, job, scheduledRunAt, agent, workspaceDir, model: outputModel, firedAt, status: "error", statusLabel: "error", gateOutput, prompt, error: new Error(DEVICE_OFFLINE_JOB_TEXT), errorMessage: DEVICE_OFFLINE_JOB_TEXT, errorCode: DEVICE_OFFLINE_CODE });
+    }
+
+    if (target && source) {
+      let failure: Error | undefined;
+      try {
+        await target.deliver({
+          ...source,
+          key: String(scheduledFiredAtMs ?? firedAt.getTime()),
+          instruction: payload.message ?? "",
+          ...(scriptResult !== undefined && { scriptResult: scriptResult.slice(0, HANDOFF_SCRIPT_CHARS) }),
+        });
+      } catch (error) {
+        failure = error instanceof Error ? error : new Error(String(error));
+        ctx.logger.error("[scheduler] job failed", failure.message.split("\n")[0], { jobId: job.id, jobName: job.name, agentId: job.agentId, runId: ledgerRun?.id, kind: "handoff" });
+      }
+      return this.completeAndRelease(key, {
+        ledgerRun, payload, job, scheduledRunAt, agent, workspaceDir, model: outputModel, firedAt, prompt, gateOutput, runKind,
+        status: failure ? "error" : "ok", statusLabel: failure ? "error" : "ok",
+        ...(failure ? { error: failure, errorMessage: failure.message } : { response: "Handed to the project." }),
+      }, detached);
     }
 
     // Each execution gets its own AbortController so timeout can cancel the run.

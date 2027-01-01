@@ -4,6 +4,8 @@ import {
   type Extension,
   type ExtensionContext,
   type GatewayConfig,
+  type WebhookAdminRequest,
+  type WebhookToolActor,
 } from "@mage/shared";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -129,6 +131,13 @@ const webhooksExtension: Extension = {
 };
 
 export { webhooksExtension };
+
+/** For an extension that makes webhooks of its own, such as Projects. The rules of `webhooks.*` apply. */
+export function manageWebhooks(agentId: string, actor: WebhookToolActor, request: WebhookAdminRequest): Promise<unknown> {
+  if (!hostContext?.manageAgentWebhooks) throw new Error("Webhooks are not available on this gateway.");
+  return hostContext.manageAgentWebhooks(agentId, actor, request);
+}
+export { webhookChangeRefusal } from "./tools.js";
 export {
   ensureWebhookSecrets,
   generateWebhookSecret,

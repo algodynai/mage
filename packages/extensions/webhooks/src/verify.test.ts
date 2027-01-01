@@ -101,4 +101,15 @@ describe("webhook signature verification", () => {
       )
     ).toBe("github");
   });
+
+  // The form of https://linear.app/developers/webhooks: the hex HMAC-SHA256 of the raw body.
+  it("verifies Linear signatures, by the name of the webhook or by the header", () => {
+    const payload = '{"action":"create"}';
+    const headers = new Headers({ "linear-signature": sign(payload, "secret") });
+    for (const webhookName of ["linear-bugs", "project-1a2b3c4d"]) {
+      expect(verifyWebhookSignature({ webhookName, headers, payload, signingSecret: "secret" })).toBe(true);
+      expect(verifyWebhookSignature({ webhookName, headers, payload, signingSecret: "wrong" })).toBe(false);
+      expect(verifyWebhookSignature({ webhookName, headers, payload: '{"action":"remove"}', signingSecret: "secret" })).toBe(false);
+    }
+  });
 });

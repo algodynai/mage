@@ -8,6 +8,7 @@ import {
   type Extension,
   type ExtensionAgentTool,
   type ExtensionContext,
+  type Handoff,
   type ScheduleAlert, ScheduleJob,
   type DeliveryOffer,
 } from "@mage/shared";
@@ -901,6 +902,27 @@ const schedulerExtension: Extension = {
 };
 
 export { schedulerExtension };
+
+/**
+ * A job whose ticks go to another extension, such as Projects. The schedule and the script follow the rules of
+ * `scheduler.create_job`.
+ */
+export async function addHandoffJob(
+  agent: AgentConfig,
+  input: { name: string; message: string; cron?: string; tz?: string; startAt?: string; runAt?: string; script?: string },
+  ownerUserId: string | undefined,
+  handoff: Handoff,
+) {
+  const { name, message, script, ...schedule } = input;
+  if (script !== undefined) {
+    const scriptError = await scriptValidationError(agent, script);
+    if (scriptError) throw new Error(scriptError);
+  }
+  const { agentId, ...body } = CreateScheduleRequestSchema.parse({
+    agentId: agent.id, name, schedule: parseToolSchedule(schedule), payload: { message, script },
+  });
+  return getScheduler().add(agentId!, body, ownerUserId, handoff);
+}
 
 export {
   SchedulerService,

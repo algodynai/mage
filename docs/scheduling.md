@@ -64,6 +64,10 @@ A job that runs in Natural conversations can use `ask_agent`, in `sync` and `asy
 Use **Stop** (`POST /api/schedules/:agentId/:id/stop`) to stop a run and all runs below it.
 The run shows as `Failed` with `Stopped by <name>`. You can't stop a run while its check script runs.
 
+## Jobs with a handoff
+
+A job with `handoff: { to, ref }` gives each tick to an extension in place of an agent run. The extension can refuse a tick before the check script runs. The run is `ok` when the message is stored. Only the gateway sets this key. Projects uses it for [triggers](../packages/extensions/projects/README.md#triggers).
+
 ## CLI
 
 ```bash

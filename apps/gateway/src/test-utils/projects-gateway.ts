@@ -9,7 +9,12 @@ export type Gateway = Awaited<ReturnType<typeof startGateway>>;
 type Options = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
 export type User = "local" | "alice" | "bob" | "carol";
 
-export async function startGateway({ multiUser = false, dropReports = false, extraExtensions = [], ...options }: Options & { dropReports?: boolean; extraExtensions?: Extension[] } = {}) {
+export async function startGateway({ multiUser = false, dropReports = false, extraExtensions = [], triggers = false, ...options }: Options & { dropReports?: boolean; extraExtensions?: Extension[]; triggers?: boolean } = {}) {
+  /** Imported after the reset of the modules, so that Projects and the gateway see the same instance. */
+  const triggerExtensions = async () => triggers ? [
+    (await import("@mage/extension-scheduler")).schedulerExtension,
+    (await import("@mage/extension-webhooks")).webhooksExtension,
+  ] : [];
   /** The lead of each private thread that Projects asked the gateway for. No list shows a hidden thread. */
   const threads: string[] = [];
   /** Each subagent report that the subagents extension sent to the gateway. */
@@ -34,10 +39,13 @@ export async function startGateway({ multiUser = false, dropReports = false, ext
       (await import("@mage/extension-subagents")).subagentsExtension,
       (await import("@mage/extension-projects")).projectsExtension,
       ...extraExtensions,
+      ...await triggerExtensions(),
     ],
     async startChannels(context, home) {
       await options.startChannels?.(context, home);
       const extensions = [
+        // First, as in the gateway: the scheduler starts before Projects.
+        ...await triggerExtensions(),
         (await import("@mage/extension-subagents")).subagentsExtension,
         (await import("@mage/extension-projects")).projectsExtension,
       ];

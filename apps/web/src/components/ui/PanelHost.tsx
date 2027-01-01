@@ -19,6 +19,8 @@ export type PanelDefinition = {
   back?: () => { label: string; run: () => void } | undefined;
   busy?: () => boolean;
   onOpen?: () => void;
+  /** Runs after an explicit close from the panel, its button, or the shortcut. */
+  onClose?: () => void;
   /** Keep this panel alongside view tabs in the desktop chat stage. */
   homeTab?: boolean;
   /**
@@ -52,13 +54,13 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   const namedTool = () => { const [first, ...rest] = tools(); return first?.named && !rest.length ? first : undefined; };
 
   /** `opened` runs after the panel opens, so it is skipped when the user keeps unsaved changes. */
-  function open(id: string, trigger?: HTMLElement, opened?: () => void) {
+  function open(id: string, trigger?: HTMLElement, opened?: () => void, remember = true) {
     if (busy() || activeId() === id || !panels().some((panel) => panel.id === id)) return;
     discard.request(() => {
       const panel = panels().find((entry) => entry.id === id);
       if (!panel) return;
       opener = trigger ?? opener;
-      if (!panel.quiet) {
+      if (remember && !panel.quiet) {
         lastId = id;
         if (sessionKey) lastUsedPanels.set(sessionKey, id);
       }
@@ -70,6 +72,10 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
   function close(then?: () => void) {
     if (busy()) return;
     discard.request(() => batch(() => { setActiveId(undefined); then?.(); }));
+  }
+  function closeExplicit(then?: () => void) {
+    const panel = active();
+    close(() => { panel?.onClose?.(); then?.(); });
   }
   function back() {
     const way = active()?.back?.();
@@ -88,7 +94,7 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
     discard.request(dismiss);
   }
   function toggleLast(trigger?: HTMLElement) {
-    if (active()) close();
+    if (active()) closeExplicit();
     else {
       const next = tools().find((panel) => panel.id === lastId) ?? tools()[0];
       if (next) open(next.id, trigger);
@@ -115,15 +121,16 @@ export function createPanelHost(panels: Accessor<readonly PanelDefinition[]>, se
     toggleTools: (trigger?: HTMLElement) => {
       const named = namedTool();
       if (!named) toggleLast(trigger);
-      else if (active()?.id === named.id) close();
+      else if (active()?.id === named.id) closeExplicit();
       else open(named.id, trigger);
     },
     busy, open, close, back,
+    openAutomatically: (id: string) => open(id, undefined, undefined, false),
     /** Runs `proceed` now, or after the user drops the unsaved changes. */
     confirm: discard.request, toggleLast, dismissOverlayAt, Dialog: discard.Dialog,
     isOpen: (id: string) => active()?.id === id,
-    toggle: (id: string, trigger?: HTMLElement) => active()?.id === id ? close() : open(id, trigger),
-    closeFromSurface: () => close(() => { if (opener?.isConnected) opener.focus(); }),
+    toggle: (id: string, trigger?: HTMLElement) => active()?.id === id ? closeExplicit() : open(id, trigger),
+    closeFromSurface: () => closeExplicit(() => { if (opener?.isConnected) opener.focus(); }),
     anyAttention: () => tools().some(needsAttention),
     anyQuestion: () => tools().some((panel) => !!panel.question?.()),
   };

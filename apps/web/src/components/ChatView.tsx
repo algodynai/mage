@@ -3,7 +3,7 @@ import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
 import { ExtensionsPanel } from "./chat/ExtensionsPanel";
 import { createExtensionsView, type ExtensionsTab, type SettingsKind } from "./chat/extensions-view";
-import { useRequester, agentConversationsOff } from "../lib/requester";
+import { useRequester, agentConversationsOff, isSingleUser } from "../lib/requester";
 import { adminHref } from "../lib/settings-nav";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { Icon, iconName } from "./ui/Icon";
@@ -23,7 +23,7 @@ import { createFirstChat } from "../desktop-setup/first-chat";
 import { setupRepairHref } from "../desktop-setup/repair";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
 import { MissingItems, MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
-import type { AgentRun, FileAttachment, McpAppViewReference, SubagentRun, Answered, ChatAnswer } from "@mage/shared/types";
+import type { AgentRun, FeedWindow, FileAttachment, McpAppViewReference, SubagentRun, Answered, ChatAnswer } from "@mage/shared/types";
 import { decodeRouteParam } from "../lib/path";
 import { createChatSession } from "./chat/createChatSession";
 import { RemoteAgentMark } from "./RemoteAgentMark";
@@ -67,7 +67,7 @@ import { createDeviceAccess } from "./chat/deviceAccess";
 import { createAskAccess } from "./chat/askAccess";
 import { createAppViews, chatAppViewCalls, appViewKey } from "./chat/appViews";
 import { load as loadPanelTabs } from "./chat/appViewStorage";
-import { ChatSidePanel, canSplitPanel } from "./chat/ChatSidePanel";
+import { ChatSidePanel, canOpenProjectPanel, canSplitPanel } from "./chat/ChatSidePanel";
 import { ChatPanelTabs } from "./chat/ChatPanelTabs";
 import { createChatSubagents } from "./chat/chat-subagents";
 import { createChatAgentRuns } from "./chat/chat-agent-runs";
@@ -684,7 +684,19 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     draft: () => threads.draftActive(),
     refreshKey: () => session.deviceApprovals().length,
   });
-  /** The extension page of the item. It stays the same object, so its frame loads again only for a new page. */
+  const projectItem = () => itemPage()?.extension.id === "projects" ? itemPage() : undefined;
+  const boardClosedKey = (address: string) => `mage:project-board-closed:${address}`;
+  const boardWasClosed = (address: string) => {
+    try { return localStorage.getItem(boardClosedKey(address)) === "1"; }
+    catch { return false; }
+  };
+  const rememberBoard = (address: string, closed: boolean) => {
+    try {
+      if (closed) localStorage.setItem(boardClosedKey(address), "1");
+      else localStorage.removeItem(boardClosedKey(address));
+    } catch { /* The browser can block local storage. */ }
+  };
+  /** Keep the page in its frame until the address changes. */
   const itemPanelAddress = createMemo(() => {
     const page = itemPage();
     const panel = page?.item.thread?.panel;
@@ -693,6 +705,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const itemPanel = createMemo(on(itemPanelAddress, (address): PanelDefinition | undefined => {
     if (!address) return;
     const [gateway, extensionId, url] = JSON.parse(address) as [string | null, string, string];
+    const project = extensionId === "projects";
+    const [dirty, setDirty] = createSignal(false);
     const panel = () => itemPage()?.item.thread?.panel;
     const label = () => panel()?.name ?? "";
     return {
@@ -703,26 +717,36 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       named: true,
       bare: true,
       question: () => itemPage()?.item.question,
+      ...(project && { dirty, onOpen: () => rememberBoard(address, false), onClose: () => rememberBoard(address, true) }),
       content: () => {
-        // Read once: a change of the window size applies when the panel opens again.
+        // Read the window size when the panel opens.
         const name = untrack(isPhone) ? "phone" : undefined;
         // False after the person closes this panel or leaves the chat, also when they open it again.
         let shown = true;
-        onCleanup(() => { shown = false; });
+        onCleanup(() => { shown = false; setDirty(false); });
         return <FrameView mode="panel" renderHeader={() => null} errorReload name={name}
-          onMessage={(data) => void onPanelMessage(data, () => shown)}
+          onFrameLoad={project && gateway ? (frame) => frame.contentWindow?.postMessage({ type: "mage:project-gateway", name: gateway }, "*") : undefined}
+          onMessage={(data) => {
+            if (!shown) return;
+            const message = (data ?? {}) as { type?: unknown; dirty?: unknown };
+            if (message.type === "mage:project-dirty") {
+              if (project && typeof message.dirty === "boolean") setDirty(message.dirty);
+            } else void onPanelMessage(data, () => shown, project);
+          }}
           target={{ kind: "extension", gateway: gateway ?? undefined, extensionId, key: address, url, title: untrack(label) }} />;
       },
     };
   }));
   /** The messages of a panel page. All other messages and fields do nothing. */
-  async function onPanelMessage(data: unknown, shown: () => boolean) {
+  async function onPanelMessage(data: unknown, shown: () => boolean, project: boolean) {
     const { type, run } = (data ?? {}) as { type?: unknown; run?: unknown };
-    if (type === "mage:answer") {
-      // On a phone, an open file or dashboard covers the chat too.
-      panels.close(isPhone() ? appViews.close : undefined);
-      // The close is drawn by now, so the chat is no longer inert and the box can take the focus.
-      textareaRef?.focus();
+    if (type === "mage:answer" || (project && type === "mage:ask-lead")) {
+      const phone = isPhone();
+      if (type === "mage:answer" || phone) panels.close(() => {
+        if (phone) appViews.close();
+        queueMicrotask(() => textareaRef?.focus());
+      });
+      else textareaRef?.focus();
       return;
     }
     if (type === "mage:open-webhooks") {
@@ -1052,6 +1076,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     });
     // The first tail read can use the one that a pointer on the sidebar row started. The live
     // subscription then reads or sends the tail again, so an answer some seconds old is safe here.
+    const cached = peekCached<FeedWindow>(cacheKey);
+    const [project, setProject] = createSignal(cached?.project);
     let first = true;
     const read = (selector: FeedSelector = {}) => {
       const newest = Object.keys(selector).length === 0;
@@ -1061,10 +1087,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       if (!newest) return page;
       return page.then((found) => {
         confirmed = true;
+        setProject(found.project);
         return found;
       });
     };
-    const feed = createFeedWindow(read, preserveFeedScroll, peekCached(cacheKey));
+    const feed = createFeedWindow(read, preserveFeedScroll, cached);
     const details = createFeedDetails((id, signal) => fetchFeedDetail(agentId, id, signal, thread), preserveFeedScroll);
     const subagents = createChatSubagents(agentId, thread ? `thread:${thread}` : "main", (run) => void jumpToSubagentReport(run), panels.close);
     const agentRuns = createChatAgentRuns(agentId, thread ? `thread:${thread}` : "main");
@@ -1115,9 +1142,20 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       watch?.stop();
       stop?.();
     });
-    return { feed, details, watch, subagents, agentRuns };
+    return { feed, details, watch, subagents, agentRuns, project };
   }));
   const feed = () => feedChat()?.feed;
+  const threadExtensionOff = () => threadId() ? feed()?.threadExtensionOff() : undefined;
+  const composerBlocked = () => !!threadExtensionOff();
+  const projectTitle = () => projectItem()?.item.title ?? feedChat()?.project()?.title;
+  const projectWelcome = () => !!projectItem() && !feedChat()?.project()?.archived && !composerBlocked();
+  const projectsFeaturesHref = () => {
+    if (threadExtensionOff()?.id !== "projects" || !extensionsAgent()) return;
+    const requester = extensionsRequester();
+    if (!requester.ready || requester.unknown) return;
+    if (isSingleUser(requester) && requester.gateway === undefined) return "/settings/features";
+    if (requester.isSuperadmin) return adminHref("features", requester.gateway);
+  };
 
   const session = createChatSession({
     durableMainEnabled: durableMain,
@@ -1276,7 +1314,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const repair = useMissingSetup();
   const firstChat = createFirstChat({
     agentId: () => params.agentId, sessionId: explicitSessionId, chat: session,
-    ready: () => !!agent() && historyLoaded()?.scope === currentSession() && !loading(),
+    ready: () => !composerBlocked() && !!agent() && historyLoaded()?.scope === currentSession() && !loading(),
   });
   const [subagentModels] = createResource(() => {
     const chat = feedChat()?.subagents;
@@ -1324,6 +1362,22 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       if (saved) appViews.restore(saved, !!feed());
     }
     setPanelStorageReady(true);
+  });
+  let boardVisit: string | undefined;
+  let boardDecided = false;
+  createEffect(() => {
+    const visit = JSON.stringify([params.agentId, linkThread()]);
+    if (visit !== boardVisit) { boardVisit = visit; boardDecided = false; }
+    if (boardDecided || routing() || !linkThread()) return;
+    if (searchParams.panel || searchParams.tab || dashboardFromUrl() || location.state?.openPanel) {
+      boardDecided = true;
+      return;
+    }
+    const address = itemPanelAddress();
+    if (!projectItem() || !address || !panelStorageReady() || historyLoaded()?.scope !== currentSession()) return;
+    boardDecided = true;
+    if (!projectWelcome() || isPhone() || boardWasClosed(address) || panels.active() || log() || appViews.tabs().length) return;
+    if (canOpenProjectPanel(chatViewRef?.getBoundingClientRect().width ?? 0)) panels.openAutomatically("item-panel");
   });
   // Opens the queued views from the oldest on, and stops at the first one the conversation does not hold yet:
   // a history response older than a live result drops it until the next response. A view that a history
@@ -1374,6 +1428,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const viewMessageTimes = new Map<string, number[]>();
   createEffect(on(() => `${params.agentId}\n${session.appSessionId() ?? currentSession()}`, () => viewMessageTimes.clear()));
   const handleViewMessage = async (viewKey: string, text: string): Promise<void> => {
+    if (composerBlocked()) throw new Error("You cannot send a message in this chat now.");
     if (threads.draftActive()) throw new Error("Send the first message from the draft tab.");
     const trimmed = text.trim();
     if (!trimmed) throw new Error("Message is empty");
@@ -1408,7 +1463,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // centered position to the docked one.
   const heroEmpty = createMemo(
     () =>
-      threads.draftActive() || (!unresolved() && !loading() &&
+      threads.draftActive() || (!unresolved() && (!composerBlocked() || !!projectTitle()) && !loading() &&
       !isStreaming() &&
       (!linked() || historyLoaded()?.scope === currentSession()) &&
       (feed() ? historyLoaded()?.empty === true : simpleMessages().length === 0 && fullMessages().length === 0) &&
@@ -1676,6 +1731,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   });
 
   const canAttachFiles = () =>
+    !composerBlocked() &&
     !loading() &&
     !uploadingFiles() &&
     !isStreaming() &&
@@ -1695,11 +1751,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   };
 
   const resizeTextarea = () => {
-    if (!textareaRef) return;
+    if (!textareaRef || composerBlocked()) return;
     textareaRef.style.height = "auto";
     textareaRef.style.height = `${textareaRef.scrollHeight}px`;
   };
-  createEffect(on(composer, () => queueMicrotask(resizeTextarea), { defer: true }));
+  createEffect(on([composer, composerBlocked], () => queueMicrotask(resizeTextarea), { defer: true }));
 
   const prefillSuggestion = (prompt: string) => {
     setInput(prompt);
@@ -1995,10 +2051,22 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
   };
 
+  const [lockedStopError, setLockedStopError] = createSignal("");
+  createEffect(on([currentSession, composerBlocked], ([scope, blocked], previous) => {
+    if (previous?.[0] === scope && previous[1] === blocked) return;
+    setLockedStopError("");
+    if (previous?.[0] === scope && previous[1] && !blocked) setDurableSendError("");
+  }));
+
   const handleStop = async (unbound = false) => {
     if (threads.draftActive()) return;
-    const result = await session.stop(unbound || (!!threadId() && threadPosting().has(currentSession()) && !feed()?.live()));
-    if (result.error) setUploadError(result.error);
+    const scope = currentSession();
+    setLockedStopError("");
+    const result = await session.stop(unbound || (!!threadId() && threadPosting().has(scope) && !feed()?.live()));
+    if (result.error && scope === currentSession()) {
+      if (composerBlocked()) setLockedStopError(result.error);
+      else setUploadError(result.error);
+    }
     if (result.status === "already_finished") showToast("Run already finished.");
   };
 
@@ -2071,7 +2139,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   let draftMessageUsed = false;
   createEffect(() => {
     const message = location.state?.draftMessage;
-    if (!message || draftMessageUsed || loading() || !agent()) return;
+    if (!message || draftMessageUsed || composerBlocked() || loading() || !agent()) return;
     draftMessageUsed = true;
     navigate(`${location.pathname}${location.search}`, { replace: true, state: { mainAgentHome: location.state?.mainAgentHome } });
     if (simpleMessages().length || fullMessages().length) return;
@@ -2084,7 +2152,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     agentId: createMemo(() => shell() && !conversationsOff() ? params.agentId : undefined),
     gateway: chatGateway, agentName, chat: currentSession,
     text: input, setText: setInput, textarea: () => textareaRef,
-    locked: () => !!impersonationStatus()?.active || uploadingFiles(),
+    locked: () => composerBlocked() || !!impersonationStatus()?.active || uploadingFiles(),
     onPlaced: () => resizeTextarea(),
   });
   /** The name over each reply of an item page. */
@@ -2323,12 +2391,17 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
       <div class="chat-body" role="region" aria-label="Chat transcript">
         <div class="hero-spacer hero-spacer-top" />
-        <div class="hero" aria-hidden={linked() ? !heroShown() : undefined}>
+        <div class="hero" aria-hidden={linked() || projectTitle() ? !heroShown() : undefined}>
           <div class="hero-avatar">
             <AgentAvatarFill avatar={agent()?.avatar} agentId={params.agentId} class="avatar-img" emojiClass="avatar-emoji"
               label={agent()?.avatar ? agent()?.name : undefined} idleMotion state={shownWorking() ? "working" : "idle"} />
           </div>
-          <h1 class="hero-one-liner">{heroOneLiner()}</h1>
+          <Show when={projectTitle()} fallback={<h1 class="hero-one-liner">{heroOneLiner()}</h1>}>
+            {(title) => <>
+              <h1 class="hero-one-liner hero-project-name" classList={{ "hero-project-name-active": projectWelcome() }} title={title()}>{title()}</h1>
+              <Show when={projectWelcome()}><p class="hero-project-intro">Let's tackle this project.</p></Show>
+            </>}
+          </Show>
         </div>
 
         <div
@@ -2366,7 +2439,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             </Show>
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
-              tailFirst drawBlocks controls={!impersonationStatus()?.active} onAnswer={postAnswer} scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
+              tailFirst drawBlocks controls={!impersonationStatus()?.active && !composerBlocked()} onAnswer={postAnswer} scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} agentRuns={showsConversations() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               head={replyHead()} workers={!!itemPage()}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}
@@ -2435,7 +2508,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </ul>
       </Show>
 
-      <Show when={firstChat.failed()}>
+      <Show when={!composerBlocked() && firstChat.failed()}>
         <WarningBox class="desktop-chat-repair" icon="circle-alert" role="alert" actions={
           <div class="desktop-chat-repair-actions">
             <Button size="sm" icon="rotate-cw" onClick={() => void firstChat.retry()}>Try again</Button>
@@ -2458,8 +2531,22 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </WarningBox>
       </Show>
 
-      <ComposerAttachmentNotices drop={drop.isFileDragActive()} error={composer().files.uploadError() || durableSendError()} />
-      <div class="input-area">
+      <Show when={threadExtensionOff()}>{(extension) =>
+        <div class="chat-readonly-notice" role="status">
+          <span><Icon name="lock" aria-hidden="true" /> {extension().name ?? (extension().id.charAt(0).toUpperCase() + extension().id.slice(1))} is off, so this chat is read-only.</span>
+          <div class="chat-readonly-actions">
+            <Show when={projectsFeaturesHref()}>{(href) => <A href={href()}>Turn it on in Features</A>}</Show>
+            <Show when={isStreaming()}>
+              <Button size="sm" onClick={() => void handleStop()} disabled={stopping()} aria-label="Stop agent" aria-busy={stopping()}>
+                {stopping() ? "Stopping…" : "Stop"}
+              </Button>
+            </Show>
+          </div>
+        </div>
+      }</Show>
+      <ComposerAttachmentNotices drop={!composerBlocked() && drop.isFileDragActive()}
+        error={composerBlocked() ? lockedStopError() : composer().files.uploadError() || durableSendError()} />
+      <div class="input-area" style={{ display: composerBlocked() ? "none" : undefined }}>
         <input
           ref={fileInputRef}
           class="file-input"
@@ -2467,7 +2554,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           accept={FILE_INPUT_ACCEPT}
           multiple
           onChange={(e) => {
-            if (isStreaming() || impersonationStatus()?.active) return;
+            if (composerBlocked() || isStreaming() || impersonationStatus()?.active) return;
             const files = e.currentTarget.files;
             if (!files || files.length === 0) return;
             addPendingFiles(files);
@@ -2534,10 +2621,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
                   ? `Message about ${activeDashboardTitle()}…`
                   : isStreaming() && busyMode() === "steer"
                     ? `Add to what ${spokenName()} is doing…`
-                    : `Message ${spokenName()}…`
+                    : heroShown() && projectTitle() ? "Message the Lead…" : `Message ${spokenName()}…`
             }
             value={input()}
-            disabled={impersonationStatus()?.active}
+            disabled={composerBlocked() || impersonationStatus()?.active}
             readOnly={uploadingFiles()}
             onInput={(e) => {
               setInput(e.currentTarget.value);
@@ -2561,6 +2648,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
         <div
           class="suggestion-slot"
+          style={{ display: composerBlocked() ? "none" : undefined }}
         >
           <Show when={shownSuggestions().length > 0}>
             <SuggestionCards
@@ -2579,7 +2667,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       </Show>
       </div>
       <Show when={panels.active() || viewsCovered() || appViews.tabs().length > 0}>
-        <ChatSidePanel defaultWidth={panels.active()?.bare ? 384 : undefined} durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
+        <ChatSidePanel defaultWidth={panels.active()?.bare ? 384 : undefined} project={!!projectItem() && panels.isOpen("item-panel")} durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
           label={log() ? (itemPage() ? "Worker log" : "Subagent log") : undefined}>
           <div class="chat-artifact-layer" hidden={viewsCovered()}>
             <ChatPanelTabs appViews={appViews} agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading}

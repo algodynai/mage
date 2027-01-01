@@ -4830,6 +4830,58 @@ describe("ChatView abort handling", () => {
     return { container, post, composer: getByRole(container, "textbox") as HTMLTextAreaElement };
   }
 
+  it("keeps the ordinary thread composer visible and focused through a slow read that fails", async () => {
+    const held = Promise.withResolvers<Response>();
+    const readKiln = vi.fn(() => held.promise);
+    const { container, composer } = await renderAttachmentThread(() =>
+      routeState.thread === "kiln" ? readKiln() : Response.json(feedWindow([feedMessage(1)])));
+    await within(container).findByText("Orchard request 1");
+    composer.focus();
+    getByRole(container, "tab", { name: "Kiln" }).click();
+    await waitFor(() => expect(readKiln).toHaveBeenCalled());
+    expect(getByRole(container, "textbox")).toBe(composer);
+    expect(composer.disabled).toBe(false);
+    expect(document.activeElement).toBe(composer);
+    fireEvent.input(composer, { target: { value: "Keep these words" } });
+    held.resolve(new Response(null, { status: 502 }));
+    await within(container).findByText("Could not load messages.");
+    expect(getByRole(container, "textbox")).toBe(composer);
+    expect(composer.disabled).toBe(false);
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("Keep these words");
+  });
+
+  it("restores the draft after the gateway refuses a send that finishes uploading during a lock", async () => {
+    let off = false;
+    const threadExtensionOff = { id: "projects", name: "Projects" };
+    const { container, post, composer } = await renderAttachmentThread(() => Response.json({
+      ...feedWindow([feedMessage(1)]), ...(off && { threadExtensionOff }),
+    }));
+    await within(container).findByText("Orchard request 1");
+    const refusal = 'This thread belongs to the extension "projects", which is off.';
+    post.mockReturnValueOnce(Response.json({ error: refusal }, { status: 403 }));
+    const upload = Promise.withResolvers<Array<{ path: string; filename: string; mimeType: string }>>();
+    uploadFilesMock.mockImplementationOnce(() => upload.promise);
+    fireEvent.input(composer, { target: { value: "Files for the kiln" } });
+    composer.dispatchEvent(createFileDragEvent("drop", [new File(["notes"], "notes.txt", { type: "text/plain" })]));
+    fireEvent.click(getByRole(container, "button", { name: "Send message" }));
+    await waitFor(() => expect(uploadFilesMock).toHaveBeenCalledTimes(1));
+    off = true;
+    window.dispatchEvent(new Event("sidebar-changed"));
+    await within(container).findByText("Projects is off, so this chat is read-only.");
+    upload.resolve([{ path: "/media/inbound/notes.txt", filename: "notes.txt", mimeType: "text/plain" }]);
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      sessionId: "thread:glaze", message: "Files for the kiln", attachments: [{ path: "/media/inbound/notes.txt", filename: "notes.txt", mimeType: "text/plain" }],
+    })));
+    await waitFor(() => expect(composer.value).toBe("Files for the kiln"));
+    off = false;
+    window.dispatchEvent(new Event("sidebar-changed"));
+    await within(container).findByRole("button", { name: "Remove notes.txt" });
+    expect(composer.value).toBe("Files for the kiln");
+    expect(queryByText(container, refusal)).toBeNull();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     { chat: "Main", thread: undefined, sessionId: "durable-main" },
     { chat: "a thread", thread: "glaze", sessionId: "thread:glaze" },
@@ -4909,6 +4961,18 @@ describe("ChatView abort handling", () => {
 
   const yes = (id: string): FeedItem => ({ id, role: "assistant", timestamp: 1, toolCallCount: 0,
     text: '```openui-lang\nroot = Button("Yes")\n```' });
+
+  it("turns off the buttons of a drawn block while the extension of the thread is off", async () => {
+    let off = false;
+    const { container, sends, buttons } = await openButtons([yes("m_1")], "glaze",
+      () => ({ ...feedWindow([yes("m_1")]), ...(off && { threadExtensionOff: { id: "projects", name: "Projects" } }) }));
+    off = true;
+    window.dispatchEvent(new Event("sidebar-changed"));
+    await within(container).findByText("Projects is off, so this chat is read-only.");
+    await waitFor(() => expect(buttons()[0]!.getAttribute("aria-disabled")).toBe("true"));
+    fireEvent.click(buttons()[0]!);
+    expect(sends).toHaveLength(0);
+  });
 
   it("keeps the shown page when the person answers a reply that has newer messages after it", async () => {
     let reads = 0;
@@ -9467,6 +9531,40 @@ describe("ChatView abort handling", () => {
     expect(streamMessageMock.mock.calls.map((call) => call[1])).toEqual(["Count the trees", "Select the pears"]);
     expect(cleanup).not.toHaveBeenCalled();
     expect(postAbortMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a view message while its thread is locked", async () => {
+    enableAppViews();
+    routeState.thread = "glaze";
+    fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
+    const view = { server: "fixture", tool: "draw", resourceUri: "ui://fixture/view.html", recordId: "drawing-record" };
+    const feed: FeedWindow = {
+      ...feedWindow([feedMessage(1)]),
+      threadExtensionOff: { id: "projects", name: "Projects" },
+      live: {
+        runId: "drawing-run", text: "Drawing the orchard", reasoning: [],
+        toolCalls: [{ id: "garden-drawing", name: "fixture_draw", status: "done", isError: false, result: { text: "Drawn", view } }],
+      },
+    };
+    const post = vi.fn(() => Response.json({ status: "accepted", submissionId: 1 }, { status: 202 }));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/feed?")) return Response.json(feed);
+      if (url.endsWith("/messages") && init?.method === "POST") return post();
+      return Response.json({});
+    });
+    const { container } = await renderDurableView();
+    await within(container).findByText("Projects is off, so this chat is read-only.");
+    const frame = await within(container).findByTitle("fixture MCP App") as HTMLIFrameElement;
+    initializeApp(frame);
+    const replies = vi.spyOn(frame.contentWindow!, "postMessage");
+    appMessage(frame, { jsonrpc: "2.0", id: "locked-view", method: "ui/message", params: {
+      role: "user", content: [{ type: "text", text: "Select the pears" }],
+    } });
+    await waitFor(() => expect(replies).toHaveBeenCalledWith(expect.objectContaining({
+      id: "locked-view", error: expect.objectContaining({ message: "You cannot send a message in this chat now." }),
+    }), "https://apps.test"));
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("refuses an MCP App message while the composer prepares an archived send", async () => {

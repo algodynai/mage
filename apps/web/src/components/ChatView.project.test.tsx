@@ -5,7 +5,8 @@ import { render } from "solid-js/web";
 import { A, Route, Router } from "@solidjs/router";
 import { ChatView } from "./ChatView";
 import { ToolbarOnlyShell } from "./ChatView.test-shell";
-import { clearCached } from "../api/cache";
+import { clearCached, putCached } from "../api/cache";
+import { chatFeedKey } from "../lib/chat-prefetch";
 import { saveDurableMode } from "../api/durable-mode";
 import { PageNavigationContext } from "../api/core";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
@@ -21,9 +22,12 @@ vi.mock("../api", async (original) => ({
     return Object.assign(() => {}, { send() {} });
   },
 }));
-vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+const session = vi.hoisted(() => ({ role: undefined as string | undefined }));
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false,
+  data: session.role ? { user: { id: "reader", role: session.role } } : null,
+}) }));
 
-type Options = { agentId?: string; phone?: boolean; threadsAsTabs?: boolean; path?: string; respond?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined };
+type Options = { agentId?: string; phone?: boolean; width?: number; threadsAsTabs?: boolean; path?: string; respond?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined };
 
 const project = (title = "Billing tests", thread: object = {}, agentId = "lead") => ({
   type: "project", id: "billing", key: "ext//projects/project/billing", title,
@@ -50,6 +54,7 @@ let dispose: (() => void) | undefined;
 const give = (...extensions: object[]) => { items = () => Response.json({ extensions }); };
 
 beforeEach(() => {
+  session.role = undefined;
   setCapabilitiesForTests({ multiUser: false });
   give(projects(project()));
   threads = [];
@@ -76,10 +81,12 @@ afterEach(() => {
   clearCached();
   resetExtensionItemsForTests();
   resetCapabilitiesForTests();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-async function mount({ agentId = "lead", phone = false, threadsAsTabs = true, path, respond }: Options = {}) {
+async function mount({ agentId = "lead", phone = false, width, threadsAsTabs = true, path, respond }: Options = {}) {
+  if (width !== undefined) vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, width, 700));
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: phone, addEventListener() {}, removeEventListener() {} })));
   const gateway = agentId.split("@")[1];
   const agent = { id: agentId, name: "Project Lead", durable: true, ...(gateway && { gateway }) };
@@ -174,6 +181,137 @@ it("opens the thread page when the items cannot be read, and the project page af
 });
 
 const changed = () => window.dispatchEvent(new Event("sidebar-changed"));
+const readOnlyText = "Projects is off, so this chat is read-only.";
+const featuresLink = "Turn it on in Features";
+const projectFeed = { items: [reply], hasBefore: false, hasAfter: false, live: null };
+const projectsOff = { threadExtensionOff: { id: "projects", name: "Projects" } };
+
+it.each([
+  ["single-user owner", "lead", undefined, "/settings/features"],
+  ["local superadmin", "lead", "superadmin", "/settings/admin/features"],
+  ["linked superadmin", "lead@Mac-Studio", "superadmin", "/settings/admin/features?gateway=Mac-Studio"],
+  ["admin", "lead", "admin", undefined],
+  ["member", "lead@Mac-Studio", "user", undefined],
+] as const)("shows the read-only chat for this role: %s", async (_label, agentId, role, href) => {
+  give();
+  const linked = agentId.includes("@");
+  if (!linked && role) {
+    session.role = role;
+    setCapabilitiesForTests({ multiUser: true, user: { id: "reader", role } });
+  }
+  const { view } = await mount({ agentId, respond: (url) => {
+    if (url.includes("/feed?")) return Response.json({ ...projectFeed, ...projectsOff });
+    if (linked && url === "/api/relay/gateways/Mac-Studio/api/capabilities") {
+      return Response.json({ multiUser: true, extensions: {}, user: { id: "reader", role } });
+    }
+  } });
+  expect(await view.findByText(readOnlyText)).toBeTruthy();
+  expect(view.getByText(reply.text)).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
+  expect(view.queryByRole("button", { name: "Send message" })).toBeNull();
+  if (href) expect((await view.findByRole("link", { name: featuresLink })).getAttribute("href")).toBe(href);
+  else expect(view.queryByRole("link", { name: featuresLink })).toBeNull();
+});
+
+it("keeps the message box until the first feed reports that the extension is off", async () => {
+  give();
+  const held = Promise.withResolvers<Response>();
+  const read = vi.fn(() => held.promise);
+  const { view } = await mount({ respond: (url) => url.includes("/feed?") ? read() : undefined });
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
+  expect((view.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false);
+  held.resolve(Response.json({ ...projectFeed, threadExtensionOff: { id: "field-notes", name: "Field Notes" } }));
+  expect(await view.findByText("Field Notes is off, so this chat is read-only.")).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
+  expect(view.queryByRole("link", { name: featuresLink })).toBeNull();
+});
+
+it("shows a known lock from the cached feed while a new read is pending", async () => {
+  give();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now - 60_000);
+  putCached(chatFeedKey("lead", "t-1"), { ...projectFeed, ...projectsOff });
+  clock.mockRestore();
+  const held = Promise.withResolvers<Response>();
+  const read = vi.fn(() => held.promise);
+  const { view } = await mount({ respond: (url) => url.includes("/feed?") ? read() : undefined });
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
+  expect(view.getByText(readOnlyText)).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
+  held.resolve(Response.json(projectFeed));
+  expect(await view.findByRole("textbox")).toBeTruthy();
+});
+
+it.each([200, 500])("keeps Stop available when a running chat locks (HTTP %i)", async (status) => {
+  let off = false;
+  const live = { runId: "kiln", text: "Checking the kiln.", reasoning: [], toolCalls: [] };
+  const stop = vi.fn<(body: unknown) => Response>(() => Response.json({ status: "stopped" }, { status }));
+  const { view } = await mount({ respond: (url, init) => {
+    if (url.includes("/feed?")) return Response.json({ ...projectFeed, live, ...(off ? projectsOff : {}) });
+    if (url === "/api/agents/lead/stop" && init?.method === "POST") return stop(JSON.parse(String(init.body)));
+  } });
+  await view.findByRole("button", { name: "Stop agent" });
+  const files = [new File(["notes"], "notes.txt", { type: "text/plain" })];
+  fireEvent.drop(view.getByRole("textbox"), { dataTransfer: { types: ["Files"], files } });
+  const oldError = "Wait for the current response before attaching files.";
+  expect(await view.findByText(oldError)).toBeTruthy();
+  off = true;
+  changed();
+  await view.findByText(readOnlyText);
+  expect(view.queryByRole("textbox")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Stop agent" }));
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledWith({ threadId: "t-1", runId: "kiln" }));
+  expect(view.queryByText(oldError)).toBeNull();
+  if (status === 500) expect((await view.findByRole("alert")).textContent).toBe("Failed to stop run");
+});
+
+it.each(["lead", "lead@Mac-Studio"])("keeps the draft when the sidebar signal locks and unlocks %s", async (agentId) => {
+  const extension = projects(project("Billing tests", {}, agentId));
+  const sidebar = () => {
+    if (agentId.includes("@")) {
+      items = () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok", extensions: off ? [] : [extension] }] });
+    } else give(...off ? [] : [extension]);
+  };
+  let off = false;
+  sidebar();
+  const send = vi.fn(() => Response.json({}));
+  const { view } = await mount({ agentId, respond: (url, init) => {
+    if (url.includes("/feed?")) return Response.json({ ...projectFeed, ...(off ? projectsOff : {}) });
+    if (init?.method === "POST" && (url.includes("/threads/") || url.includes("/upload"))) return send();
+  } });
+  await view.findByRole("button", { name: "Send message" });
+  const draft = await view.findByPlaceholderText("Message the Lead…") as HTMLTextAreaElement;
+  const text = "Keep the next draft\nLine two\nLine three\nLine four";
+  const textareaHeight = () => draft.disabled ? 0 : 80;
+  Object.defineProperty(draft, "scrollHeight", { get: textareaHeight });
+  fireEvent.input(draft, { target: { value: text } });
+  off = true;
+  sidebar();
+  changed();
+  const notice = await view.findByText(readOnlyText);
+  expect(view.queryByRole("button", { name: "Send message" })).toBeNull();
+  const files = [new File(["draft"], "notes.txt", { type: "text/plain" })];
+  fireEvent.drop(notice, { dataTransfer: { types: ["Files"], files } });
+  expect(send).not.toHaveBeenCalled();
+  draft.style.height = "0px";
+  off = false;
+  sidebar();
+  changed();
+  await view.findByRole("button", { name: "Send message" });
+  const restored = await view.findByPlaceholderText("Message the Lead…") as HTMLTextAreaElement;
+  expect(restored.value).toBe(text);
+  await vi.waitFor(() => expect(restored.style.height).toBe("80px"));
+  expect(view.queryByText(readOnlyText)).toBeNull();
+  expect(view.queryByText("notes.txt")).toBeNull();
+});
+
+it("keeps the composer available if an older linked gateway omits the field", async () => {
+  give();
+  const { view } = await mount({ agentId: "lead@Mac-Studio" });
+  await view.findByText(reply.text);
+  expect(view.getByRole("button", { name: "Send message" })).toBeTruthy();
+  expect(view.queryByText(readOnlyText)).toBeNull();
+});
 
 it("takes the new name after a rename, and keeps the page while its gateway misses a read", async () => {
   const studio = (title: string) => () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok",
@@ -428,6 +566,130 @@ it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone:
 
 const post = (frame: HTMLIFrameElement, data: unknown, source: Window | null = frame.contentWindow) =>
   window.dispatchEvent(new MessageEvent("message", { data, source }));
+const emptyFeed = (archived = false, off = false) => Response.json({
+  items: [], hasBefore: false, hasAfter: false, live: null, project: { title: "Billing tests", archived },
+  ...(off && { threadExtensionOff: { id: "projects", name: "Projects" } }),
+});
+
+it("opens the Board on a desktop and remembers only an explicit close", async () => {
+  give(projects(project("Billing tests", board)));
+  const visit = () => mount({ width: 900 });
+  const first = await visit();
+  const frame = await first.view.findByTitle<HTMLIFrameElement>("Board view");
+  expect(within(first.view.getByRole("region", { name: "Chat transcript" })).queryByRole("heading", { name: "Billing tests" })).toBeNull();
+  post(frame, { type: "mage:answer" });
+  await vi.waitFor(() => expect(first.view.queryByTitle("Board view")).toBeNull());
+  dispose?.();
+  const second = await visit();
+  await second.view.findByTitle("Board view");
+  second.header().getByRole("button", { name: "Board" }).click();
+  expect(second.view.queryByTitle("Board view")).toBeNull();
+  dispose?.();
+  const third = await visit();
+  await third.view.findByText(reply.text);
+  const button = third.header().getByRole("button", { name: "Board" });
+  expect(third.view.queryByTitle("Board view")).toBeNull();
+  button.click();
+  await third.view.findByTitle("Board view");
+  dispose?.();
+  const fourth = await visit();
+  await fourth.view.findByTitle("Board view");
+});
+
+it("keeps the last panel of a normal chat after a Board opens by default", async () => {
+  const normal = () => mount({ path: "/chat/lead" });
+  const first = await normal();
+  (await first.header().findByRole("button", { name: "Memory" })).click();
+  await first.view.findByRole("region", { name: "Memory" });
+  dispose?.();
+  give(projects(project("Billing tests", board)));
+  const projectChat = await mount({ width: 900 });
+  await projectChat.view.findByTitle("Board view");
+  dispose?.();
+  const last = await normal();
+  await last.header().findByRole("button", { name: "Memory" });
+  fireEvent.keyDown(window, { key: ".", metaKey: true });
+  expect(last.view.getByRole("region", { name: "Memory" })).toBeTruthy();
+});
+
+it("remembers a Board close from the panel shortcut", async () => {
+  give(projects(project("Billing tests", board)));
+  const first = await mount({ width: 900 });
+  await first.view.findByTitle("Board view");
+  fireEvent.keyDown(window, { key: ".", ctrlKey: true });
+  expect(first.view.queryByTitle("Board view")).toBeNull();
+  dispose?.();
+  const last = await mount({ width: 900 });
+  await last.view.findByText(reply.text);
+  await last.header().findByRole("button", { name: "Board" });
+  await later();
+  expect(last.view.queryByTitle("Board view")).toBeNull();
+});
+
+it("keeps the cursor in the message box when the Board opens by default", async () => {
+  give(projects(project("Billing tests", board)));
+  const feed = Promise.withResolvers<Response>();
+  const { view } = await mount({ width: 900, respond: (url) => url.includes("/feed?") ? feed.promise : undefined });
+  try {
+    const composer = await view.findByPlaceholderText("Message the Lead…");
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+    feed.resolve(emptyFeed());
+    await view.findByTitle("Board view");
+    expect(document.activeElement).toBe(composer);
+  } finally { feed.resolve(emptyFeed()); }
+});
+
+it.each([{ width: 805, phone: false }, { width: 390, phone: true }])("leaves the welcome screen clear at $width px", async (layout) => {
+  give(projects(project("Billing tests", { ...board, role: undefined })));
+  const { header, view } = await mount({ ...layout, respond: (url) => url.includes("/feed?") ? emptyFeed() : undefined });
+  const transcript = within(view.getByRole("region", { name: "Chat transcript" }));
+  const heading = await transcript.findByRole("heading", { name: "Billing tests" });
+  expect(heading.title).toBe("Billing tests");
+  expect(transcript.getByText("Let's tackle this project.")).toBeTruthy();
+  const composer = view.getByPlaceholderText<HTMLTextAreaElement>("Message the Lead…");
+  expect(view.queryByTitle("Board view")).toBeNull();
+  header().getByRole("button", { name: "Board" }).click();
+  post(await view.findByTitle<HTMLIFrameElement>("Board view"), { type: "mage:ask-lead" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(composer));
+  expect(composer.value).toBe("");
+  expect(!!view.queryByTitle("Board view")).toBe(!layout.phone);
+});
+
+it("opens the linked Board named in the address and gives the frame the gateway name", async () => {
+  const agentId = "lead@Mac-Studio";
+  items = studioItems(project("Billing tests", board, agentId));
+  const { view } = await mount({ agentId, phone: true, path: "/chat/lead%40Mac-Studio?thread=t-1&panel=item-panel", respond: linkedView });
+  const frame = await view.findByTitle<HTMLIFrameElement>("Board view");
+  expect(frame.name).toBe("phone");
+  const send = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+  fireEvent.load(frame);
+  expect(send).toHaveBeenCalledWith({ type: "mage:project-gateway", name: "Mac-Studio" }, "*");
+});
+
+it("uses the Mage discard prompt on close and when leaving a project with unsaved edits", async () => {
+  const { view, header, frame } = await openPanel(places[0]!);
+  post(frame, { type: "mage:project-dirty", dirty: true });
+  const prompt = () => within(document.body).findByRole("alertdialog", { name: "Discard unsaved changes?" });
+  header().getByRole("button", { name: "Board" }).click();
+  within(await prompt()).getByRole("button", { name: "Keep editing" }).click();
+  expect(view.getByTitle("Board view")).toBe(frame);
+  view.getByRole("link", { name: "Sidebar: new thread" }).click();
+  expect(location.search).toContain("thread=t-1");
+  within(await prompt()).getByRole("button", { name: "Discard" }).click();
+  await vi.waitFor(() => expect(location.search).not.toContain("thread=t-1"));
+  expect(view.queryByTitle("Board view")).toBeNull();
+});
+
+it.each([{ archived: true, off: false }, { archived: false, off: true }])("shows only the project name in the welcome screen: %j", async ({ archived, off }) => {
+  give();
+  const { view } = await mount({ width: 900, respond: (url) => url.includes("/feed?") ? emptyFeed(archived, off) : undefined });
+  const transcript = within(view.getByRole("region", { name: "Chat transcript" }));
+  await transcript.findByRole("heading", { name: "Billing tests" });
+  expect(transcript.queryByText("Let's tackle this project.")).toBeNull();
+  expect(view.queryByTitle("Board view")).toBeNull();
+});
+
 const openLog = (frame: HTMLIFrameElement, run: unknown = "run-1") => post(frame, { type: "mage:open-log", run, extra: 1 });
 const worker = { id: "run-1", label: "Survey", status: "done", mode: "async", cwd: "/tmp", prompt: "Count the areas.",
   startedAt: "2026-10-01T10:00:00.000Z", finishedAt: "2026-10-01T10:06:00.000Z", updates: [], archived: true };
@@ -451,6 +713,20 @@ it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone:
     expect(view.getByText("Four areas have no tests.")).toBeTruthy();
     expect(view.queryByText(unavailable)).toBeNull();
   });
+
+it("asks once before a worker log replaces a Board with a draft", async () => {
+  const { view, frame } = await openPanel(places[0]!, { respond: workers(runs(worker)) });
+  post(frame, { type: "mage:project-dirty", dirty: true });
+  const prompt = () => within(document.body).findByRole("alertdialog", { name: "Discard unsaved changes?" });
+  openLog(frame);
+  within(await prompt()).getByRole("button", { name: "Keep editing" }).click();
+  expect(view.getByTitle("Board view")).toBe(frame);
+  expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+  openLog(frame);
+  within(await prompt()).getByRole("button", { name: "Discard" }).click();
+  expect(within(document.body).queryByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeNull();
+  await view.findByRole("complementary", { name: "Worker log" });
+});
 
 it("reads the list again for a run that started after the last read, also while a read runs", async () => {
   let first!: (response: Response) => void;

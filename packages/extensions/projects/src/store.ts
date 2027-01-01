@@ -22,6 +22,7 @@ export type Project = {
   createdAt: string;
 };
 export type ProjectMemory = { rules: string[]; notes: string };
+export type MemoryFile = keyof ProjectMemory;
 
 export const MAX_NOTE = 500;
 export const MAX_QUESTION = 240;
@@ -57,8 +58,8 @@ export type NewProject = Omit<Project, "id" | "status" | "createdAt">;
 
 const SLUG = /^[a-z0-9-]+$/;
 export const MAX_TITLE = 120;
-const MAX_RULE = 500;
-const MAX_NOTES = 8000;
+export const MAX_RULE = 500;
+export const MAX_NOTES = 8000;
 /** One write at a time for each data folder, also across stores after an extension restart. */
 const writes = new Map<string, Promise<unknown>>();
 
@@ -99,6 +100,19 @@ async function replaceFile(file: string, text: string): Promise<void> {
   await fs.rename(temp, file);
 }
 
+async function readRegistry(dir: string): Promise<Project[]> {
+  return JSON.parse(await readText(path.join(dir, "registry.json")) ?? "[]") as Project[];
+}
+
+export async function countActiveProjects(dir: string): Promise<number> {
+  return (await readRegistry(dir)).filter((project) => project.status === "active").length;
+}
+
+export async function projectForThread(dir: string, owner: string, lead: string, thread: string) {
+  const project = (await readRegistry(dir)).find((item) => item.owner === owner && item.leadAgentId === lead && item.threadId === thread);
+  return project && { title: project.title, archived: project.status === "archived" };
+}
+
 export function createProjectStore(dir: string) {
   const registry = path.join(dir, "registry.json");
   const rulesFile = (id: string) => path.join(dir, id, "preferences.md");
@@ -107,7 +121,7 @@ export function createProjectStore(dir: string) {
 
   const triggersFile = (id: string) => path.join(dir, id, "triggers.json");
 
-  const all = async () => JSON.parse(await readText(registry) ?? "[]") as Project[];
+  const all = () => readRegistry(dir);
   /** The records whose ID can name a folder. An edited ID such as `../x` must not leave the data folder. */
   const usable = async () => (await all()).filter((project) => SLUG.test(project.id));
   const save = (projects: Project[]) => replaceFile(registry, `${JSON.stringify(projects, null, 2)}\n`);
@@ -184,6 +198,41 @@ export function createProjectStore(dir: string) {
         fs.stat(file).then((stat) => stat.mtime.toISOString(), () => undefined)));
       return { ...(rules && { rules }), ...(notes && { notes }) };
     },
+    editMemory: (
+      owner: string, id: string, file: MemoryFile, start: string, draft: string,
+      access: () => Promise<{ show: (text: string) => string; editable: boolean; hasHiddenLine: (text: string) => boolean } | undefined>,
+    ) => write(async () => {
+      const permission = await access();
+      if (!permission) return { status: 404 as const };
+      if (!permission.editable) return { status: 403 as const };
+      const memoryNow = await memory(owner, id);
+      const current = file === "rules" ? memoryNow.rules.join("\n") : memoryNow.notes;
+      const editable = !permission.hasHiddenLine(current);
+      if (current !== start) return { status: 409 as const, text: permission.show(current), editable };
+      if (!editable) return { status: 403 as const };
+
+      let text: string;
+      try {
+        if (file === "rules") {
+          text = [...new Set(draft.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean).map(ruleLine))].join("\n");
+        } else {
+          checkNotes(draft);
+          text = draft.trim() ? draft : "";
+        }
+      } catch {
+        return { status: 400 as const };
+      }
+      if (permission.hasHiddenLine(text)) return { status: 422 as const };
+      if (text !== current) {
+        const target = file === "rules" ? rulesFile(id) : notesFile(id);
+        await replaceFile(target, file === "rules" && text ? `${text}\n` : text);
+        if (file === "rules") {
+          const { newRule, ...project } = await get(owner, id);
+          if (newRule && !text.split("\n").includes(newRule.text)) await saveRecord(project);
+        }
+      }
+      return { status: 200 as const, text: permission.show(text), editable: true };
+    }),
     /** The key that signs the board tokens. It stays, so an open board continues after a restart. */
     boardKey: () => write(async () => {
       const file = path.join(dir, "board.key");
@@ -197,6 +246,7 @@ export function createProjectStore(dir: string) {
     folders: async () => (await all()).map(({ owner, projectDir, folderMade }) => ({ owner, projectDir, folderMade })),
     list: async (owner: string) => (await usable()).filter((project) => project.owner === owner),
     tasks: async (owner: string, id: string) => (await taskFile(owner, id)).tasks,
+    hasHadTasks: async (owner: string, id: string) => (await taskFile(owner, id)).next > 1,
     /** One change of the task list. `saved` runs after the save and before the next write of this store. */
     changeTasks: <T>(
       owner: string, id: string,

@@ -44,6 +44,7 @@ export function createFeedWindow(
 ) {
   const [view, setView] = createSignal(empty);
   const [roomStatus, setRoomStatus] = createSignal<Pick<FeedWindow, "roomRuns" | "roomQueued">>({});
+  const [threadExtensionOff, setThreadExtensionOff] = createSignal(seed?.threadExtensionOff);
   const [live, setLive] = createSignal<FeedWindow["live"]>(null);
   const [status, setStatus] = createSignal<"loading" | "ready" | "error" | "not-found">("loading");
   const [flash, setFlash] = createSignal<{ id: string }>();
@@ -147,6 +148,7 @@ export function createFeedWindow(
     }
     setTail({
       ...window, live,
+      threadExtensionOff: receivedSnapshot ? tail?.threadExtensionOff : window.threadExtensionOff,
       items: window.items.slice(-FEED_PAGE_SIZE),
       hasBefore: window.hasBefore || window.items.length > FEED_PAGE_SIZE,
     });
@@ -186,6 +188,7 @@ export function createFeedWindow(
       batch(() => {
         followNextTail = false;
         setTail(page);
+        setThreadExtensionOff(page.threadExtensionOff);
         tailCurrent = true;
         show(page);
         setLive(page.live);
@@ -213,7 +216,10 @@ export function createFeedWindow(
       batch(() => {
         const merged = page.hasAfter ? page : reconcileTail(page, page.live);
         show(merged.items.some((item) => item.id === id) ? merged : page);
-        if (page.hasAfter && !receivedSnapshot) setLive(page.live);
+        if (!receivedSnapshot) {
+          setThreadExtensionOff(page.threadExtensionOff);
+          if (page.hasAfter) setLive(page.live);
+        }
         setFlash({ id });
         setStatus("ready");
       });
@@ -292,8 +298,9 @@ export function createFeedWindow(
       }
       setTail({
         items: items.map(clearReopen), hasBefore: frame.hasBefore, hasAfter: false, live: frame.live,
-        roomRuns: frame.roomRuns, roomQueued: frame.roomQueued,
+        roomRuns: frame.roomRuns, roomQueued: frame.roomQueued, threadExtensionOff: frame.threadExtensionOff,
       });
+      if (frame.type === "feed_snapshot") setThreadExtensionOff(frame.threadExtensionOff);
       setLive(frame.live);
       if (followNextTail) {
         followNextTail = false;
@@ -333,6 +340,7 @@ export function createFeedWindow(
     hasAfter: () => view().hasAfter,
     detached: () => view().hasAfter,
     live,
+    threadExtensionOff,
     roomStatus,
     // True once the socket ended the feed; a failed page read does not set it.
     lost,

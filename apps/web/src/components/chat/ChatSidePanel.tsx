@@ -44,7 +44,14 @@ function holdHiddenRows(container: HTMLElement): () => void {
   };
 }
 
-export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boolean; phoneStage?: boolean; label?: string; defaultWidth?: number; keepConversation?: boolean;
+const MIN_PANEL_WIDTH = 320;
+const PANEL_GAP = 6;
+
+export function canOpenProjectPanel(rowWidth: number): boolean {
+  return canSplitPanel(rowWidth) && rowWidth >= 480 + MIN_PANEL_WIDTH + PANEL_GAP;
+}
+
+export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boolean; phoneStage?: boolean; label?: string; defaultWidth?: number; keepConversation?: boolean; project?: boolean;
   /** Says if the panel covers its row instead of sharing it. */
   onOverlay?: (overlay: boolean) => void }) {
   let panel!: HTMLElement;
@@ -62,8 +69,9 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
     setDragging(false);
   };
   onCleanup(endDrag);
-  const clamp = (value: number) => Math.max(320, Math.min(value, available() - 406));
-  const initial = () => props.defaultWidth ?? (available() - 6) / 2;
+  const maxWidth = () => Math.max(MIN_PANEL_WIDTH, available() - (props.project ? 480 : 400) - PANEL_GAP);
+  const clamp = (value: number) => Math.max(MIN_PANEL_WIDTH, Math.min(value, maxWidth()));
+  const initial = () => props.defaultWidth ?? (available() - PANEL_GAP) / 2;
   onMount(() => {
     const container = panel.parentElement!;
     function measure() {
@@ -85,7 +93,7 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
     "durable-side-panel": props.durableShell,
     "chat-side-panel-phone-stage": props.phoneStage,
   }} data-phone={phoneWindow() ? "" : undefined} style={{ width: compactSplit() ? "calc((100% - 6px) / 2)" : `${width()}px` }} aria-label={props.label ?? "App view"} tabIndex={-1}>
-    <div role="separator" aria-label="Resize app view" aria-orientation="vertical" aria-valuemin={320} aria-valuemax={Math.max(320, available() - 406)} aria-valuenow={Math.round(width())} tabIndex={0}
+    <div role="separator" aria-label="Resize app view" aria-orientation="vertical" aria-valuemin={MIN_PANEL_WIDTH} aria-valuemax={maxWidth()} aria-valuenow={Math.round(width())} tabIndex={0}
       class="chat-panel-resizer" classList={{ "chat-panel-resizer-dragging": dragging() }} title="Drag to resize, double-click to reset"
       onPointerDown={(event) => {
         const row = panel.parentElement!;

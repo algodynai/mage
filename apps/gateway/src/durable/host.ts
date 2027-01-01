@@ -25,7 +25,7 @@ import { type AgentConversationSource, type RoomRunTrace, type Schedule,
 import { drawingText } from "@mage/shared/ui-drawing";
 import { visualSource } from "@mage/shared/ui-fence";
 import { marked } from "marked";
-import { getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
+import { CONFIG_DIR, getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { isSafeModelAccessError } from "../desktop/model-auth.js";
 import { messageText, oneLine } from "../history/condense.js";
@@ -48,7 +48,7 @@ import { COMPACTION_MEMORY_CHARS, compactionInputCeiling, createMainCompactionSe
 
 import { DurableAttachmentError, ThreadError, type DurableWebInput, type WebSender } from "./contract.js";
 import type { GatewayExtensionContext } from "../extensions/context.js";
-import { isExtensionLoaded } from "../extensions/registry.js";
+import { getBuiltInExtensionRegistrations, isExtensionLoaded } from "../extensions/registry.js";
 import { requireActorExecution, userMayReadTeamRuns, type ExtensionRuntime } from "../extensions/runtime.js";
 import { closeKey, feedDetail, feedItems, feedSearch, isFeedMessage, searchFeedMessages, settledActivityText, subagentReportAsUser } from "./feed-projection.js";
 import { getMcpAppView } from "../mcp-apps/capture.js";
@@ -1976,19 +1976,25 @@ export class DurableHost {
     return this.describeThread(id, { ...thread, tabOrder });
   }
 
+  private threadExtension(thread: ThreadRecord) {
+    if (!thread.ownerExtension || !isPrivateThread(thread, thread.owner)) return;
+    const id = thread.ownerExtension;
+    const extension = this.runtime.getLoadedExtensions().find((item) => item.id === id);
+    if (!extension || !this.runtime.isEnabled(id, loadConfig())) return { id, extension, off: true as const };
+    return { extension, off: false as const };
+  }
+
   /**
    * A private thread that an extension created runs only while that extension allows it. Each refusal is a
    * `DurableAccessDenied`: any other error stops the open of the agent for all people.
    */
   private async checkThreadScope(threadId: string, thread: ThreadRecord | undefined) {
-    if (!thread?.ownerExtension || !isPrivateThread(thread, thread.owner)) return;
-    const { ownerExtension: id, owner } = thread;
-    const extension = this.runtime.getLoadedExtensions().find((item) => item.id === id);
-    if (!extension || !this.runtime.isEnabled(id, loadConfig())) {
-      throw new ThreadScopeRefused(`This thread belongs to the extension "${id}", which is off.`);
-    }
+    if (!thread) return;
+    const scope = this.threadExtension(thread);
+    if (!scope) return;
+    if (scope.off) throw new ThreadScopeRefused(`This thread belongs to the extension "${scope.id}", which is off.`);
     try {
-      return await extension.getPrivateThreadScope?.(getAgent(this.agent.id) ?? this.agent, { owner, threadId });
+      return await scope.extension.getPrivateThreadScope?.(getAgent(this.agent.id) ?? this.agent, { owner: thread.owner, threadId });
     } catch (error) {
       throw new ThreadScopeRefused(error instanceof Error ? error.message : String(error));
     }
@@ -4011,11 +4017,21 @@ export class DurableHost {
       if (!meta) throw new ThreadError(404, "Run not found");
       return { window: window && { ...window, run: meta } };
     }
-    const conversation = await this.feedConversation(owner, threadId);
-    return {
-      window: conversation ? await this.feed.window(conversation, limit, { selector, includePlan: threadId === undefined, owner })
-        : selector ? undefined : emptyFeedWindow,
-    };
+    const thread = threadId === undefined ? undefined : await this.requireThread(owner, threadId);
+    const conversation = await (thread ? this.threadConversation(thread) : this.mainFor(owner));
+    const window = conversation ? await this.feed.window(conversation, limit, { selector, includePlan: !thread, owner })
+      : selector ? undefined : emptyFeedWindow;
+    const scope = thread && this.threadExtension(thread);
+    if (!window) return { window };
+    // The sidebar does not list archived projects or list projects while the feature is off.
+    const project = threadId && thread?.ownerExtension === "projects" && Object.keys(selector ?? {}).length === 0
+      ? await (await import("@mage/extension-projects")).projectForThread(path.join(CONFIG_DIR, "extensions", "projects"), owner, this.agent.id, threadId).catch(() => undefined)
+      : undefined;
+    const page = project ? { ...window, project } : window;
+    if (!scope?.off) return { window: page };
+    const registered = getBuiltInExtensionRegistrations().find(({ id }) => id === scope.id);
+    const extension = scope.extension ?? await registered?.load().catch(() => undefined);
+    return { window: { ...page, threadExtensionOff: { id: scope.id, name: extension?.displayName } } };
   }
 
   private async waitForMain(owner: string, signal: AbortSignal) {

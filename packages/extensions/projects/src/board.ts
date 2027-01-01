@@ -1,6 +1,8 @@
 // The board of a project: the data that the page draws. All rules about groups and texts are here.
-import type { Project, ProjectStore } from "./store.js";
-import { shownText, taskList, type TaskHost } from "./tasks.js";
+import os from "node:os";
+import path from "node:path";
+import type { MemoryFile, Project, ProjectStore } from "./store.js";
+import { HIDDEN_TEXT, shownText, taskList, type TaskHost } from "./tasks.js";
 import { triggerList, type TriggerHost } from "./triggers.js";
 
 const GROUPS = ["needs_you", "not_running", "working", "todo", "done"] as const;
@@ -21,6 +23,8 @@ export type BoardData = {
   /** The time of the gateway, so that a wrong clock in the browser does no harm. */
   now: string;
   groups: { id: (typeof GROUPS)[number]; count: number; tasks: BoardTask[] }[];
+  /** A removed task still counts as a past task. */
+  hadTasks?: true;
   /** tasks.json cannot be read. The Files tab still works. */
   tasksFailed?: true;
   /** What the project listens for, the oldest first. */
@@ -29,6 +33,8 @@ export type BoardData = {
   newRule?: { text: string; addedAt: string };
   notes: string;
   changed: { rules?: string; notes?: string };
+  editable: Record<MemoryFile, boolean>;
+  folder?: { name: string; path: string };
 };
 
 function prLink(url: string) {
@@ -74,16 +80,23 @@ async function boardGroups(host: TaskHost, store: ProjectStore, project: Project
   }).filter((group) => group.tasks.length);
 }
 
-/** Rules and notes can name a folder of the server, as a text of a task can. */
-async function files(store: ProjectStore, { owner, id, newRule }: Project, paths: boolean) {
-  const { rules, notes } = await store.memory(owner, id);
-  const shown = (text: string) => shownText(text, paths);
+export function memoryAccess(paths: boolean, editable: boolean) {
+  const lines = (text: string) => text.split(/\r\n|\n|\r/);
   return {
-    rules: rules.map(shown),
-    // Line by line, so that one path does not hide all notes.
-    notes: notes.split("\n").map(shown).join("\n"),
-    // A hidden rule has no mark: its text does not name it.
-    ...(newRule && shown(newRule.text) === newRule.text && { newRule }),
+    editable,
+    show: (text: string) => paths ? text : text.split(/(\r\n|\n|\r)/).map((part, i) => i % 2 ? part : shownText(part, false)).join(""),
+    hasHiddenLine: (text: string) => lines(text).some((line) => shownText(line, paths) === HIDDEN_TEXT),
+  };
+}
+
+async function files(store: ProjectStore, { owner, id, newRule }: Project, paths: boolean, editable: boolean) {
+  const { rules, notes } = await store.memory(owner, id);
+  const { show, hasHiddenLine } = memoryAccess(paths, editable);
+  return {
+    rules: rules.map(show),
+    notes: show(notes),
+    editable: { rules: editable && !rules.some(hasHiddenLine), notes: editable && !hasHiddenLine(notes) },
+    ...(newRule && show(newRule.text) === newRule.text && { newRule }),
     changed: await store.changed(owner, id),
   };
 }
@@ -100,14 +113,24 @@ async function boardTriggers(host: TriggerHost, project: Project, paths: boolean
     .map(({ kind, label, state }) => ({ kind, label, state }));
 }
 
-export async function boardData(host: TaskHost, triggerHost: TriggerHost, project: Project, paths: boolean): Promise<BoardData> {
+function folder(dir: string | undefined) {
+  if (!dir) return undefined;
+  const home = os.homedir();
+  const relative = path.relative(home, dir);
+  const inHome = !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
+  return { name: path.basename(dir) || dir, path: inHome ? relative ? `~${path.sep}${relative}` : "~" : dir };
+}
+
+export async function boardData(host: TaskHost, triggerHost: TriggerHost, project: Project, paths: boolean, editable: boolean): Promise<BoardData> {
   const { store } = triggerHost;
-  const readable = await store.tasks(project.owner, project.id).then(() => true, () => false);
+  const history = await store.hasHadTasks(project.owner, project.id).catch(() => undefined);
   return {
     now: new Date().toISOString(),
-    groups: readable ? await boardGroups(host, store, project, paths) : [],
-    ...(!readable && { tasksFailed: true }),
+    groups: history !== undefined ? await boardGroups(host, store, project, paths) : [],
+    ...(history && { hadTasks: true }),
+    ...(history === undefined && { tasksFailed: true }),
     triggers: await boardTriggers(triggerHost, project, paths),
-    ...await files(store, project, paths),
+    ...(paths && { folder: folder(project.projectDir) }),
+    ...await files(store, project, paths, editable),
   };
 }

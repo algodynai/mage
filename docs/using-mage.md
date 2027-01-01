@@ -36,7 +36,9 @@ Set an optional **Role** when creating or editing an agent. The sidebar, chat he
 
 To let other people sign in, use **Set up** under **Access** on the same Features page. See [multi-user setup](../packages/extensions/multi-user/README.md#set-up-from-settings).
 
-Turn scheduled jobs, Agent Conversations, subagents, the orchestrator and Langfuse tracing on or off under **Settings → This computer → Features** (**This gateway** in a browser). A superadmin finds the page under **Settings → Administration → Features**, also for a linked gateway. A change applies without a restart. The orchestrator and Langfuse open a setup dialog the first time. A feature that is off has no menu item. While Agent Conversations is off, direct chats have no mention picker, and the chat panel goes away after the last run. Past conversations stay readable. People can still mention agents in rooms.
+Turn scheduled jobs, Agent Conversations, Subagents, Projects, the orchestrator and Langfuse tracing on or off under **Settings → This computer → Features** (**This gateway** in a browser). A superadmin finds the page under **Settings → Administration → Features**, also for a linked gateway. A change applies without a restart. The orchestrator and Langfuse open a setup dialog the first time. A feature that is off has no menu item. While Agent Conversations is off, direct chats have no mention picker, and the chat panel goes away after the last run. Past conversations stay readable. People can still mention agents in rooms.
+
+Projects needs **Natural conversations** in **Settings → General**. Workers need **Subagents**. As an alternative to the Projects switch, set `extensions.projects.enabled: true` in `mage.json`.
 
 You can also enable optional features in root `extensions`:
 

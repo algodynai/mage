@@ -27,6 +27,7 @@ export function watchThreadFeed(
       if (!disposed) onFrame({
         type: "feed_snapshot", agentId, seq: ++sequence,
         items: page.items, hasBefore: page.hasBefore, live: page.live,
+        ...(page.threadExtensionOff && { threadExtensionOff: page.threadExtensionOff }),
       });
       complete?.();
     } catch {
@@ -57,13 +58,15 @@ export function watchThreadFeed(
     }
   }
 
-  const refreshOnFocus = () => schedule(true);
-  window.addEventListener("focus", refreshOnFocus);
+  const refreshOnSignal = () => schedule(true);
+  window.addEventListener("focus", refreshOnSignal);
+  window.addEventListener("sidebar-changed", refreshOnSignal);
   return {
     refresh: schedule,
     stop() {
       disposed = true;
-      window.removeEventListener("focus", refreshOnFocus);
+      window.removeEventListener("focus", refreshOnSignal);
+      window.removeEventListener("sidebar-changed", refreshOnSignal);
       clearTimeout(timer);
       afterRead?.();
       afterRead = undefined;

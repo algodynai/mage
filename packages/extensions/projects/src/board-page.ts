@@ -1,18 +1,20 @@
-// The one inline HTML page of the board. Its script only draws the data, counts the time and sends messages.
+// The inline page of the Board. It reads tasks and lets the owner edit project files.
 // A linked gateway gives this page through a proxy, so it loads nothing: all scripts, styles and icons are inside.
 // Keep the colors the same as the tokens of the app (apps/web/index.html).
 import type { Theme } from "@mage/shared";
 import type { BoardData } from "./board.js";
+import { FILES_SCRIPT } from "./board-files.js";
+import { MAX_NOTES, MAX_RULE } from "./store.js";
 
 const DARK = "--surface:#121212;--raised:#1a1a1a;--selected:#262626;--line:rgba(255,255,255,.07);--ink:#f5f5f3;" +
   "--ink-muted:#a8a8a3;--ink-faint:#8a8a85;--accent-ink:#ff8a4c;--accent-wash:#2a1a10;--danger:#f47c7c;--success:#7fcf9f;" +
-  "--field:rgba(255,255,255,.06);--track:var(--field);--elev-1:0 .5px 1px rgba(0,0,0,.5),0 2px 8px -2px rgba(0,0,0,.4);--focus-ring:var(--accent);" +
+  "--line-control:rgba(255,255,255,.14);--field:rgba(255,255,255,.06);--track:var(--field);--elev-1:0 .5px 1px rgba(0,0,0,.5),0 2px 8px -2px rgba(0,0,0,.4);--focus-ring:var(--accent);" +
   "color-scheme:dark";
 
 const STYLE = `
 :root{--surface:#ffffff;--raised:#ffffff;--selected:#e8e8e4;--line:rgba(11,11,11,.07);--ink:#0b0b0b;--ink-muted:#5c5c58;
 --ink-faint:#6e6e69;--accent:#f2681c;--accent-ink:#b8470a;--accent-wash:#fdeee4;--danger:#b42318;--success:#1f6b45;
---field:rgba(11,11,11,.045);--track:var(--selected);--elev-1:0 .5px 1px rgba(11,11,11,.06),0 2px 8px -2px rgba(11,11,11,.06);--focus-ring:var(--accent-ink);
+--r-md:7px;--line-control:rgba(11,11,11,.14);--field:rgba(11,11,11,.045);--track:var(--selected);--elev-1:0 .5px 1px rgba(11,11,11,.06),0 2px 8px -2px rgba(11,11,11,.06);--focus-ring:var(--accent-ink);
 --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Instrument Sans","Segoe UI",system-ui,sans-serif;color-scheme:light}
 [data-theme="dark"]{${DARK}}
 @media (prefers-color-scheme:dark){:root:where(:not([data-theme])){${DARK}}}
@@ -63,22 +65,47 @@ p+section{margin-top:20px}
 background:conic-gradient(var(--accent),var(--e2),var(--surface),var(--e3),var(--accent));animation:sign 1.8s linear infinite}
 @keyframes sign{50%{border-radius:56% 44% 42% 58%}to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sign{animation:none}}
-.file{display:flex;align-items:center;gap:10px;width:100%;height:34px;padding:0 12px 0 12px;border-radius:7px;text-align:left}
-.file[aria-pressed="true"]{background:var(--selected)}
-.file svg{color:var(--ink-muted)}
-.file span{flex:1;font-weight:500}
-.file time{color:var(--ink-faint);font-size:12px}
-.text{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
-.text h2{margin-bottom:16px;font-size:15px;line-height:20px}
-.text p{margin-bottom:14px;font-size:14px}
-.text .notes{white-space:pre-wrap}
-.text .new{margin:-6px -10px 8px;padding:6px 10px;border-radius:7px;background:var(--accent-wash)}
+.folder{flex:none;display:flex;align-items:center;gap:10px;padding:8px 12px 8px 20px;border-bottom:1px solid var(--line)}
+.folder>svg{width:16px;height:16px;color:var(--ink-muted)}
+.folder-body{flex:1;min-width:0}
+.folder-name,.folder-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-name{font:500 13px/18px var(--font)}
+.folder-detail{display:flex;color:var(--ink-muted);font:400 12px/16px var(--font);white-space:pre}
+.folder-copy{display:grid;place-items:center;width:32px;height:32px;color:var(--ink-muted);border-radius:var(--r-md)}
+.folder-copy:hover,.file-action:hover:not(:disabled){background:var(--field);color:var(--ink)}
+.files .file+.file{margin-top:28px}
+.file-head{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:6px}
+.file-head h2{flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:600 14px/20px var(--font)}
+.file-head h2 span,.file-head time{color:var(--ink-faint);font:400 12px/16px var(--font)}
+.file-head time,.file-help{font-variant-numeric:tabular-nums}
+.file-action{flex:none;padding:0 10px;min-height:28px;border-radius:var(--r-md);color:var(--ink-muted);font-weight:500}
+.file-action.primary{background:var(--ink);color:var(--surface)}
+.file-action.primary:hover:not(:disabled){background:var(--ink-muted);color:var(--surface)}
+.file-action:disabled{background:var(--field);color:var(--ink-faint);cursor:default}
+.file-action.danger,.file-error{color:var(--danger)}
+.file-text{font-size:14px;line-height:20px;white-space:pre-wrap}
+.file-text p+p{margin-top:12px}
+.file-text .new{margin-inline:-10px;padding:6px 10px;border-radius:var(--r-md);background:var(--accent-wash)}
 .new small{display:block;color:var(--accent-ink);font-size:12px;line-height:18px}
+.ask-lead{text-decoration:underline;text-underline-offset:2px;color:var(--ink)}
+.file-editor{display:block;width:100%;min-height:100px;max-height:400px;resize:none;padding:10px 12px;color:var(--ink);background:var(--surface);border:1px solid var(--line-control);border-radius:var(--r-md);font:400 14px/20px var(--font)}
+.file-editor:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.file-editor.notes{min-height:160px}
+.file-help,.file-error,.your-version{margin-top:6px;font-size:12px;line-height:16px}
+.file-help,.your-version{color:var(--ink-muted)}
+.your-version{margin-bottom:4px}
+.file-conflict{margin-bottom:10px;padding:10px 12px;border-radius:var(--r-md);background:var(--accent-wash);font-size:13px}
+.file-conflict .file-text{max-height:140px;margin-top:6px;overflow:auto}
+.phone .folder{padding-inline:16px 6px}
+.phone .folder-copy{width:44px;height:44px;margin-block:-4px}
+.phone .file-head,.phone .file-action{min-height:44px}
+.phone .file-editor{max-height:300px;font-size:16px;line-height:24px}
 .phone header{height:40px;padding:0 48px 0 8px}
 .phone .tabs{padding:0;background:none;gap:4px}
 .phone .tabs button{height:30px;padding:0 10px;border-radius:7px}
 .phone .tabs button[aria-selected="true"]{background:var(--selected);box-shadow:none}
 .phone main{padding:20px 16px 32px}
+.phone main:has(.files:not([hidden])){padding-top:12px}
 .phone .status{padding-inline:16px}
 .phone section+section{margin-top:24px}
 .phone .row{padding:11px 0}
@@ -95,12 +122,18 @@ background:conic-gradient(var(--accent),var(--e2),var(--surface),var(--e3),var(-
 const SCRIPT = String.raw`
 "use strict";
 const first = JSON.parse(document.getElementById("board").textContent);
+const limits = { rule: ${MAX_RULE}, notes: ${MAX_NOTES} };
 const phone = window.name === "phone";
+let gatewayName = "";
 document.documentElement.classList.toggle("phone", phone);
 const view = document.querySelector("main");
 const status = document.querySelector(".status");
 const pill = document.querySelector("[data-listening]");
-let data, offset = 0, tab = "board", file = "preferences.md", drawn = "", stopped = !first.token, reading = false;
+const board = document.querySelector("#tasks");
+const files = document.querySelector("#files");
+const folder = document.querySelector(".folder");
+let data, offset = 0, tab, drawn = "", folderDrawn, tabChosen = false, firstTaskSeen = false;
+let stopped = !first.token, reading = false, readVersion = 0;
 /** The page became visible during a read, so one more read follows it. */
 let again = false;
 
@@ -112,7 +145,9 @@ const ICONS = {
   next: '<path d="m9 18 6-6-6-6"/>',
   webhook: '<path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"/><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06"/><path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8"/>',
   schedule: '<path d="M16 2v3"/><path d="M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873"/><path d="M8 2v3"/><circle cx="17" cy="17" r="5"/>',
-  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
 };
 const DEAF = { paused: "Paused", off: "Off", waiting_for_approval: "Waits for your approval" };
 const GROUPS = { needs_you: "Needs you", not_running: "Not running", working: "Working", todo: "To do", done: "Done" };
@@ -246,38 +281,62 @@ function drawPill() {
     ...(labels.length > 1 ? [el("span", null, "+" + (labels.length - 1))] : []));
 }
 
-function fileRow(name, changed) {
-  const button = el("button", { type: "button", class: "file", "aria-pressed": String(file === name), "data-key": name },
-    icon("file"), el("span", null, name), changed ? el("time", { "data-ago": changed }, ago(changed)) : null);
-  button.onclick = () => { file = name; draw(); };
-  return button;
+function drawFolder(next) {
+  const key = JSON.stringify([next, gatewayName]);
+  if (key === folderDrawn) return;
+  folderDrawn = key;
+  folder.hidden = !next;
+  folder.replaceChildren();
+  if (!next) return;
+  const path = next.path;
+  const prefix = gatewayName ? gatewayName + " · " : "";
+  const copy = el("button", { type: "button", class: "folder-copy", "aria-label": "Copy folder path", title: "Copy folder path" }, icon("copy"));
+  let reset;
+  function copyState(copied) {
+    const label = copied ? "Copied" : "Copy folder path";
+    copy.setAttribute("aria-label", label);
+    copy.title = label;
+    copy.replaceChildren(icon(copied ? "check" : "copy"));
+  }
+  copy.onclick = () => {
+    const input = el("textarea", { "aria-hidden": "true", readonly: "", style: "position:fixed;left:0;top:0;opacity:0;pointer-events:none" });
+    input.value = path;
+    document.body.append(input);
+    input.focus({ preventScroll: true });
+    input.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch {}
+    input.remove();
+    copy.focus({ preventScroll: true });
+    if (!copied) return;
+    clearTimeout(reset);
+    copyState(true);
+    reset = setTimeout(() => copyState(false), 2000);
+  };
+  folder.append(icon("folder"), el("div", { class: "folder-body" }, el("div", { class: "folder-name", title: path }, next.name),
+    el("div", { class: "folder-detail", title: prefix + path }, prefix && el("span", null, prefix), el("span", { class: "folder-path" }, path))), copy);
 }
 
-function rule(text) {
-  const added = data.newRule;
-  if (!added || added.text !== text || now() - Date.parse(added.addedAt) >= 3600000) return el("p", null, text);
-  return el("p", { class: "new" }, text, el("small", { "data-added": added.addedAt }, addedText(added.addedAt)));
+function selectTab(next, chosen = false) {
+  tabChosen ||= chosen;
+  if (tab === next) return;
+  tab = next;
+  for (const button of document.querySelectorAll("[role=tab]")) {
+    const selected = button.dataset.tab === tab;
+    button.setAttribute("aria-selected", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+  board.hidden = tab !== "board";
+  files.hidden = tab !== "files";
+  if (tab === "files") editors.forEach((file) => file.show());
+  view.scrollTop = 0;
 }
 
-function files() {
-  const rules = file === "preferences.md";
-  return [
-    fileRow("preferences.md", data.changed.rules),
-    fileRow("notes.md", data.changed.notes),
-    el("div", { class: "text" }, el("h2", null, rules ? "Rules for this project" : "Notes"),
-      ...(rules
-        ? data.rules.length ? data.rules.map(rule) : [el("p", { class: "quiet" }, "No rules yet.")]
-        : [el("p", { class: data.notes ? "notes" : "quiet" }, data.notes || "No notes yet.")])),
-  ];
-}
-
-function draw() {
-  for (const button of document.querySelectorAll("[role=tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === tab));
-  // The new node of the control that had the focus takes it again. Two tasks can have the same key, so count.
+function drawBoard() {
   const key = document.activeElement?.dataset.key;
-  const same = () => [...view.querySelectorAll("[data-key]")].filter((node) => node.dataset.key === key);
+  const same = () => [...board.querySelectorAll("[data-key]")].filter((node) => node.dataset.key === key);
   const at = key ? same().indexOf(document.activeElement) : -1;
-  view.replaceChildren(...(data ? tab === "board" ? [...tasks(), ...triggerGroups()] : files() : []));
+  board.replaceChildren(...(data ? [...tasks(), ...triggerGroups()] : []));
   drawPill();
   if (at >= 0) same()[at]?.focus({ preventScroll: true });
 }
@@ -285,9 +344,15 @@ function draw() {
 function take(next) {
   data = next;
   offset = Date.parse(next.now) - Date.now();
-  // A redraw only for a change, so a tap or a selection is not lost at each read.
-  const text = JSON.stringify({ ...next, now: undefined });
-  if (text !== drawn) { drawn = text; draw(); }
+  const hasTasks = next.groups.some(({ count }) => count > 0);
+  if (!tab) selectTab(hasTasks ? "board" : "files");
+  else if (hasTasks && !firstTaskSeen && !tabChosen && document.visibilityState === "visible") selectTab("board");
+  firstTaskSeen ||= hasTasks || next.hadTasks === true;
+  drawFolder(next.folder);
+  editors[0].accept(next.rules.join("\n"), next.editable.rules, next.changed.rules, next.newRule);
+  editors[1].accept(next.notes, next.editable.notes, next.changed.notes);
+  const text = JSON.stringify([next.groups, next.tasksFailed, next.triggers]);
+  if (text !== drawn) { drawn = text; drawBoard(); }
 }
 
 function say(text) {
@@ -295,39 +360,65 @@ function say(text) {
   status.hidden = !text;
 }
 
+function request(action, body) {
+  return fetch(location.pathname.replace(/\/+$/, "") + "/" + action, {
+    // text/plain needs no preflight request.
+    method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ token: first.token, ...body }),
+    credentials: "omit", signal: AbortSignal.timeout(15000),
+  });
+}
+
 async function read() {
-  if (stopped || reading || document.visibilityState !== "visible") return;
+  if (stopped || reading || editors.some((file) => file.saving()) || document.visibilityState !== "visible") return;
   reading = true;
+  const version = readVersion;
   try {
-    const response = await fetch(location.pathname.replace(/\/+$/, "") + "/data", {
-      // text/plain needs no preflight request.
-      method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ token: first.token }),
-      signal: AbortSignal.timeout(15000),
-    });
+    const response = await request("data");
+    if (version !== readVersion) return;
     if (response.status === 401 || response.status === 410) {
       stopped = true;
       say("This board stopped updating. Close it and open it again.");
     } else if (response.status === 404) {
       stopped = true;
       data = undefined;
-      draw();
+      drawBoard();
+      drawFolder(undefined);
+      editors.forEach((file) => file.loseAccess());
       say("This project is not available.");
     } else if (response.ok) {
-      take(await response.json());
-      say("");
+      const next = await response.json();
+      if (version === readVersion) { take(next); say(""); }
     } else throw new Error(String(response.status));
   } catch {
-    say("Not up to date. Trying again…");
+    if (version === readVersion) say("Not up to date. Trying again…");
   } finally {
     reading = false;
     if (again) { again = false; read(); }
   }
 }
 
-for (const button of document.querySelectorAll("[role=tab]")) button.onclick = () => { tab = button.dataset.tab; view.scrollTop = 0; draw(); };
+${FILES_SCRIPT}
+const tabs = [...document.querySelectorAll("[role=tab]")];
+for (const button of tabs) {
+  button.onclick = () => selectTab(button.dataset.tab, true);
+  button.onkeydown = (event) => {
+    const other = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[1]
+      : ["ArrowLeft", "ArrowRight"].includes(event.key) ? tabs.find((entry) => entry !== button) : null;
+    if (!other || event.isComposing) return;
+    event.preventDefault();
+    selectTab(other.dataset.tab, true);
+    other.focus();
+  };
+}
 take(first.data);
+window.addEventListener("message", (event) => {
+  if (event.source !== parent || event.data?.type !== "mage:project-gateway" || typeof event.data.name !== "string") return;
+  gatewayName = event.data.name;
+  drawFolder(data?.folder);
+});
 setInterval(tick, 1000);
 setInterval(read, 5000);
+window.addEventListener("resize", () => { if (tab === "files") editors.forEach((file) => file.show()); });
 document.addEventListener("visibilitychange", () => {
   again = reading && document.visibilityState === "visible";
   read();
@@ -339,9 +430,10 @@ export function boardPage({ data, token, theme }: { data: BoardData; token?: str
   const first = JSON.stringify({ data, token }).replace(/</g, "\\u003c");
   return `<!doctype html><html lang="en"${theme ? ` data-theme="${theme}"` : ""}><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1"><title>Board</title><style>${STYLE}</style></head><body>` +
-    `<header><div class="tabs" role="tablist"><button type="button" role="tab" data-tab="board">Board</button>` +
-    `<button type="button" role="tab" data-tab="files">Files</button></div>` +
+    `<header><div class="tabs" role="tablist" aria-label="Project"><button type="button" role="tab" id="board-tab" aria-controls="tasks" data-tab="board">Board</button>` +
+    `<button type="button" role="tab" id="files-tab" aria-controls="files" data-tab="files">Files</button></div>` +
     `<div class="listening" role="img" data-listening hidden></div></header>` +
-    `<p class="status" role="status" hidden></p><main></main>` +
+    `<div class="folder" hidden></div><p class="status" role="status" hidden></p>` +
+    `<main><div id="tasks" role="tabpanel" aria-labelledby="board-tab"></div><div id="files" class="files" role="tabpanel" aria-labelledby="files-tab"></div></main>` +
     `<script type="application/json" id="board">${first}</script><script>${SCRIPT}</script></body></html>`;
 }

@@ -4,6 +4,7 @@ import { fireEvent, findByRole, findByText, getByRole, queryByRole, waitFor, wit
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "./App";
+import type { Features as FeatureAnswer } from "./api/features";
 import { resetCapabilitiesForTests } from "./lib/capabilities";
 import { setSidebarCollapsedPersistent } from "./lib/layout";
 
@@ -30,6 +31,7 @@ const features = () => ({
   scheduler: { state: "on", jobs: 4, agents: 2 },
   agentConversations: { state: "on" },
   subagents: { state: "on" },
+  projects: { state: "off", projects: 0, naturalConversations: true } as FeatureAnswer["projects"],
   orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [] as string[], concurrency: 3 } },
   langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: {
     publicKey: undefined as string | undefined, secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] as string[],
@@ -50,7 +52,7 @@ function gateway(change: (features: Features) => void = () => {}): Gateway {
   const state = features();
   change(state);
   return { features: state, capabilities: { scheduler: true, agentConversations: state.agentConversations.state === "on", subagents: state.subagents.state === "on",
-    orchestrator: state.orchestrator.state === "on" }, writes: [], hopLimit: 3 };
+    projects: state.projects?.state === "on", orchestrator: state.orchestrator.state === "on" }, writes: [], hopLimit: 3 };
 }
 
 /** What the real gateway does with a write, as far as the page can see it. */
@@ -136,13 +138,14 @@ it("lists the features of this gateway with their state, first in the This gatew
     "Agents run work at set times, like a morning brief.", "4 jobs",
     "Agents ask each other for help, in chats and rooms.",
     "Agents hand work to other models and get the result back.",
+    "An agent leads a piece of work in its own chat, with workers and a task list.",
     "Agents pick up issues from Linear or Plane and work on them.", "Needs a project folder",
     "Sends every agent run to Langfuse, so you can trace what happened.", "Needs Langfuse API keys",
     "Webhooks, heartbeats and chat channels like Slack are set on each agent.",
   ]) expect(text).toContain(line);
   expect(text).not.toContain("computer");
   expect(page.getAllByRole("switch").map((item) => [item.getAttribute("aria-label"), item.getAttribute("aria-checked")])).toEqual([
-    ["Scheduled jobs", "true"], ["Agent Conversations", "true"], ["Subagents", "true"], ["Orchestrator", "false"], ["Langfuse tracing", "false"],
+    ["Scheduled jobs", "true"], ["Agent Conversations", "true"], ["Subagents", "true"], ["Projects", "false"], ["Orchestrator", "false"], ["Langfuse tracing", "false"],
   ]);
   expect(page.getByRole("link", { name: "Choose the models" }).getAttribute("href")).toBe("/settings/subagents");
   expect(page.getByRole("link", { name: "Set the hop limit" }).getAttribute("href")).toBe("/settings/agent-conversations");
@@ -239,6 +242,92 @@ it("asks before scheduled jobs stop, and sends nothing on Cancel", async () => {
   // Turning on asks nothing.
   control.click();
   await waitFor(() => expect(checked(control)).toBe("true"));
+});
+
+const naturalRequirement = "You need Natural conversations to use it.";
+const workerRequirement = "Workers need Subagents. Turn it on in the row above.";
+const projectsDialog = () => findByRole(document.body, "alertdialog", { name: "Turn off Projects?" });
+const oneProjectWarning = "1 project and its files stay. Its chat is read-only until you turn this back on. Schedules and webhooks do not wake it.";
+
+it("shows both Projects requirements without blocking the switch and needs no dialog without projects", async () => {
+  const local = gateway((state) => {
+    state.projects = { state: "off", projects: 0, naturalConversations: false };
+    state.subagents.state = "off";
+  });
+  open("/settings/features", { local });
+  const control = await toggle("Projects");
+  const page = within(await main());
+  const text = (await main()).textContent!;
+  expect(text.indexOf(naturalRequirement)).toBeGreaterThanOrEqual(0);
+  expect(text.indexOf(workerRequirement)).toBeGreaterThan(text.indexOf(naturalRequirement));
+  expect(page.getByRole("link", { name: "Turn it on in General" }).getAttribute("href")).toBe("/settings/general");
+  control.click();
+  await waitFor(() => expect(checked(control)).toBe("true"));
+  expect(page.getByText(workerRequirement)).toBeTruthy();
+  expect(page.getByText(naturalRequirement)).toBeTruthy();
+
+  await press("Subagents");
+  await waitFor(() => expect(page.queryByText(workerRequirement)).toBeNull());
+  expect(page.getByText(naturalRequirement)).toBeTruthy();
+  control.click();
+  await waitFor(() => expect(checked(control)).toBe("false"));
+  expect(queryByRole(document.body, "alertdialog", { name: "Turn off Projects?" })).toBeNull();
+  expect(local.writes).toEqual([
+    { path: "/api/admin/features/projects", body: { enabled: true } },
+    { path: "/api/admin/features/subagents", body: { enabled: true } },
+    { path: "/api/admin/features/projects", body: { enabled: false } },
+  ]);
+});
+
+it("warns about one project without Administration copy on the single-user gateway", async () => {
+  const local = gateway((state) => { state.projects = { state: "on", projects: 1, naturalConversations: true }; });
+  open("/settings/features", { local });
+  await press("Projects");
+  expect(within(await main()).queryByRole("link", { name: "Choose who can use it" })).toBeNull();
+  expect(within(await projectsDialog()).getByText(oneProjectWarning, { exact: true })).toBeTruthy();
+  expect(local.writes).toEqual([]);
+});
+
+it("asks before it turns Projects off if the fresh count is higher", async () => {
+  const local = gateway((state) => { state.projects = { state: "on", projects: 0, naturalConversations: true }; });
+  open("/settings/features", { local });
+  const control = await toggle("Projects");
+  const held = Promise.withResolvers<Response>();
+  const refresh = vi.fn(() => held.promise);
+  local.answer = (resource, method) => resource === "/api/admin/features" && method === "GET" ? refresh() : undefined;
+  control.click();
+  expect(control.getAttribute("aria-busy")).toBe("true");
+  control.click();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(local.writes).toEqual([]);
+  held.resolve(Response.json({ ...local.features, projects: { state: "on", projects: 1, naturalConversations: true } }));
+  expect(within(await projectsDialog()).getByText(oneProjectWarning, { exact: true })).toBeTruthy();
+  expect(checked(control)).toBe("true");
+  expect(local.writes).toEqual([]);
+});
+
+it("keeps Projects on and shows the save error if the fresh read fails", async () => {
+  const local = gateway((state) => { state.projects = { state: "on", projects: 0, naturalConversations: true }; });
+  open("/settings/features", { local });
+  const control = await toggle("Projects");
+  local.answer = (resource, method) => resource === "/api/admin/features" && method === "GET"
+    ? Response.json({}, { status: 504 }) : undefined;
+  control.click();
+  expect((await alert()).textContent).toBe("Couldn’t turn off: Couldn’t reach this gateway.");
+  expect(control.getAttribute("aria-busy")).toBeNull();
+  expect(checked(control)).toBe("true");
+  expect(local.writes).toEqual([]);
+});
+
+it("warns about one project and links to Projects settings on the direct gateway", async () => {
+  const local = gateway((state) => { state.projects = { state: "on", projects: 1, naturalConversations: true }; });
+  open("/settings/admin/features", { role: "superadmin", local });
+  await press("Projects");
+  const question = within(await projectsDialog());
+  expect(question.getByText(`${oneProjectWarning} This applies to everyone on this gateway.`)).toBeTruthy();
+  question.getByRole("button", { name: "Cancel" }).click();
+  expect(within(await main()).getByRole("link", { name: "Choose who can use it" }).getAttribute("href")).toBe("/settings/admin/projects");
+  expect(local.writes).toEqual([]);
 });
 
 it("warns about heartbeats alone when there are no jobs", async () => {
@@ -511,6 +600,45 @@ it("lets a superadmin change the features of a linked gateway", async () => {
   expect(document.activeElement).toBe(control);
   expect(harbor.writes).toEqual([{ path: "/api/admin/features/orchestrator", body: { enabled: true } }]);
   expect(local.writes).toEqual([]);
+});
+
+it("changes Projects only on the linked gateway and links to its settings only when ready", async () => {
+  const harbor = gateway((state) => {
+    state.projects = { state: "on", projects: 3, naturalConversations: true };
+    state.subagents.state = "off";
+  });
+  const local = open("/settings/admin/features?gateway=Harbor", { linked: { Harbor: harbor } });
+  const control = await toggle("Projects");
+  const page = within(await main());
+  const rights = () => page.queryByRole("link", { name: "Choose who can use it" });
+  expect(page.getByText(workerRequirement)).toBeTruthy();
+  expect(rights()).toBeNull();
+  await press("Subagents");
+  await waitFor(() => expect(rights()?.getAttribute("href")).toBe("/settings/admin/projects?gateway=Harbor"));
+  expect(page.queryByText(workerRequirement)).toBeNull();
+  harbor.writes.length = 0;
+
+  control.click();
+  const question = within(await projectsDialog());
+  expect(question.getByText("3 projects and their files stay. Their chats are read-only until you turn this back on. Schedules and webhooks do not wake them. This applies to everyone on Harbor.")).toBeTruthy();
+  question.getByRole("button", { name: "Cancel" }).click();
+  expect(harbor.writes).toEqual([]);
+  control.click();
+  within(await projectsDialog()).getByRole("button", { name: "Turn off" }).click();
+  await waitFor(() => expect(checked(control)).toBe("false"));
+  expect(rights()).toBeNull();
+  expect(harbor.writes).toEqual([{ path: "/api/admin/features/projects", body: { enabled: false } }]);
+  expect(local.writes).toEqual([]);
+});
+
+it("keeps the other rows on a linked gateway that does not report Projects", async () => {
+  const harbor = gateway((state) => { state.projects = undefined; });
+  open("/settings/admin/features?gateway=Harbor", { linked: { Harbor: harbor } });
+  await toggle("Subagents");
+  const page = within(await main());
+  expect(page.getByRole("switch", { name: "Scheduled jobs" })).toBeTruthy();
+  expect(page.getByRole("switch", { name: "Orchestrator" })).toBeTruthy();
+  expect(page.queryByRole("switch", { name: "Projects" })).toBeNull();
 });
 
 it.each(["admin", "user"])("has no Features item for a %s and refuses the admin page", async (role) => {

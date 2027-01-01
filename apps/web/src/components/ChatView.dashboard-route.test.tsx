@@ -295,6 +295,8 @@ it("admits a second draft send while the first thread's message response is pend
   const sent: unknown[] = [];
   let finishFirst!: (response: Response) => void;
   const firstResponse = new Promise<Response>((resolve) => { finishFirst = resolve; });
+  const firstFeed = Promise.withResolvers<Response>();
+  const readFirstFeed = vi.fn(() => firstFeed.promise);
   const accepted = () => Response.json({ status: "accepted", submissionId: 1 }, { status: 202 });
   stub.mockImplementation(async (input, init) => {
     const path = String(input);
@@ -311,7 +313,7 @@ it("admits a second draft send while the first thread's message response is pend
       sent.push(JSON.parse(String(init.body)));
       return sent.length === 1 ? firstResponse : accepted();
     }
-    if (path.includes("/feed?")) return Response.json({ items: [], hasBefore: false, hasAfter: false, live: null });
+    if (path.includes("/feed?")) return path.includes("thread=first") ? readFirstFeed() : Response.json({ items: [], hasBefore: false, hasAfter: false, live: null });
     return fallback(input, init);
   });
   dispose = render(() => <Router>
@@ -320,12 +322,21 @@ it("admits a second draft send while the first thread's message response is pend
   await vi.waitFor(() => expect(getByRole(root, "tab", { name: "Main" })).toBeTruthy());
   const send = (message: string) => {
     getByRole(root, "button", { name: "New thread" }).click();
-    fireEvent.input(getByRole(root, "textbox"), { target: { value: message } });
-    getByRole(root, "button", { name: "Send message" }).click();
+    const composer = getByRole(root, "textbox") as HTMLTextAreaElement;
+    composer.focus();
+    fireEvent.input(composer, { target: { value: message } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    return composer;
   };
   try {
-    send("Check the crate.");
+    const composer = send("Check the crate.");
     await vi.waitFor(() => expect(sent).toMatchObject([{ sessionId: "thread:first", message: "Check the crate." }]));
+    await vi.waitFor(() => expect(readFirstFeed).toHaveBeenCalled());
+    expect(getByRole(root, "textbox")).toBe(composer);
+    expect(composer.disabled).toBe(false);
+    expect(document.activeElement).toBe(composer);
+    fireEvent.input(composer, { target: { value: "Next words" } });
+    expect(composer.value).toBe("Next words");
     send("Count the tiles.");
     await vi.waitFor(() => expect(sent).toMatchObject([
       { sessionId: "thread:first", message: "Check the crate." },
@@ -334,6 +345,7 @@ it("admits a second draft send while the first thread's message response is pend
     expect(getByRole(root, "tab", { name: "Second" }).getAttribute("aria-selected")).toBe("true");
   } finally {
     finishFirst(accepted());
+    firstFeed.resolve(Response.json({ items: [], hasBefore: false, hasAfter: false, live: null }));
   }
 });
 

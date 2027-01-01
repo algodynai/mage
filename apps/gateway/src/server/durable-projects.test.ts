@@ -545,6 +545,16 @@ it("refuses an answer after the owner loses the right, and saves no message and 
     expect(refused.status).toBe(403);
     expect(await refused.json()).toEqual({ error: REFUSAL });
     expect(await threadFeed(gateway, "alice", threadId)).toBe(before);
+    // With the right again, the same answer counts in the project chat.
+    await setRole(gateway, "alice", "admin");
+    gateway.script("Noted.");
+    const taken = await gateway.request("alice", "/api/agents/pilot/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "I pick quinces.", sessionId, clientSendId: "answer-again", answer: { to: { message: reply }, values: { tree: "quince" } } }),
+    });
+    expect(taken.status).toBe(202);
+    expect(await taken.json()).toMatchObject({ answered: { values: { tree: "quince" } } });
   } finally {
     await gateway.close();
   }

@@ -197,6 +197,8 @@ it("refuses a reply whose run is live and takes an answer to a reply that the pe
       expect(gateway.callCount()).toBe(2);
       reply = (await feed(gateway)).items.find((item) => item.role === "assistant")!.id;
     });
+    expect((await post(gateway, { ...answerTo(reply, "halt"), message: "/stop" })).status).toBe(400);
+    expect(stopSignal?.aborted).toBe(false);
     const running = await post(gateway, answerTo(reply, "too-early"));
     expect(running.status).toBe(409);
     expect(await running.json()).toEqual({ error: "Message is still running" });

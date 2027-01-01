@@ -1438,3 +1438,24 @@ it("leaves the page open after a typed message, with its values and a button tha
   expect(orderButton().getAttribute("aria-disabled")).toBe("false");
   expect(queryByRole(root, "button", { name: /You answered/ })).toBeNull();
 });
+
+it("sends the label without an action, and never the hidden data of the action", async () => {
+  const onAnswer = vi.fn(async (..._sent: unknown[]) => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer });
+  const button = (name: string) => getByRole<HTMLButtonElement>(root, "button", { name });
+  frame([reply('```openui-lang\nroot = Stack([a, b])\na = Button("Yes")\nb = Button("Order", @ToAssistant("Order kale.", "hidden note"))\n```')]);
+  await waitFor(() => expect(button("Yes").getAttribute("aria-disabled")).toBe("false"));
+  fireEvent.click(button("Yes"));
+  await waitFor(() => expect(button("Order").getAttribute("aria-disabled")).toBe("false"));
+  fireEvent.click(button("Order"));
+  expect(onAnswer.mock.calls.map((call) => call[1])).toEqual(["Yes", "Order kale."]);
+});
+
+it("keeps the button of an earlier text part off while the reply still runs", async () => {
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer: async () => {} });
+  const call = { id: "t1", name: "bash", label: "Count trays", status: "running" as const, startedAt: finished };
+  frame([], { runId: "turn", text: "", reasoning: [], toolCalls: [call],
+    parts: [{ type: "text", text: orderReply, timestamp: finished }, { type: "tool", call }, { type: "text", text: "Done.", timestamp: later }] });
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("true"));
+  expect(trays().disabled).toBe(false);
+});

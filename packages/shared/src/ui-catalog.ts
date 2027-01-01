@@ -72,6 +72,16 @@ const components = {
     })),
   })],
   Details: ["Closed by default. For evidence that most people skip", z.object({ children, title: text })],
+  LineChart: ["Trend over time, 1-4 series", z.object({
+    labels: z.array(text), series: z.array(z.object({ name: text, values: z.array(number) })), unit: text.optional(),
+  })],
+  Flow: ["Parts and what goes between them. Mage does the layout. main = the one part this is about. back = an answer that returns", z.object({
+    nodes: z.array(z.object({ id: text, label: text, detail: text.optional(), main: z.boolean().optional() })),
+    links: z.array(z.object({ from: text, to: text, label: text.optional(), back: z.boolean().optional() })),
+  })],
+  Diagram: ["Mermaid source, only for sequenceDiagram and stateDiagram-v2. For parts and links, use Flow", z.object({
+    mermaid: text,
+  })],
 } as const;
 
 export type UiComponentName = keyof typeof components;

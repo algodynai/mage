@@ -5,7 +5,7 @@ import { Lexer } from "marked";
 import { childElements, countParts, drawableProgram, lostParts, movedPlaces } from "./ui-block.js";
 import { uiLibrary, type UiComponentName } from "./ui-catalog.js";
 import { visualSource, withoutCutFence, type VisualSource } from "./ui-fence.js";
-import { chartBars, chartNumber, fullRows, isRecord, keptPlaces, list, shown, verdict, withUnit } from "./ui-values.js";
+import { chartBars, chartLines, chartNumber, flowParts, fullRows, isRecord, keptPlaces, lineNumber, list, shown, verdict, withUnit } from "./ui-values.js";
 
 /** The two lines that the drawing shows for a block that it cannot draw in full. */
 const NOT_DRAWN = "This visual could not be drawn.";
@@ -30,6 +30,13 @@ const LIST_MARKS: Record<string, string> = { pro: "- ✓ ", con: "- ✗ " };
 const VERDICT_MARKS = { "": "", pro: "✓ ", con: "✗ " };
 const STEP_STATES = new Set(["done", "current", "next", "failed"]);
 
+/** A code block with a fence that the code cannot close. */
+function fenced(value: unknown, language: string) {
+  const code = shown(value);
+  const fence = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+  return `${fence}${language}\n${code}\n${fence}`;
+}
+
 const titled = (title: string, body: string) => [title && `**${title}**`, body].filter(Boolean).join("\n\n");
 const stack = (_: Props, write: Write) => write.children();
 const plain = (props: Props, write: Write) => write.line(props.text);
@@ -47,12 +54,7 @@ const texts: Record<UiComponentName, (props: Props, write: Write, moved: boolean
     return mark + write.line(item);
   }).join("\n"),
   Divider: () => "---",
-  Code: (props) => {
-    const code = shown(props.code);
-    const fence = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(([run]) => run.length + 1)));
-    const language = String(props.language ?? "").replace(/[\s`]/g, "");
-    return `${fence}${language}\n${code}\n${fence}`;
-  },
+  Code: (props) => fenced(props.code, String(props.language ?? "").replace(/[\s`]/g, "")),
   Stat: (props, write) => `**${write.line(props.label)}:** ${write.line(props.value)}${props.hint ? ` (${write.line(props.hint)})` : ""}`,
   Table: (props, write, moved) => {
     const columns = list(props.columns);
@@ -85,6 +87,22 @@ const texts: Record<UiComponentName, (props: Props, write: Write, moved: boolean
     }).join("\n");
     return typeof props.limit === "number" ? `${lines}\n\nLimit: ${amount(chartNumber(props.limit))}` : lines;
   },
+  LineChart: (props, write, moved) => {
+    const labels = list(props.labels);
+    const unit = props.unit ? ` (${write.line(props.unit)})` : "";
+    return chartLines(props, moved, false).map(({ name, values }) => `- **${write.line(name)}**${unit}: ${labels.map((label, index) => {
+      const value = values[index];
+      return `${write.line(label)} ${value === null ? "–" : write.line(lineNumber(value))}`;
+    }).join(" · ")}`).join("\n");
+  },
+  Flow: (props, write, moved) => {
+    const { nodes, links } = flowParts(props, moved);
+    const names = new Map(nodes.map((node) => [node.id, node.label]));
+    const parts = nodes.map((node) => `- **${write.line(node.label)}**${node.main ? " (main)" : ""}${node.detail ? `: ${write.line(node.detail)}` : ""}`);
+    return [...parts, ...links.map((link) =>
+      `- ${write.line(names.get(link.from))} → ${write.line(names.get(link.to))}${link.label ? `: ${write.line(link.label)}` : ""}`)].join("\n");
+  },
+  Diagram: (props) => fenced(props.mermaid, "mermaid"),
   Meter: (props, write) => {
     const amount = (value: unknown) => write.line(withUnit(shown(value), props.unit));
     return `**${write.line(props.label)}:** ${amount(props.value)} / ${amount(props.max)}`;

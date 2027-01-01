@@ -20,16 +20,16 @@ function LeftOut(props: { element: ElementNode; retry: () => void; failed: Failu
 }
 
 function DrawnElement(props: {
-  element: ElementNode; path: string; live: boolean; failed: Failures; moved: (element: ElementNode) => boolean;
+  element: ElementNode; path: string; live: boolean; complete: boolean; failed: Failures; moved: (element: ElementNode) => boolean;
 }) {
   // An unchanged part keeps its object, so nothing in it updates while later parts arrive.
   const element = createMemo(() => props.element, undefined, { equals: rendersSame });
   const children = createMemo(() => keyedChildren(element()));
   return <ErrorBoundary fallback={(_error, retry) => <LeftOut element={element()} retry={retry} failed={props.failed} />}>
-    <Dynamic component={drawnComponents[element().typeName]} props={element().props} live={props.live} path={props.path}
+    <Dynamic component={drawnComponents[element().typeName]} props={element().props} live={props.live} complete={props.complete} path={props.path}
       moved={props.moved(element())}>
       <For each={[...children().keys()]}>{(key) => <Show when={children().get(key)}>{(child) =>
-        <DrawnElement element={child()} path={`${props.path}/${key}`} live={props.live} failed={props.failed}
+        <DrawnElement element={child()} path={`${props.path}/${key}`} live={props.live} complete={props.complete} failed={props.failed}
           moved={props.moved} />
       }</Show>}</For>
     </Dynamic>
@@ -55,7 +55,7 @@ export default function DrawnBlock(props: { source: string; closed: boolean; liv
       return <>
         <div class="drawn-block" hidden={nothingLeft()}>
           <OpenStateContext.Provider value={props.memory}>
-            <DrawnElement element={current().root} path="root" live={props.live} moved={current().moved}
+            <DrawnElement element={current().root} path="root" live={props.live} complete={props.closed || !props.live} moved={current().moved}
               failed={(change) => setFailed((count) => count + change)} />
           </OpenStateContext.Provider>
           <Show when={!props.live && !nothingLeft() && (current().lost || failed() > 0)}><PartialNote /></Show>

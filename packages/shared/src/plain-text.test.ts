@@ -160,3 +160,73 @@ describe("livePlainText", () => {
     expect(livePlainText(table)).toBe(table);
   });
 });
+
+describe("plainText of a LineChart", () => {
+  it("writes one line for each series, with the unit one time and a dash for a gap", () => {
+    const source = 'root = LineChart(["Mon", "Tue", "Wed"], [{name: "Kale", values: [9, 11, null]}, {name: "Leek", values: [-2, 0.456, 1200]}], "kg")';
+    expect(plainText(block(source)))
+      .toBe("- **Kale** (kg): Mon 9 · Tue 11 · Wed –\n- **Leek** (kg): Mon -2 · Tue 0.456 · Wed 1,200");
+  });
+
+  it("writes a tiny value short", () => {
+    expect(plainText(block('root = LineChart(["a"], [{name: "N", values: [1e-80]}])'))).toBe("- **N**: a 1e-80");
+  });
+
+  it("keeps a very small value", () => {
+    expect(plainText(block('root = LineChart(["a"], [{name: "N", values: [0.001]}])'))).toBe("- **N**: a 0.001");
+  });
+
+  it("never gives a value to another label in a reply that still grows", () => {
+    const source = 'root = LineChart(["Mon", "Tue"], [{name: "Kale", values: [1, "bad", 2]}])';
+    expect(livePlainText(`${block(source)}\nMore`)).toBe(`${NOT_DRAWN}\n\nMore`);
+  });
+
+  it("never gives a value to another label when the parser leaves one out", () => {
+    const source = 'root = LineChart(["Mon", "Tue"], [{name: "Kale", values: [1, "bad", 2]}])';
+    expect(plainText(block(source))).toBe(NOT_DRAWN);
+  });
+});
+
+const kitchen = (nodes: string, links: string) => block(`root = Flow([${nodes}], [${links}])`);
+const shop = '{id: "shop", label: "Shop", detail: "Takes the order", main: true}';
+const cook = '{id: "cook", label: "Kitchen"}';
+
+describe("plainText of a Flow", () => {
+  it("writes one line for each part, then one for each link", () => {
+    const links = '{from: "shop", to: "cook", label: "order"}, {from: "cook", to: "shop", back: true}';
+    expect(plainText(kitchen(`${shop}, ${cook}`, links))).toBe(
+      "- **Shop** (main): Takes the order\n- **Kitchen**\n- Shop → Kitchen: order\n- Kitchen → Shop");
+  });
+
+  it.each<[string, string, string]>([
+    ["no part", "", ""],
+    ["two parts with one ID", `${shop}, {id: "shop", label: "Stall"}`, ""],
+    ["a link to a part that does not exist", shop, '{from: "shop", to: "cook"}'],
+    ["a link that is null", `${shop}, ${cook}`, "null"],
+    ["a link without its end", `${shop}, ${cook}`, '{from: "shop"}'],
+    ["a link without its start", `${shop}, ${cook}`, '{to: "cook"}'],
+    ["a link that is not an object", `${shop}, ${cook}`, '"shop"'],
+    ["a label over 200 characters", `{id: "a", label: "${"x".repeat(201)}"}`, ""],
+    ["a detail over 200 characters", `{id: "a", label: "A", detail: "${"x".repeat(201)}"}`, ""],
+    ["a link label over 200 characters", `${shop}, ${cook}`, `{from: "shop", to: "cook", label: "${"x".repeat(201)}"}`],
+    ["more than 100 parts", Array.from({ length: 101 }, (_, i) => `{id: "p${i}", label: "P"}`).join(), ""],
+    ["more than 200 links", cook, Array(201).fill('{from: "cook", to: "cook"}').join()],
+  ])("cannot be written with %s", (_, nodes, links) => {
+    expect(plainText(kitchen(nodes, links))).toBe(NOT_DRAWN);
+  });
+
+  it("can be written at its limits", () => {
+    const nodes = Array.from({ length: 100 }, (_, i) => `{id: "p${i}", label: "${"x".repeat(200)}"}`).join();
+    const links = Array(200).fill('{from: "p0", to: "p1"}').join();
+    expect(plainText(kitchen(nodes, links))).toContain("- **x");
+  });
+});
+
+describe("plainText of a Diagram", () => {
+  it("writes the source in a mermaid code fence that the source cannot close", () => {
+    expect(plainText(block('root = Diagram("sequenceDiagram\\n A->>B: hi")')))
+      .toBe("```mermaid\nsequenceDiagram\n A->>B: hi\n```");
+    expect(plainText(block(`root = Diagram("stateDiagram-v2\\n ${"\\u0060".repeat(3)}")`)))
+      .toBe("````mermaid\nstateDiagram-v2\n ```\n````");
+  });
+});

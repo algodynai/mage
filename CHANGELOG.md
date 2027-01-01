@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Web chat: a drawn block can hold three more components: **LineChart** (1 to 4 lines over time), **Flow** (parts and links, which Mage lays out) and **Diagram** (a Mermaid sequence or state diagram). Their libraries load only when a block needs them. No agent is told about them yet. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - A place that cannot draw an `openui-lang` block now gets readable text: Slack, Discord, Telegram, Mattermost, IRC, `mage notify`, job results, previews and Open loops rows. The question check reads that text too.
 - Web chat: a reply in a private chat, a project chat, a shared chat or a job run can draw a fenced `openui-lang` block with 16 Mage components. No agent is told about it yet. Rooms keep the block as code. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - Projects: the chat of a project shows what woke it as one line, `<label> woke this project`, with the time. A click opens the full text that the Lead got. The sidebar says the same, in place of `You: …`. See [What woke a project](docs/web-ui.md#what-woke-a-project).

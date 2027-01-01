@@ -144,7 +144,7 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 
 A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, and on the page of a job run. Rooms, user messages, subagent reports and compaction summaries keep it as a code block.
 
-The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline and Details. A block uses only plain values and names. A block shows **This visual could not be drawn.** in these cases:
+The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details, LineChart, Flow and Diagram. A block uses only plain values and names. A block shows **This visual could not be drawn.** in these cases:
 
 - It uses a `$` variable, an `@` function, a query, a mutation, an action, an operator, a condition, or a field or index of a name.
 - It is over 50 KB, over 20 components deep or over 20,000 nodes or over 200,000 characters of text, with each use of a name counted.
@@ -152,6 +152,14 @@ The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code
 - The renderer does not load, or no part of the block can be drawn.
 
 A finished block with a wrong part draws the other parts, with **A part of this visual could not be drawn.** below them. Agent text is never run as HTML. A block sends no request and no message. The renderer loads with the first drawn block.
+
+**LineChart** shows 1 to 4 lines over time, each with one value for each label. A `null` value is a gap. The scale starts at zero, or at the lowest value below zero. The name of each line is at its right end, or above the chart in a narrow block. Labels that do not fit are left out at equal steps.
+
+**Flow** shows parts and the links between them. It goes from left to right when that fits the width of the block, else from top to bottom. A Flow that is still too wide scrolls in its own box. A Flow holds at most 100 parts and 200 links, and each of its texts at most 200 characters.
+
+**Diagram** shows a Mermaid sequence or state diagram. Other Mermaid types are not drawn. The drawing has no links, images or scripts. A wide diagram gets smaller until its text is 11 px, then it scrolls.
+
+Flow and Diagram show **Drawing…** until the block is complete. All three follow the theme and have a text for screen readers.
 
 A place that cannot draw shows a plain Markdown version of each block. Channels, `mage notify` and the question check get the text of the reply with that version in the place of the block. Short previews (sidebar, threads, rooms and Open loops) show the text of the reply without the block, or the plain version when the reply has no other text. The stored message, **Copy**, search and the history that agents read keep the source. See [Drawn blocks in channels](channels.md#drawn-blocks).
 

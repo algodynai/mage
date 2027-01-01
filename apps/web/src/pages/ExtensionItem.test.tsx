@@ -418,6 +418,38 @@ describe("the page of a list", () => {
   });
 });
 
+describe("the pills of a row on the page of a list", () => {
+  const hook = { icon: "webhook", text: "PR check failed" };
+  const daily = { icon: "calendar-clock", text: "Daily 08:00" };
+
+  it("shows the first label and the number of the others, with all texts for the tooltip and the name", async () => {
+    give(projects(entry, project("Billing", { pills: [hook] }),
+      project("Release", { pills: [daily, hook, { icon: "webhook", text: "<b>Bold</b>" }] }),
+      project("Docs"), project("Attic", { pills: [] })));
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(sections(container)).toHaveLength(1));
+    const row = (title: string) => view.getByRole("heading", { level: 3, name: title }).closest("a")!;
+
+    const one = within(row("Billing")).getByRole("img", { name: "PR check failed" });
+    expect(one.textContent).toBe("PR check failed");
+    expect(one.title).toBe("PR check failed");
+
+    const three = within(row("Release")).getByRole("img", { name: "Daily 08:00, PR check failed, <b>Bold</b>" });
+    expect(three.textContent).toBe("Daily 08:00+2");
+    expect(three.title).toBe("Daily 08:00, PR check failed, <b>Bold</b>");
+
+    expect(within(row("Docs")).queryByRole("img")).toBeNull();
+    expect(within(row("Attic")).queryByRole("img")).toBeNull();
+  });
+
+  it("shows a label with markup as plain text", async () => {
+    give(projects(entry, project("Billing", { pills: [{ icon: "webhook", text: "<b>Bold</b>" }] })));
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(view.getByText("<b>Bold</b>")).toBeTruthy());
+    expect(container.querySelector("b")).toBeNull();
+  });
+});
+
 describe("a list page without its items", () => {
   const studioAway = { gateway: "Mac-Studio", status: "unavailable" };
   const theirs = (...items: object[]) => ({ gateway: "Mac-Studio", status: "ok", extensions: [projects(...items)] });

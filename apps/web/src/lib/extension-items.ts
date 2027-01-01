@@ -27,6 +27,8 @@ export type ExtensionItem = {
   /** The text of a question that waits for the person. */
   question?: string;
   tasks?: { done: number; total: number };
+  /** Short labels at the end of the row on the page of a list. */
+  pills?: { icon: string; text: string }[];
   /** The running workers of the thread. */
   workers?: number;
   /** When the newest finished reply of the thread started and ended. */

@@ -440,6 +440,20 @@ it("passes newProject of a local and a linked answer, and gives none for an olde
 
 // ALG-1294: a list item. Seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
 const everyBed = { type: "list", id: "all", title: "Beds", list: "bed" };
+it("passes the pills of a local and a linked item", async () => {
+  const pills = [{ icon: "webhook", text: "PR check failed" }];
+  const gateway = await startDurableTestGateway({ fixtureExtensions: [garden({ ...bed("roses", "Roses"), pills })] });
+  const studio = await link("studio", items(() => ({ extensions: [theirs({ ...bed("basil", "Basil"), pills })] })));
+  try {
+    const body = await (await gateway.request("local", read)).json();
+    expect(body.extensions[0].items[0].pills).toEqual(pills);
+    expect(body.linked[0].extensions[0].items[0].pills).toEqual(pills);
+  } finally {
+    studio.close();
+    await gateway.close();
+  }
+}, 20_000);
+
 const withLists = (...items: ExtensionSidebar["items"]): ExtensionSidebar => ({
   types: [{ id: "list", name: "Bed list", icon: "sprout" }, { id: "bed", name: "Bed", icon: "sprout" }], items,
 });

@@ -278,6 +278,18 @@ export async function newProjectRefusal(userId: string | undefined): Promise<str
     : "You cannot use Projects now. Ask an admin for access.";
 }
 
+const PILL_ICONS = { webhook: "webhook", schedule: "calendar-clock" };
+
+/** What wakes the project: its triggers that are on. A broken list takes away only the pills. */
+async function sidebarPills(project: Project, paths: boolean) {
+  const list = await triggerList(running(), project, paths).catch((error: Error) => {
+    running().context.logger.warn(`[projects] Cannot read the triggers: ${error.message}`);
+    return [];
+  });
+  const pills = list.filter(({ state }) => state === "on").map(({ kind, label }) => ({ icon: PILL_ICONS[kind], text: label }));
+  return pills.length ? { pills } : {};
+}
+
 /** What the New project form offers this person. Project Lead comes first, then the other leads by name. */
 export async function newProjectOptions(userId: string | undefined): Promise<{ chooseFolder: boolean; leads: { id: string; name: string }[] }> {
   const { context } = running();
@@ -427,7 +439,9 @@ async function runTool(name: ToolName, args: unknown, owner: string, chooses: bo
   if (name === "project_trigger") {
     const input = inputs.project_trigger.parse(args);
     if (!own) throw new Error("project_trigger works only in the thread of a project.");
-    return runTriggerTool(running(), own, input, call, chooses);
+    const result = await runTriggerTool(running(), own, input, call, chooses);
+    if (input.action !== "list") running().context.notifySidebarChanged?.(owner);
+    return result;
   }
   if (name === "project_history") {
     const input = inputs.project_history.parse(args);
@@ -636,7 +650,8 @@ export const projectsExtension: Extension = {
     const { context, store } = running();
     const owner = await projectAccount(context.getConfig(), userId);
     const projects = owner ? (await store.list(owner)).filter((project) => project.status === "active") : [];
-    const tasksOf = sidebarTasks(taskHost(), store, !!owner && await canChooseFolder(context.getConfig(), owner));
+    const paths = !!owner && await canChooseFolder(context.getConfig(), owner);
+    const tasksOf = sidebarTasks(taskHost(), store, paths);
     return {
       newProject: await canCreateProject(context.getConfig(), userId),
       types: [{ id: "project", name: "Project", icon: "square-kanban" }, { id: "list", name: "Project list", icon: "folder-kanban" }],
@@ -652,6 +667,7 @@ export const projectsExtension: Extension = {
           panel: { name: "Board", icon: "square-kanban", path: `/x/projects/board/${project.id}` },
         },
         ...await tasksOf(project),
+        ...await sidebarPills(project, paths),
         canRename: true,
         actions: [{ id: "archive", name: "Archive", icon: "archive", confirm: `Archive “${project.title}”? You can ask an agent to bring it back.` }],
       })))],

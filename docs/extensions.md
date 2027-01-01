@@ -467,6 +467,7 @@ gateway. During impersonation it is the viewed person.
 | `items[].lastMessage`, `activityAt`, `unread`, `working` | Optional. `activityAt` is in epoch milliseconds. |
 | `items[].question` | Optional. The text of [a question that waits](#a-question-that-waits). |
 | `items[].tasks` | Optional `{ done, total }`: the number of tasks of the item, and of those that are done. |
+| `items[].pills` | Optional `{ icon, text }[]`: short labels at the end of the row [on the page of a list](#a-list-item). The sidebar does not show them. |
 | `items[].canRename` | Optional. `true` offers Rename. |
 | `items[].actions[]` | Optional one-click actions: `id`, `name`, optional `icon`, optional `confirm`. `confirm` is the question text. Without it, the action runs at once. |
 
@@ -484,7 +485,9 @@ extension gives no HTML, CSS, pin or place.
 extension. The page shows all items of that type from this extension, on this
 gateway and on linked ones. Items with a `question` come first, then the newest
 `activityAt`. A row shows the title, the question or the last message, the agent
-of the thread, `tasks` and `workers`. Projects gives one such item, **Projects**.
+of the thread, `tasks` and `workers`. At the end of the row, it shows the first of
+the `pills` and "+1", "+2" for the others. The tooltip and the name for screen
+readers have all texts. Projects gives one such item, **Projects**.
 
 - The item is one entry for all gateways: its key has no gateway. The local one
   names it. Keep its `type` and `id`, because each saved order has them.
@@ -574,8 +577,8 @@ row of the open chat has no dot. The panel button also has a dot, and its deskto
 tooltip shows the text. A new
 value does not load the page again. After a change, call `notifySidebarChanged`.
 An older local gateway drops the fields that it does not know from the items of a
-linked gateway. An item of an older linked gateway does not have `tasks` and
-`workers`, and it works as before.
+linked gateway. An item of an older linked gateway does not have `tasks`,
+`workers` and `pills`, and it works as before.
 
 ### Messages of a panel page
 

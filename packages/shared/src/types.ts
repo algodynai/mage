@@ -1976,6 +1976,8 @@ export const ExtensionSidebarSchema = z.object({
     question: z.string().optional(),
     /** The number of tasks of the item, and of those that are done. */
     tasks: z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).optional(),
+    /** Short labels at the end of the row on the page of a list. */
+    pills: z.array(z.object({ icon: z.string(), text: z.string() })).optional(),
     canRename: z.boolean().optional(),
     /** `confirm` is the question text. Without it, the action runs at once. */
     actions: z.array(z.object({ id: sidebarId, name: z.string(), icon: z.string().optional(), confirm: z.string().optional() })).optional(),

@@ -778,6 +778,19 @@ describe("New project with a folder", () => {
     picker().getByRole("option", { name: /Home/ }).click();
     await option(/notes/);
     expect(document.activeElement).not.toBe(field());
+    // Back in the form, no text field has the focus.
+    picker().getByRole("button", { name: "Back" }).click();
+    const box = await vi.waitFor(() => newProject().getByRole("button", { name: "Choose a folder" }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it("focuses the name again after the picker in a narrow window with a mouse", async () => {
+    const media = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => ({ ...media?.(query), matches: query.includes("max-width: 760px"), addEventListener() {}, removeEventListener() {} }));
+    await openPicker();
+    await option(/Home/);
+    picker().getByRole("button", { name: "Back" }).click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(newProject().getByRole("textbox", { name: "Name" })));
   });
 
   it("shows a slow gateway, then no folder at all when it does not answer, until Try again", async () => {

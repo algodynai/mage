@@ -111,16 +111,21 @@ export function NewProjectDialog(props: {
     }
   }
 
+  // Back from the picker on a touch screen, the folder box takes the focus. A focused name field opens the keyboard.
+  let form: HTMLFormElement | undefined;
+  let chose = false;
+  const firstField = () => chose && window.matchMedia?.("(pointer: coarse)").matches ? form?.querySelector<HTMLElement>(".projects-folder-choose") ?? undefined : nameInput();
+
   // The form is away while the picker is open, so Escape closes only that one. The values stay here.
   return <Show when={!choosing()} fallback={
     <FolderPicker gateway={picked()!.gateway} endpoint="/api/projects/folders" title="Choose a folder" folder={folder()} optional
       choose={setFolder} onClose={() => setChoosing(false)} />
-  }><Modal sheet title="New project" class="new-project-dialog" initialFocus={nameInput()} onClose={props.onClose}
+  }><Modal sheet title="New project" class="new-project-dialog" initialFocus={firstField} onClose={props.onClose}
     dismissible={!saving()} footer={<>
       <Button size="lg" disabled={saving()} onClick={props.onClose}>Cancel</Button>
       <Button size="lg" variant="primary" type="submit" form={id} disabled={!ready()} loading={saving()}>Create project</Button>
     </>}>
-    <form id={id} class="np" onSubmit={(event) => void submit(event)}>
+    <form ref={form} id={id} class="np" onSubmit={(event) => void submit(event)}>
       <Show when={error()}><p role="alert" class="np-error">{error()}</p></Show>
       <div>
         <label class="np-label" for={`${id}-name`}>Name</label>
@@ -153,7 +158,7 @@ export function NewProjectDialog(props: {
             <span class="np-label">{folderLabel()} <i>(optional)</i></span>
             <div class="np-folder">
               <FolderBox folder={folder()} changeLabel={`Change folder, now ${folder()}`} describedBy={`${id}-folder`}
-                disabled={!picked() || saving()} onChoose={() => setChoosing(true)} />
+                disabled={!picked() || saving()} onChoose={() => { chose = true; setChoosing(true); }} />
               <Show when={folder()}>
                 <button type="button" class="np-remove" aria-label="Remove folder" disabled={saving()} onClick={() => setFolder(undefined)}>
                   <Icon name="x" aria-hidden="true" />

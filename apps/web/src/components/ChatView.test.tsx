@@ -4962,6 +4962,18 @@ describe("ChatView abort handling", () => {
   const yes = (id: string): FeedItem => ({ id, role: "assistant", timestamp: 1, toolCallCount: 0,
     text: '```openui-lang\nroot = Button("Yes")\n```' });
 
+  it("turns off the buttons of a drawn block while the extension of the thread is off", async () => {
+    let off = false;
+    const { container, sends, buttons } = await openButtons([yes("m_1")], "glaze",
+      () => ({ ...feedWindow([yes("m_1")]), ...(off && { threadExtensionOff: { id: "projects", name: "Projects" } }) }));
+    off = true;
+    window.dispatchEvent(new Event("sidebar-changed"));
+    await within(container).findByText("Projects is off, so this chat is read-only.");
+    await waitFor(() => expect(buttons()[0]!.getAttribute("aria-disabled")).toBe("true"));
+    fireEvent.click(buttons()[0]!);
+    expect(sends).toHaveLength(0);
+  });
+
   it("keeps the shown page when the person answers a reply that has newer messages after it", async () => {
     let reads = 0;
     const later: FeedItem = { id: "m_9", role: "assistant", timestamp: 9, toolCallCount: 0, text: "Later." };

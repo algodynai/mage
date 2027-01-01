@@ -79,6 +79,10 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
     return <Activity steps={activity.steps} mode={activity.mode} running={activity.running}
       openKey={openKey} disclosures={openKey === undefined ? undefined : disclosures} />;
   }
+  // Every reply here is of a private chat, so its blocks are drawn. No `disclosures`: this map is of all messages, and
+  // an opened Details of one message must not open the same one of another.
+  const storedDrawing = { live: false };
+  const liveDrawing = () => ({ live: isStreaming() });
   const viewMode = props.viewMode;
   const visibleFullMessages = fullMessages;
   // Build a map of toolCallId -> toolResult for grouping tool calls with their results
@@ -209,7 +213,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                               role={item().meta?.failure?.kind === "tool_interrupted" ? "status" : undefined}
                             >
                               <Show when={item().content}>
-                                <AssistantText class="content markdown-content" text={item().content} options={{ copyCode: true }} />
+                                <AssistantText class="content markdown-content" text={item().content} options={{ copyCode: true }} drawing={storedDrawing} />
                               </Show>
                               <For each={item().files ?? []}>
                                 {(file) => <TranscriptFileCard file={file} hidesFileCard={props.appViews.hidesFileCard} />}
@@ -301,7 +305,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                                         type: "text";
                                         text: string;
                                       }
-                                    ).text} options={{ copyCode: true }} />
+                                    ).text} options={{ copyCode: true }} drawing={storedDrawing} />
                               </Show>
                               <Show when={assistantRow().footer}>
                                 {assistantRow().meta && !interrupted() && (
@@ -423,7 +427,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                           return (
                             <Switch>
                               <Match when={block()?.type === "text"}>
-                                <AssistantText class="block-text markdown-content" text={(block() as { text: string }).text} options={{ copyCode: true }} />
+                                <AssistantText class="block-text markdown-content" text={(block() as { text: string }).text} options={{ copyCode: true }} drawing={liveDrawing()} />
                               </Match>
                               <Match when={block()?.type === "toolCall"}>
                                 <McpAppToolRow onUserMessage={props.onUserMessage} appViews={props.appViews} agentId={props.agentId} gateway={props.gateway} gatewayPending={props.gatewayPending} sessionId={props.session.appSessionId()} toolCallId={(block() as Extract<StreamingBlock, { type: "toolCall" }>).id} result={(block() as Extract<StreamingBlock, { type: "toolCall" }>).result} name={(block() as Extract<StreamingBlock, { type: "toolCall" }>).name} arguments={(block() as Extract<StreamingBlock, { type: "toolCall" }>).arguments} />
@@ -467,7 +471,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
             <div class="simple-stream-blocks">
               <Show when={streamingBlocks().length === 0 && streamingText()}>
                 <div class="message assistant streaming">
-                  <AssistantText class="content markdown-content" text={streamingText()} options={{ copyCode: true }} />
+                  <AssistantText class="content markdown-content" text={streamingText()} options={{ copyCode: true }} drawing={liveDrawing()} />
                   {(streamingTextAt() || streamingStartedAt()) && (
                     <div class="message-time">
                       {formatTimestamp(
@@ -513,7 +517,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                           <Switch>
                             <Match when={block()?.type === "text"}>
                               <div class="message assistant streaming">
-                                <AssistantText class="content markdown-content" text={(block() as { text: string }).text} options={{ copyCode: true }} />
+                                <AssistantText class="content markdown-content" text={(block() as { text: string }).text} options={{ copyCode: true }} drawing={liveDrawing()} />
                                 <div class="message-time">
                                   {formatTimestamp(block()!.timestamp)}
                                 </div>

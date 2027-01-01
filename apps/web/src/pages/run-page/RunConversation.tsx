@@ -39,7 +39,7 @@ export function NaturalConversation(props: { agentId: string; conversation: RunC
     <div class="messages feed-messages" onClick={(event) => void copyTranscriptCode(event)}>
       <Show when={source.hasBefore()}><RunMore label="Load earlier messages" onClick={() => void source.loadBefore()} /></Show>
       <Show when={!empty()} fallback={<None />}>
-        <FeedTranscript agentId={props.agentId} feed={feed} details={props.conversation.details} sending={props.running}
+        <FeedTranscript drawBlocks agentId={props.agentId} feed={feed} details={props.conversation.details} sending={props.running}
           runningTail={props.running} precedingTimestamp={props.startedAt} mode="full" appViews={appViews} agentRuns={props.agentRuns} onUserMessage={async () => {}} showUserActions />
       </Show>
       <Show when={source.hasAfter()}><RunMore label="Load later messages" onClick={() => void source.loadAfter()} /></Show>

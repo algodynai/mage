@@ -161,6 +161,11 @@
       "import": "./dist/skill-id-wire.js",
       "types": "./dist/skill-id-wire.d.ts"
     },
+    "./ui-catalog": {
+      "development": "./src/ui-catalog.ts",
+      "import": "./dist/ui-catalog.js",
+      "types": "./dist/ui-catalog.d.ts"
+    },
     "./agent-room-mentions": {
       "development": "./src/agent-room-mentions.ts",
       "import": "./dist/agent-room-mentions.js",
@@ -173,8 +178,9 @@
   },
   "dependencies": {
     "@earendil-works/pi-codemode": "1.12.0",
+    "@openuidev/lang-core": "1.4.3",
     "hono": "^4.11.4",
-    "zod": "^3.23.8",
+    "zod": "^3.25.76",
     "zod-to-json-schema": "^3.25.1"
   }
 }

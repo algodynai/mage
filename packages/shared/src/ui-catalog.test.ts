@@ -32,5 +32,6 @@ it("keeps the order of the arguments of all 26 components", () => {
     LineChart: ["labels", "series", "unit"],
     Flow: ["nodes", "links"],
     Diagram: ["mermaid"],
+    Mockup: ["html", "device"],
   });
 });

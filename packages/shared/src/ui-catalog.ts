@@ -107,6 +107,9 @@ const components = {
   Diagram: ["Mermaid source, only for sequenceDiagram and stateDiagram-v2. For parts and links, use Flow", z.object({
     mermaid: text,
   })],
+  Mockup: ["A real preview of a screen, or a small prototype people can click. HTML with inline CSS and inline JavaScript. No network, no storage, and links open nothing. The frame sets its own height. A phone is 260 px wide. CSS variables --canvas --surface --sunken --selected --line --ink --ink-muted --accent --on-accent --accent-wash are set. Never write another color", z.object({
+    html: text, device: z.enum(["desktop", "phone"]).optional(),
+  })],
 } as const;
 
 export type UiComponentName = keyof typeof components;

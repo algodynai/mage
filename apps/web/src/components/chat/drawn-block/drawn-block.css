@@ -297,11 +297,34 @@
   margin-bottom: 0;
 }
 
+/* The screen of a Mockup. */
+:is(#drawn-block-weight, .drawn-block) {
+  & .g-mock { position: relative; width: 100%; min-width: 0; overflow: hidden; }
+  & .g-mock.phone { max-width: 260px; border: 1px solid var(--line-control); border-radius: 22px; background: var(--surface); }
+  /* The fixed page has no color scheme. With the same one here, its canvas stays clear, also in the dark theme. */
+  & .g-mock-frame { display: block; width: 100%; border: 0; color-scheme: light; }
+  /*
+   * Not seen until its first height, and not `visibility: hidden`: Chrome stops the rendering of such a frame, and a
+   * mockup from a closed Details would never tell its height.
+   */
+  & .g-mock.waiting .g-mock-frame { opacity: 0; pointer-events: none; }
+  & :is(.g-mock-wait, .g-mock-stopped) {
+    display: grid; place-content: center; justify-items: center; gap: 8px; padding: 12px; border-radius: var(--r-md);
+    background: var(--sunken); color: var(--ink-muted); font-size: var(--type-sm); line-height: var(--leading-sm); text-align: center;
+  }
+  & .g-mock-wait { position: absolute; inset: 0; }
+  /* Before the block is complete, there is no frame to cover. */
+  & .g-mock-wait.g-mock-space { position: static; }
+  & .g-mock.phone :is(.g-mock-wait, .g-mock-stopped) { border-radius: 0; }
+  & .g-mock-stopped .g-btn { align-self: center; justify-self: center; }
+  & .g-stack.row > .g-mock { flex: 1 1 0; }
+}
+
 /* Narrow form, by the width of the block: a side panel can make a chat narrow on a wide screen. */
 @container (max-width: 560px) {
   :is(#drawn-block-weight, .drawn-block) {
     & .g-tabs { gap: 12px; font-size: var(--type-sm); }
-    & .g-stack.row:has(> :is(.g-stack, .g-panel, .g-field)) { flex-direction: column; align-items: stretch; }
+    & .g-stack.row:has(> :is(.g-stack, .g-panel, .g-field, .g-mock)) { flex-direction: column; align-items: stretch; }
     & .g-grid { grid-template-columns: minmax(0, 1fr); }
     & .g-grid:has(> .g-stat):not(:has(> :not(.g-stat))) { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
     & .g-line-legend { display: flex; }

@@ -144,7 +144,7 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 
 A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, and on the page of a job run. Rooms, user messages, subagent reports and compaction summaries keep it as a code block.
 
-The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details, LineChart, Flow and Diagram, the Button, and the controls Tabs, Choice, Select, Toggle, Slider and Input.
+The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details, LineChart, Flow, Diagram and Mockup, the Button, and the controls Tabs, Choice, Select, Toggle, Slider and Input.
 
 A control writes a variable such as `$trash`. A statement gives its start value, which is a plain text, number, boolean or `null`. Other parts can compute with it: `+ - * / %`, comparisons, `&& || !`, `? :`, brackets, and `@Count`, `@Sum`, `@Avg`, `@Min`, `@Max`, `@Round`, `@Abs`, `@Floor` and `@Ceil`. A computed value is a name without `$`.
 
@@ -163,7 +163,7 @@ A block shows **This visual could not be drawn.** in these cases:
 - A name refers to itself or is defined twice, or an object uses the key `k`, `type`, `steps` or a key that starts with `__`.
 - The renderer does not load, or no part of the block can be drawn.
 
-A finished block with a wrong part draws the other parts, with **A part of this visual could not be drawn.** below them. Agent text is never run as HTML. A block sends nothing until the person presses a `Button`. The renderer loads with the first drawn block.
+A finished block with a wrong part draws the other parts, with **A part of this visual could not be drawn.** below them. Agent text is never run as HTML, with one exception: the HTML of a **Mockup** runs in a locked frame. A block sends nothing until the person presses a `Button`. The renderer loads with the first drawn block.
 
 **LineChart** shows 1 to 4 lines over time, each with one value for each label. A `null` value is a gap. The scale starts at zero, or at the lowest value below zero. The name of each line is at its right end, or above the chart in a narrow block. Labels that do not fit are left out at equal steps.
 
@@ -171,9 +171,17 @@ A finished block with a wrong part draws the other parts, with **A part of this 
 
 **Diagram** shows a Mermaid sequence or state diagram. Other Mermaid types are not drawn. The drawing has no links, images or scripts. A wide diagram gets smaller until its text is 11 px, then it scrolls.
 
+**Mockup** shows HTML of the agent, with its own style and scripts, as a desktop screen or a phone screen (at most 260 px wide). The person can click in it. It gets the colors, fonts and corner sizes of Mage.
+
+- The HTML runs in a frame inside a fixed page (`GET /api/mockup-frame`) with its own policy and no origin. It sends no HTTP request, loads nothing, has no storage and reads nothing of the Mage page. Links to other pages and forms do nothing.
+- Two ways out stay open. WebRTC can send small packets to an address that the HTML names. A browser can also open a connection before the policy stops a request, so a server sees the host name, but no path and no content.
+- The frame takes the height of its content, from 40 to 900 px. Higher content scrolls. It only grows, until the HTML or the width changes.
+- A change of a control that the HTML uses, or of the theme, starts the mockup again. What the person clicked in it is then lost.
+- A mockup that does not answer for 10 seconds is removed, with **This mockup does not respond.** and **Try again**. A script that never ends freezes the whole page in Safari and Firefox until a reload. The next visit does not start that mockup by itself. In Chrome and the desktop app, the page stays usable, but the other mockups of the tab share its process. They can show the same text until the browser ends that process.
+
 Flow and Diagram show **Drawing…** until the block is complete. All three follow the theme and have a text for screen readers.
 
-A place that cannot draw shows a plain Markdown version of each block. Channels, `mage notify` and the question check get the text of the reply with that version in the place of the block. Short previews (sidebar, threads, rooms and Open loops) show the text of the reply without the block, or the plain version when the reply has no other text. The stored message, **Copy**, search and the history that agents read keep the source. See [Drawn blocks in channels](channels.md#drawn-blocks).
+A place that cannot draw shows a plain Markdown version of each block (a Mockup gives **A mockup. Open it in Mage.**). Channels, `mage notify` and the question check get the text of the reply with that version in the place of the block. Short previews (sidebar, threads, rooms and Open loops) show the text of the reply without the block, or the plain version when the reply has no other text. The stored message, **Copy**, search and the history that agents read keep the source. See [Drawn blocks in channels](channels.md#drawn-blocks).
 
 ### Durable Main
 

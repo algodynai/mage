@@ -10,6 +10,7 @@ Gateway exposes Hono HTTP API and `/ws` realtime broker. Enabled extensions add 
 | GET    | `/api/ops/metrics`         | Per-agent gateway process counters     |
 | GET    | `/api/admin/durable/delivery` | Durable channel queue and uncertain deliveries |
 | GET    | `/api/html-preview`        | Fixed sandboxed page for HTML previews |
+| GET    | `/api/mockup-frame`        | Fixed locked page for the `Mockup` of a drawn block |
 | GET    | `/api/capabilities`        | Enabled UI/runtime capabilities        |
 | GET    | `/api/runtimes/status`     | Local CLI status (single-user, or multi-user superadmin with CLI runtimes on) |
 | GET/PUT | `/api/admin/cli-runtimes` | Who may use CLI runtimes on a multi-user gateway (superadmin) |

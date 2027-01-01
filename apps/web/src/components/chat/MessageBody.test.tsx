@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { getAllByRole, getByRole, getByText, queryAllByRole, queryByRole, queryByText, waitFor } from "@testing-library/dom";
+import { getAllByRole, getAllByTitle, getByRole, getByText, getByTitle, queryAllByRole, queryByRole, queryByText, queryByTitle, waitFor } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
@@ -1169,4 +1169,293 @@ it("draws a LineChart, a Flow and a Diagram again when a control changes their v
   getByText(element, "Kale: Mon 18");
   expect(parts(element)).toEqual(["Large shed"]);
   expect(queryByText(element, PARTIAL)).toBeNull();
+});
+
+const mockupSource = (html: string, device = "") =>
+  around(`root = Stack([m])\nm = Mockup(${JSON.stringify(html)}${device && `, "${device}"`})`);
+
+/** The frame of a Mockup, after its fixed page loaded. The fixed page says `null` for each HTML that it starts. */
+async function mockupFrame(element: HTMLElement, { starts = true } = {}) {
+  const frame = await waitFor(() => getByTitle<HTMLIFrameElement>(element, "Mockup"));
+  const sent: string[] = [];
+  function tell(data: unknown, source: Window | null = frame.contentWindow) {
+    window.dispatchEvent(new MessageEvent("message", { data, source }));
+  }
+  vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation((message: unknown) => {
+    sent.push(message as string);
+    if (starts) tell(null);
+  });
+  frame.dispatchEvent(new Event("load"));
+  return { frame, sent, tell };
+}
+
+it("keeps a calm placeholder for a Mockup while its reply is written, and shows none of its HTML", async () => {
+  const text = around('root = Stack([h, m])\nh = Heading("Seed order")\nm = Mockup("<h1>Sow kale</h1>")');
+  const { element, setText } = mount("", true);
+  for (let end = 1; end <= text.indexOf("\n```\n\nAfter"); end++) {
+    setText(text.slice(0, end));
+    await Promise.resolve();
+    expect(element.textContent, text.slice(0, end)).not.toMatch(/Sow|<h1|Mockup\(/);
+  }
+  // The heading shows that the block is drawn, and not only the note of the loading renderer.
+  await waitFor(() => getByRole(element, "heading", { name: "Seed order" }));
+  expect(getByText(element, "Drawing…").style.height).toBe("200px");
+  expect(queryByTitle(element, "Mockup")).toBeNull();
+});
+
+it("sends a finished Mockup to its locked frame and shows it from the first height", async () => {
+  const { element } = mount(mockupSource("<h1>Order seeds</h1>"));
+  const { frame, sent } = await mockupFrame(element);
+  expect(frame.getAttribute("src")).toBe("/api/mockup-frame");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatch(/^<!doctype html><html lang="en">/);
+  expect(sent[0]).toContain('<meta name="viewport" content="width=device-width');
+  expect(sent[0].endsWith("<h1>Order seeds</h1>")).toBe(true);
+  expect(element.textContent).not.toContain("Order seeds");
+  getByText(element, "Drawing…");
+});
+
+it.each([["", "200px"], ["phone", "360px"]])("keeps the space of a %s screen before the first height", async (device, height) => {
+  const { element } = mount(mockupSource("<p>x</p>", device));
+  const { frame } = await mockupFrame(element);
+  expect(frame.style.height).toBe(height);
+});
+
+it("takes the height of the Mockup between 40 and 900 px, then only grows", async () => {
+  const { element } = mount(mockupSource("<p>x</p>"));
+  const { frame, tell } = await mockupFrame(element);
+  tell(500.4);
+  expect(frame.style.height).toBe("500.4px");
+  expect(queryByText(element, "Drawing…")).toBeNull();
+  tell(300);
+  expect(frame.style.height).toBe("500.4px");
+  tell(5000);
+  expect(frame.style.height).toBe("900px");
+});
+
+it.each([[3, "40px"], [130, "130px"]])("sets the frame of a Mockup to a first height of %s px", async (reported, height) => {
+  const { element } = mount(mockupSource("<p>x</p>"));
+  const { frame, tell } = await mockupFrame(element);
+  tell(reported);
+  expect(frame.style.height).toBe(height);
+});
+
+it("ignores each message that is not a finite number from its own frame, and keeps waiting at 0", async () => {
+  const { element } = mount(mockupSource("<p>x</p>"));
+  const { frame, tell } = await mockupFrame(element);
+  for (const data of ["500", { height: 500 }, { type: "mage-oauth" }, Number.NaN, Infinity, null]) tell(data);
+  tell(500, window);
+  tell(500, null);
+  tell(0);
+  expect(frame.style.height).toBe("200px");
+  getByText(element, "Drawing…");
+});
+
+it("lets a Mockup get smaller at a new width", async () => {
+  const widths: ((width: number) => void)[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: (entries: unknown[]) => void) { widths.push((width) => callback([{ contentRect: { width } }])); }
+    observe() {}
+    disconnect() {}
+  });
+  const { element } = mount(mockupSource("<p>x</p>"));
+  const { frame, tell } = await mockupFrame(element);
+  widths.forEach((resize) => resize(390));
+  tell(600);
+  widths.forEach((resize) => resize(390));
+  tell(300);
+  expect(frame.style.height).toBe("600px");
+  widths.forEach((resize) => resize(700));
+  tell(300);
+  expect(frame.style.height).toBe("300px");
+  vi.unstubAllGlobals();
+});
+
+const STOPPED = "This mockup does not respond.";
+
+it("removes the frame of a Mockup that does not answer for 10 seconds, and starts it again on Try again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { element } = mount(mockupSource("<p>silent</p>"));
+  await mockupFrame(element);
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(queryByText(element, STOPPED)).toBeNull();
+  await vi.advanceTimersByTimeAsync(2_000);
+  getByText(element, STOPPED);
+  expect(queryByTitle(element, "Mockup")).toBeNull();
+  getByRole(element, "button", { name: "Try again" }).click();
+  expect(queryByText(element, STOPPED)).toBeNull();
+  const { sent, tell } = await mockupFrame(element);
+  expect(sent).toHaveLength(1);
+  tell(300);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(queryByText(element, STOPPED)).toBeNull();
+  vi.useRealTimers();
+});
+
+it("does not start a Mockup again that never answered, and one that answered starts", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const first = mount(mockupSource("<p>never</p>"));
+  await mockupFrame(first.element);
+  await vi.advanceTimersByTimeAsync(11_000);
+  dispose?.();
+  document.body.replaceChildren();
+  const again = mount(mockupSource("<p>never</p>"));
+  await waitFor(() => getByText(again.element, STOPPED));
+  expect(queryByTitle(again.element, "Mockup")).toBeNull();
+  dispose?.();
+  document.body.replaceChildren();
+  const good = mount(mockupSource("<p>good</p>"));
+  (await mockupFrame(good.element)).tell(0);
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(queryByText(good.element, STOPPED)).toBeNull();
+  dispose?.();
+  document.body.replaceChildren();
+  const back = mount(mockupSource("<p>good</p>"));
+  await mockupFrame(back.element);
+  expect(queryByText(back.element, STOPPED)).toBeNull();
+  vi.useRealTimers();
+});
+
+it("saves the mark of a Mockup before it sends the HTML, so a page that freezes keeps it", async () => {
+  localStorage.clear();
+  const { element } = mount(mockupSource("<p>freezes</p>"));
+  const frame = await waitFor(() => getByTitle<HTMLIFrameElement>(element, "Mockup"));
+  const marks: number[] = [];
+  vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => { marks.push(localStorage.length); });
+  frame.dispatchEvent(new Event("load"));
+  expect(marks).toEqual([1]);
+  window.dispatchEvent(new MessageEvent("message", { data: null, source: frame.contentWindow }));
+  window.dispatchEvent(new MessageEvent("message", { data: 300, source: frame.contentWindow }));
+  expect(localStorage.length).toBe(0);
+});
+
+it("starts two equal Mockups, and one that left the page before it answered leaves no mark", async () => {
+  localStorage.clear();
+  const twice = around('root = Stack([a, b])\na = Mockup("<p>twin</p>")\nb = Mockup("<p>twin</p>")');
+  const { element } = mount(twice);
+  await waitFor(() => expect(getAllByTitle(element, "Mockup")).toHaveLength(2));
+  for (const frame of getAllByTitle<HTMLIFrameElement>(element, "Mockup")) {
+    vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+    frame.dispatchEvent(new Event("load"));
+  }
+  expect(queryByText(element, STOPPED)).toBeNull();
+  dispose?.();
+  expect(localStorage.length).toBe(0);
+});
+
+const switched = around('root = Stack([t, m])\n$v = "a"\nt = Tabs([{value: "a", label: "First"}, {value: "b", label: "Second"}, {value: "c", label: "Third"}], $v)\nm = Mockup("<p>case " + $v + "</p>")');
+
+it("starts a Mockup again after a change of a control, at most each 200 ms, and keeps the old height until it answers", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { element } = mount(switched);
+  const { frame, sent, tell } = await mockupFrame(element);
+  tell(500);
+  await vi.advanceTimersByTimeAsync(1_000);
+  getByRole(element, "button", { name: "Second" }).click();
+  expect(sent).toHaveLength(2);
+  expect(sent[1].endsWith("<p>case b</p>")).toBe(true);
+  expect(frame.style.height).toBe("500px");
+  getByRole(element, "button", { name: "Third" }).click();
+  getByRole(element, "button", { name: "First" }).click();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(sent).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(150);
+  expect(sent).toHaveLength(3);
+  expect(sent[2].endsWith("<p>case a</p>")).toBe(true);
+  tell(120);
+  expect(frame.style.height).toBe("120px");
+  vi.useRealTimers();
+});
+
+it("starts a Mockup again with the new colors after a change of the theme", async () => {
+  document.documentElement.style.setProperty("--ink", "#101010");
+  const { element } = mount(mockupSource("<p>theme</p>"));
+  const { sent, tell } = await mockupFrame(element);
+  tell(300);
+  expect(sent[0]).toContain("--ink:#101010");
+  document.documentElement.style.setProperty("--ink", "#f0f0f0");
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toContain("--ink:#f0f0f0");
+  document.documentElement.removeAttribute("style");
+});
+
+it("starts new HTML in a Mockup that did not respond before", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { element } = mount(switched);
+  await mockupFrame(element);
+  await vi.advanceTimersByTimeAsync(11_000);
+  getByRole(element, "button", { name: "Second" }).click();
+  const { sent } = await mockupFrame(element);
+  expect(sent[0].endsWith("<p>case b</p>")).toBe(true);
+  expect(queryByText(element, STOPPED)).toBeNull();
+  vi.useRealTimers();
+});
+
+it("gives the focus back when a Mockup takes it before its first height, and not after", async () => {
+  const field = document.body.appendChild(document.createElement("textarea"));
+  const { element } = mount(mockupSource("<p>focus</p>"));
+  const { frame, tell } = await mockupFrame(element);
+  field.focus();
+  frame.focus();
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  tell(300);
+  frame.focus();
+  await new Promise((done) => setTimeout(done, 10));
+  expect(document.activeElement).toBe(frame);
+});
+
+it("leaves no mark of a Mockup that still waits when the person leaves the page", async () => {
+  localStorage.clear();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { element } = mount(switched);
+  const { sent } = await mockupFrame(element);
+  expect(localStorage.length).toBe(1);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(localStorage.length).toBe(0);
+  // The page can still send while it unloads, for example after a change of the theme.
+  await vi.advanceTimersByTimeAsync(300);
+  getByRole(element, "button", { name: "Second" }).click();
+  expect(sent).toHaveLength(2);
+  expect(localStorage.length).toBe(0);
+  window.dispatchEvent(new Event("pageshow"));
+  await vi.advanceTimersByTimeAsync(300);
+  getByRole(element, "button", { name: "Third" }).click();
+  expect(localStorage.length).toBe(1);
+  vi.useRealTimers();
+});
+
+it("does not take a late height of the HTML before as the answer of new HTML", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { element } = mount(switched);
+  const first = await mockupFrame(element, { starts: false });
+  first.tell(null);
+  first.tell(500);
+  await vi.advanceTimersByTimeAsync(1_000);
+  getByRole(element, "button", { name: "Second" }).click();
+  expect(first.sent).toHaveLength(2);
+  // The fixed page posted this before the new HTML reached it, and then the new HTML never answers.
+  first.tell(120);
+  expect(first.frame.style.height).toBe("500px");
+  await vi.advanceTimersByTimeAsync(11_000);
+  getByText(element, STOPPED);
+  vi.useRealTimers();
+});
+
+it("waits for the start of the last HTML, when two went out before the first one started", async () => {
+  // An earlier test left the mark of "case b": it never answered.
+  localStorage.clear();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { element } = mount(switched);
+  const { frame, sent, tell } = await mockupFrame(element, { starts: false });
+  await vi.advanceTimersByTimeAsync(1_000);
+  getByRole(element, "button", { name: "Second" }).click();
+  expect(sent).toHaveLength(2);
+  // The first HTML starts and tells its height. The second one never answers.
+  tell(null);
+  tell(500);
+  expect(frame.style.height).toBe("200px");
+  await vi.advanceTimersByTimeAsync(11_000);
+  getByText(element, STOPPED);
+  vi.useRealTimers();
 });

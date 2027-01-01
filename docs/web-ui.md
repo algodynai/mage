@@ -375,6 +375,12 @@ A row that is open, or that holds unsent text or files, stays in its section whe
 
 A row of **Waiting for you** or **New replies** opens with a reply box. The reply goes to the Main chat, private thread, room or room thread of the item. In a room, the page puts the mention of the agent in front when your text has none. A closed private thread reopens. **Enter** sends, **Shift+Enter** adds a line, and **Escape** collapses the row. `/stop` and `/abort` work in the chat only. An impersonated session cannot send.
 
+**Pages:** a question can come with a [drawn block](#drawn-blocks) that has a `Button`. Its row has a **Decide** button, which opens the item with the page. The item shows the question, the text with the page, the reply box (**Or answer in your own words…**) and the links. It does not show your request, and on a desktop the row keeps the focus. The open item draws the blocks of every reply, also in **New replies**. Rooms, project tasks and memory loops show text only, with no **Decide**. A block that cannot be drawn shows the fallback line, and the item looks like other items.
+
+A press on the button sends one sentence to the agent of the item, also when the picker names another agent. Text and files in the box are not sent. For a page in a reply, the press counts as the [answer in the chat](#drawn-blocks), with the values of the page. For a posted page, the message has the sentence and then the plain text of the page as a quote, and an item without a chat starts a thread. **Already answered in the chat** shows when the page has an answer already. Then no message goes out and the item leaves. If the send fails, the row comes back with your choices and the error below the button.
+
+Your choices stay when the row closes and opens. When the agent posts a new version while a block is open, the shown version stays and **Updated, reopen** shows above it. Your answer goes to the place of the shown version. A reopen shows the new version with its start values. A new source link counts as a new version. When the new version is in a room and you typed your text before that, the first **Send** sends nothing. It says that the question is now in the room, and a second **Send** posts the text there. A quote of an item, also for a redirect to another agent, has plain text in the place of a block. During impersonation the controls and the button are off.
+
 **Send:** the page does not wait for the gateway. The row shows a full check and **Sent** at once, then it collapses. No other item opens. The next row gets the keyboard focus and stays closed. The message goes out in the background. A redirect works in the same way.
 
 **A send that fails:** the row comes back in its place with your text and the reason. A retry of the same text to the same agent gives one message only.
@@ -434,6 +440,7 @@ A failed reopen keeps the item and says why. **Reopen** is off in an impersonate
 - The bar has **Back**, the position in the section ("1 of 27"), **Previous**, **Next** and the close action. **Previous** and **Next** stop at the ends of the section.
 - The agent, the place and the age come next, then the exchange and the links. A memory loop or a posted loop shows its text as a title.
 - The reply box stays at the bottom, above the on-screen keyboard.
+- An item with a page shows the question as its title. Its reply box is below the page, in the same scroll area, so it does not cover the button.
 - After a reply or a close, the bar shows the check and the word in place of the close action. Then the list shows. No other item opens, and the row below gets the focus.
 - A reply that you open here stays in **New replies** until you go back to the list, so **Previous** can return to it.
 - **Back** or **Escape** shows the list at the same scroll position. Unsent text stays.

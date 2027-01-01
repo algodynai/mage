@@ -5,12 +5,14 @@ import { AgentAvatarFill } from "../../components/AgentAvatarFill";
 import { impersonationStatus } from "../../components/ImpersonationBanner";
 import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
+import { MessageBody, type Drawing } from "../../components/chat/MessageBody";
 import { createChatAttachmentRuntime } from "../../lib/chat-runtime";
 import { renderMarkdownCached } from "../../lib/markdown";
 import type { createAgents } from "./agents";
 import { linkLabel } from "./linked";
-import type { createOpenLoops } from "./list-state";
-import { unsent } from "./outbox";
+import type { createOpenLoops, Press } from "./list-state";
+import type { Answering } from "../../components/chat/drawn-block/open-state";
+import { choicesOf, unsent } from "./outbox";
 import { ReplyBox } from "./ReplyBox";
 
 /** The parts that the open row of desktop and the full-screen item of a phone share. */
@@ -68,8 +70,27 @@ function markdown(text: string) {
   return renderMarkdownCached(text, { filesAsText: true });
 }
 
-/** My message, the reply or note, then the question. */
-export function Exchange(props: { state: State; item: OpenLoop }) {
+/**
+ * My message, the reply or note, then the question. A reply draws its blocks. An item with a page has no request and no
+ * second copy of the question: its head has the question.
+ */
+export function Exchange(props: { state: State; item: OpenLoop; onPress: (press: Press) => void }) {
+  const draft = () => props.state.draft(props.item.id);
+  const answer: Answering = {
+    record: () => undefined,
+    open: () => !props.state.locked(props.item.id),
+    pending: () => !!draft()?.sending,
+    error: (button) => draft()?.button === button ? draft()!.error : undefined,
+    press: (button, sentence, pressed) => props.onPress({ button, sentence, values: pressed }),
+    takeFocus: () => false,
+  };
+  const drawing = (source: () => string): Drawing => ({
+    live: false,
+    get controls() { return !impersonationStatus()?.active && !props.state.locked(props.item.id); },
+    answer,
+    get values() { return choicesOf(props.item.id, source()).values; },
+    get disclosures() { return choicesOf(props.item.id, source()).disclosures; },
+  });
   return <>
     <Show when={props.state.exchange().data} fallback={
       <Show when={props.state.exchange().failed} fallback={
@@ -81,16 +102,32 @@ export function Exchange(props: { state: State; item: OpenLoop }) {
       </Show>
     }>
       {(data) => <>
-        <Show when={data().request}>{(request) => <div class="open-loops-request">
+        <Show when={!props.item.page && data().request}>{(request) => <div class="open-loops-request">
           <b>{request().self ? "You" : request().author}</b>
           <div class="open-loops-markdown" innerHTML={markdown(request().text)} />
         </div>}</Show>
+        <Show when={props.state.updated(props.item.id)}>
+          <button type="button" class="open-loops-updated" onClick={(event) => {
+            // The line goes with its focus: the row, or Back of a phone, takes it.
+            const owner = event.currentTarget.closest(".open-loops-item, .open-loops-full")!;
+            const target = owner.querySelector<HTMLButtonElement>(".open-loops-row, .open-loops-back")!;
+            props.state.update();
+            target.focus({ preventScroll: true });
+          }}>
+            <Icon name="rotate-cw" size={14} aria-hidden="true" />Updated, reopen
+          </button>
+        </Show>
         <Show when={data().reply}>{(reply) =>
-          <div class="open-loops-markdown open-loops-reply" innerHTML={markdown(reply().text)} />
+          <Show when={props.item.place.kind !== "memory"} fallback={
+            <div class="open-loops-markdown open-loops-reply" innerHTML={markdown(reply().text)} />
+          }>
+            <MessageBody class="open-loops-markdown open-loops-reply" text={reply().text} options={{ filesAsText: true }}
+              drawing={drawing(() => reply().text)} />
+          </Show>
         }</Show>
       </>}
     </Show>
-    <Show when={props.item.type === "question"}>
+    <Show when={props.item.type === "question" && !props.item.page}>
       <div class="open-loops-markdown open-loops-reply open-loops-question" innerHTML={markdown(props.item.text)} />
     </Show>
   </>;
@@ -117,9 +154,10 @@ export function Composer(props: {
   return <ReplyBox room={to() ? undefined : props.item.place.room?.name}
     agent={agent()} agents={props.agents.with(own(), props.item.gateway)}
     name={`Message to ${agent().name}`}
-    placeholder={to() ? `Tell ${agent().name} what to do` : `Reply to ${agent().name}`}
+    placeholder={to() ? `Tell ${agent().name} what to do`
+      : props.item.page ? "Or answer in your own words…" : `Reply to ${agent().name}`}
     notice={to() && `Starts a new thread with ${agent().name} and quotes this ${memory() ? "loop" : "message"}.`}
-    text={draft()?.text ?? ""} sending={locked()} error={draft()?.error}
+    text={draft()?.text ?? ""} sending={locked()} error={draft()?.button ? undefined : draft()?.error}
     readOnly={impersonationStatus()?.active}
     onEscape={props.onEscape}
     attach={{ files: draft()?.files ?? noFiles, dropText: "Drop files into the reply.",

@@ -1,5 +1,6 @@
 import { roomMentionId, roomMentions } from "@mage/shared/room-mentions";
-import { reopenThread, sendMainMessage, sendThreadMessage, startThreadWithMessage } from "../../api/durable";
+import type { AnswerValues } from "@mage/shared/types";
+import { reopenThread, sendAnswer, sendMainMessage, sendThreadMessage, startThreadWithMessage } from "../../api/durable";
 import { uploadFiles } from "../../api/media";
 import { fetchOpenLoopExchange, type OpenLoop, type OpenLoopExchange } from "../../api/open-loops";
 import { postRoomMessage } from "../../api/rooms";
@@ -69,7 +70,7 @@ async function replyTo(
   const { room, thread } = place;
   const body = text || filesOnly;
   const full = item.key === undefined && place.kind !== "memory"
-    ? body : quoteMessage(item, shown ?? await fetchOpenLoopExchange(item), body);
+    ? body : await quoteMessage(item, shown ?? await fetchOpenLoopExchange(item), body);
   if (room) {
     // In a room, an agent runs only on a mention. Only a mention in my own text counts.
     // The gateway of the room knows its agents without the suffix of the link.
@@ -93,6 +94,28 @@ async function replyTo(
   }
 }
 
+/**
+ * Sends a press on the page of a reply as the chat does: the sentence with the values, without a quote. True when
+ * the page has an answer already, so this one sent no message.
+ */
+export const sendPageAnswer = (
+  { agent, place, gateway }: OpenLoop, sentence: string, clientSendId: string, message: string, values: AnswerValues,
+) => at(gateway, async () => {
+  const session = place.thread ? "thread:" + place.thread.id : "durable-main";
+  const send = () => sendAnswer(agent.id, session, sentence, clientSendId, { to: { message }, values }).then(
+    () => false,
+    (error: { status?: number; answered?: unknown }) => {
+      if (error.status === 409 && error.answered) return true;
+      throw error;
+    });
+  return send().catch(async (error: { status?: number }) => {
+    // A question stays listed after its thread closed.
+    if (error.status !== 409 || !place.thread) throw error;
+    await reopenThread(agent.id, place.thread.id);
+    return send();
+  });
+});
+
 /** Starts a new thread with an agent for a task. The files go to the gateway of that agent first. */
 export async function sendTask(to: Recipient, text: string, clientSendId: string, files: PendingFile[]): Promise<void> {
   refuseStop(text);
@@ -109,20 +132,25 @@ const mention = /(?<!\w)@(?=[A-Za-z0-9_-])/g;
  * My text, then the item and its source: the first message of a redirect, and each message to the agent of a posted
  * item, which can have no memory of its run, or of a memory loop. My text comes first: the working row shows the start.
  */
-function quoteMessage(item: OpenLoop, { request, reply }: OpenLoopExchange, text: string, redirect = false) {
+async function quoteMessage(item: OpenLoop, { request, reply }: OpenLoopExchange, text: string, redirect = false) {
   const { agent, place, type, href, source, key } = item;
+  // A quote never has the source of a drawn block. The parser loads only for a text that has one.
+  const texts = [item.text, request?.text ?? "", reply?.text ?? ""];
+  const plain = texts.some((text) => text.includes("openui-lang"))
+    ? (await import("@mage/shared/plain-text")).plainText : (text: string) => text;
+  const [question, asked, replied] = texts.map(plain);
   // In a room, the gateway reads mentions in the full text, also in a quote. A redirect goes to a private thread.
   const silent = !redirect && place.room;
   // The exchange of a memory loop is its note, which nobody said. Its question or title comes first.
   const memory = place.kind === "memory";
   const quote = (memory ? [
-    `**${item.status === "waiting" ? "Question" : "Open loop"}:** ${item.text}`,
-    reply?.text,
+    `**${item.status === "waiting" ? "Question" : "Open loop"}:** ${question}`,
+    replied,
   ] : [
-    request && `**${request.self ? "You" : request.author}:** ${request.text}`,
-    reply?.text && `**${agent.name}:** ${reply.text}`,
-    type === "question" && `**Question:** ${item.text}`,
-    type === "loop" && `**Loop:** ${item.text}`,
+    request && `**${request.self ? "You" : request.author}:** ${asked}`,
+    replied && `**${agent.name}:** ${replied}`,
+    type === "question" && `**Question:** ${question}`,
+    type === "loop" && `**Loop:** ${question}`,
   ]).filter(Boolean).join("\n\n").split("\n").map((line) => line ? "> " + line : ">").join("\n");
   const chat = place.thread?.title ?? (place.room ? "#" + place.room.name : "Main");
   const from = (redirect || key === undefined) && place.kind !== "none" &&
@@ -144,7 +172,7 @@ export async function sendRedirect(
 ): Promise<void> {
   refuseStop(text);
   const exchange = shown ?? await at(item.gateway, () => fetchOpenLoopExchange(item));
-  const message = quoteMessage(item, exchange, text || filesOnly, true);
+  const message = await quoteMessage(item, exchange, text || filesOnly, true);
   await at(to.gateway, async () =>
     startThreadWithMessage(to.id, message, clientSendId, await upload(files, to.id)));
 }

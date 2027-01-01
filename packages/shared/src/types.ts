@@ -1910,7 +1910,7 @@ export const ExtensionSidebarSchema = z.object({
     path: z.string().optional(),
     /**
      * A private thread that the extension made with `createPrivateThread`. The gateway fills in `lastMessage`,
-     * `activityAt`, `unread` and `working`.
+     * `activityAt`, `unread`, `working` and `workers`.
      */
     thread: z.object({
       agentId: z.string(), id: sidebarId, role: z.string().optional(),
@@ -1922,8 +1922,10 @@ export const ExtensionSidebarSchema = z.object({
     activityAt: z.number().finite().optional(),
     unread: z.boolean().optional(),
     working: z.boolean().optional(),
-    /** The text of a question that waits for the person. A panel button of the item has a dot then. */
+    /** The text of a question that waits for the person. The row and the panel button of the item have a dot then. */
     question: z.string().optional(),
+    /** The number of tasks of the item, and of those that are done. */
+    tasks: z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative() }).optional(),
     canRename: z.boolean().optional(),
     /** `confirm` is the question text. Without it, the action runs at once. */
     actions: z.array(z.object({ id: sidebarId, name: z.string(), icon: z.string().optional(), confirm: z.string().optional() })).optional(),
@@ -2977,6 +2979,8 @@ export type WsSubagentChangedEvent = {
   runId: string;
   parent?: SubagentParent;
   status: SubagentRunStatus;
+  /** The attempt just started. A progress report does not have it. */
+  started?: boolean;
 };
 
 export type WsActiveTurnSnapshot = {

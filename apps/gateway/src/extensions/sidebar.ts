@@ -26,10 +26,11 @@ const actionSchema = z.union([
   z.object({ ...target, action: z.string().min(1) }).strict(),
 ]);
 
-/** The gateway adds `reply` to a thread item. A linked gateway sends it, and an extension cannot set it. */
+/** The gateway adds `reply` and `workers` to a thread item. A linked gateway sends them, and an extension cannot set them. */
 const AnswerSchema = ExtensionSidebarSchema.extend({
   items: z.array(ExtensionSidebarSchema.shape.items.element.extend({
     reply: z.object({ startedAt: z.number(), finishedAt: z.number() }).optional(),
+    workers: z.number().int().nonnegative().optional(),
   })),
 });
 type Item = z.infer<typeof AnswerSchema>["items"][number];
@@ -96,7 +97,7 @@ function checkAnswer(id: string, name: string, gateway: string, answer: unknown)
   /** A linked item of a thread gets the name of its agent here. */
   function named(item: Item): Item[] {
     const { thread } = item;
-    if (!thread || !gateway) return [thread ? item : { ...item, reply: undefined }];
+    if (!thread || !gateway) return [thread ? item : { ...item, reply: undefined, workers: undefined }];
     const agentId = addGatewaySuffix(thread.agentId, gateway);
     if (isSupportedRemoteAgentId(thread.agentId) && !getAgent(agentId)) return [{ ...item, thread: { ...thread, agentId } }];
     drop("an item with a wrong agent", { agentId: thread.agentId });
@@ -233,6 +234,7 @@ export function createSidebarExtensions(deps: {
           activityAt: found.lastActivityAt,
           unread: unreadReply(found, listSeenAt(read, thread.agentId, thread.id)),
           working: found.working,
+          workers: found.workers,
           reply: reply && { startedAt: reply.startedAt, finishedAt: reply.at },
         }];
       } catch (error) {

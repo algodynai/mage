@@ -275,7 +275,7 @@ it("gives each active project as one sidebar item with its thread, and the gatew
         panel: { name: "Board", icon: "square-kanban", path: "/x/projects/board/" + project.id },
       },
       canRename: true, actions: [expect.objectContaining({ id: "archive", name: "Archive" })],
-      activityAt: expect.any(Number), unread: false, working: false,
+      activityAt: expect.any(Number), unread: false, working: false, tasks: { done: 0, total: 0 }, workers: 0,
     }]);
 
     gateway.script("I'll tell you when the first PR is up.");

@@ -59,6 +59,8 @@ export function extensionSource(props: {
         return thread ? props.screen.agentId === thread.agentId && props.screen.thread === thread.id
           : props.selectedPath === href();
       };
+      /** An open chat shows its reply and its question, so its row holds back the dot. */
+      const onScreen = () => !!item().thread && selected();
       return {
         key,
         get face() { return { icon: iconName(type()?.icon) }; },
@@ -72,7 +74,8 @@ export function extensionSource(props: {
             ? [type()?.name, found().extension.gateway, item().lastMessage].filter(Boolean).join(" · ") : undefined;
         },
         get href() { return href(); },
-        get unread() { return item().unread === true && !(item().thread && selected()); },
+        get unread() { return (item().unread === true || !!item().question) && !onScreen(); },
+        get needsYou() { return !!item().question && !onScreen(); },
         get working() { return item().working === true; },
         get status() { return item().working ? ", working" : undefined; },
         get time() {

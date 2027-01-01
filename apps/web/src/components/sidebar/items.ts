@@ -23,6 +23,8 @@ export type SidebarItem = {
   readonly time?: { at: number; label: string };
   readonly gateway?: string;
   readonly unread: boolean;
+  /** A question of the item waits for the person. Such an item is also `unread`, so it has the dot. */
+  readonly needsYou?: boolean;
   readonly working: boolean;
   /** The unread state for its group, when the row holds its own one back. */
   readonly news?: boolean;

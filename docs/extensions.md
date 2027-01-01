@@ -458,6 +458,8 @@ gateway. During impersonation it is the viewed person.
 | `items[].title` | The text of the row. |
 | `items[].path` or `thread` | What a click opens: a page, or a chat. An item has exactly one of them. |
 | `items[].lastMessage`, `activityAt`, `unread`, `working` | Optional. `activityAt` is in epoch milliseconds. |
+| `items[].question` | Optional. The text of [a question that waits](#a-question-that-waits). |
+| `items[].tasks` | Optional `{ done, total }`: the number of tasks of the item, and of those that are done. |
 | `items[].canRename` | Optional. `true` offers Rename. |
 | `items[].actions[]` | Optional one-click actions: `id`, `name`, optional `icon`, optional `confirm`. `confirm` is the question text. Without it, the action runs at once. |
 
@@ -510,6 +512,10 @@ Mage drops only the panel and logs a warning. The page runs in the same
 or gateway. An older local gateway drops `panel` from the items of a linked
 gateway.
 
+Mage also gives `workers`, the number of running subagents of the thread. An
+extension cannot set it. After a gateway restart it counts only the workers that
+the new process started.
+
 Do not give `lastMessage`, `activityAt`, `unread` or `working`. Mage fills them
 in and replaces your values:
 
@@ -540,9 +546,14 @@ available. Other extensions are not affected.
 
 Give an item `question` (a field of the item, not of `thread`) while something
 waits for the person. The value is the text of the question. While it is not
-empty, the panel button has a dot, and its desktop tooltip shows the text. A new
+empty, the row of the item in the sidebar, its tile, its group and the group page
+have a dot, also after a read of the chat. A screen reader hears "Needs you". The
+row of the open chat has no dot. The panel button also has a dot, and its desktop
+tooltip shows the text. A new
 value does not load the page again. After a change, call `notifySidebarChanged`.
-An older local gateway drops `question` from the items of a linked gateway.
+An older local gateway drops the fields that it does not know from the items of a
+linked gateway. An item of an older linked gateway does not have `tasks` and
+`workers`, and it works as before.
 
 ### Messages of a panel page
 

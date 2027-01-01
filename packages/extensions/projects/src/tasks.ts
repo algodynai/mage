@@ -142,10 +142,36 @@ export async function taskList(host: TaskHost, store: ProjectStore, project: Pro
   return { tasks: await shownTasks(host, project, tasks.filter((task) => !older.has(task.id)), paths), doneCount: done.length };
 }
 
-/** The first question of a project that waits for the person. */
-export async function waitingQuestion(host: TaskHost, store: ProjectStore, project: Project, paths: boolean) {
-  const asking = (await store.tasks(project.owner, project.id)).filter((task) => task.status === "needs_you");
-  return (await shownTasks(host, project, asking, paths)).find((task) => task.status === "needs_you")?.question;
+/**
+ * What the sidebar says about the tasks of each project of one person: their numbers, and the first question that
+ * waits. It reads no worker, and asks for the waiting questions once for each lead. A failed read takes away only the
+ * fields that need it.
+ */
+export function sidebarTasks(host: TaskHost, store: ProjectStore, paths: boolean) {
+  const asked = new Map<string, Promise<Set<string>>>();
+  const waitingOf = ({ leadAgentId, owner }: Project) => {
+    const keys = asked.get(leadAgentId)
+      ?? (async () => new Set(await host.waitingThreadQuestions!(leadAgentId, owner)))();
+    asked.set(leadAgentId, keys);
+    return keys;
+  };
+  const warn = (what: string) => (error: unknown) => {
+    host.logger.warn(`[projects] Cannot read ${what}: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  };
+  return async (project: Project) => {
+    const tasks = await store.tasks(project.owner, project.id).catch(warn("a task list"));
+    if (!tasks) return {};
+    const waiting = tasks.some((task) => task.status === "needs_you")
+      ? await waitingOf(project).catch(warn("the questions"))
+      : undefined;
+    const question = tasks.find((task) =>
+      shownState(task, null, !!waiting?.has(questionKey(project.id, task.id))).status === "needs_you")?.question;
+    return {
+      tasks: { done: tasks.filter((task) => task.status === "done").length, total: tasks.length },
+      ...(question && { question: shownText(question, paths) }),
+    };
+  };
 }
 
 export async function runTaskTool(

@@ -135,7 +135,9 @@ Mage refuses a project folder that is, is inside or contains the gateway data fo
 
 ## Sidebar
 
-Each active project is one row in the sidebar, with the type "Project". A click opens the chat of the project. The row shows the last message, the unread state and the work, also while only workers run. Rename it (1 to 120 characters) or archive it from the row. An archive keeps the files and the thread. To bring a project back, ask an agent (`project_archive` with `archived: false`). The owner rules above also apply here. A project has no row when you cannot use its lead agent, but `project_list` still shows it.
+Each active project is one row in the sidebar, with the type "Project". A click opens the chat of the project. The row shows the last message, the unread state and the work, also while only workers run. Rename it (1 to 120 characters) or archive it from the row. An archive keeps the files and the thread. To bring a project back, ask an agent (`project_archive` with `archived: false`).
+
+A project with a question that waits keeps the dot until the question has its answer. The sidebar item also gives `question`, the first waiting question in the order of the list, and `tasks` (`done` and `total`). A broken task list takes away both. A failed read of the questions takes away `question` only. The owner rules above also apply here. A project has no row when you cannot use its lead agent, but `project_list` still shows it.
 
 ## Board
 

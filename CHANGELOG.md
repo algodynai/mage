@@ -13,6 +13,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- A project with a question keeps its dot in the sidebar until the question has its answer, also after you read the chat. Its pinned tile, its group and the group page show it, and a screen reader says "Needs you".
+- Sidebar items of extensions can give `tasks`, and a thread item gives `workers`, the number of its running subagents. Projects gives its task numbers. See [Sidebar items](docs/extensions.md#sidebar-items).
 - Projects: the chat of a project has a **Board**. It shows the tasks by state and updates while workers run, opens the log of a worker, and on a phone takes you from a question to the message box. **Files** shows the rules and notes of the project. It works for linked projects too. See [Project board](docs/web-ui.md#project-board).
 - Projects: each of your agents can read the recent messages of your projects (`project_history`) and pass an instruction on to one (`project_send`). The message shows in the project's chat under the name of the sending agent, and its Lead acts on it. A room turn that your message started can also send to your projects. The sender's chat shows a **Sent to** line with **Open project**, which a room leaves out. ([Web UI](docs/web-ui.md#instructions-passed-on-to-a-project))
 - Extensions can mark an input as passed on by an agent (`fromAgent`), and refuse the fallback to Main (`mainFallback: false`).

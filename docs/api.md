@@ -585,7 +585,9 @@ has `thread: { agentId, id, role?, panel? }` in place of `path`. `panel` is
 `{ name, icon, path }`, a page of the extension; the gateway drops a panel with a
 wrong path, also one from a linked gateway. An item can have `question`, the text
 of a [question that waits](extensions.md#a-question-that-waits); the gateway
-passes it on, also from a linked gateway. For a thread item, the gateway gives its
+passes it on, also from a linked gateway. An item can also have
+`tasks: { done, total }` from its extension. For a thread item, the gateway gives
+`workers`, the number of its running subagents, and its
 `lastMessage`, `activityAt`, `unread`, `working` and
 `reply: { startedAt, finishedAt }` (both in epoch milliseconds, absent before the
 first finished reply). Mark it read with `PUT /api/me/agent-read` and `thread`.

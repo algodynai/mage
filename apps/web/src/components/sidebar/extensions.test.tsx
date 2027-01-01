@@ -128,6 +128,73 @@ describe("extension rows", () => {
   });
 });
 
+// ALG-1292: a question that waits. Seams of the issue's "Testing Decisions" (Pom: "accepted as written").
+const billing = { type: "jar", id: "billing", key: "ext//pantry/jar/billing", title: "Billing tests", path: "/x/pantry/jar/billing",
+  activityAt: Date.now() - 3_600_000, question: "Which database?" };
+
+describe("an item with a question that waits", () => {
+  it("has the dot in place of the time, also after its reply is read, and says that it needs you", async () => {
+    give(pantry([{ ...billing, unread: false }]));
+    const { row, shown } = await mount();
+    await shown("Billing tests");
+    expect(within(row("Billing tests")).getByRole("img", { name: "Needs you" })).toBeTruthy();
+    expect(within(row("Billing tests")).queryByRole("img", { name: "Unread" })).toBeNull();
+    expect(row("Billing tests").textContent).toBe("Billing tests");
+    expect(row("Billing tests").parentElement!.classList.contains("unread")).toBe(true);
+  });
+
+  it("has the dot on its pinned tile", async () => {
+    stored = { items: [], pinned: [billing.key], groups: [] };
+    give(pantry([billing]));
+    const { row, shown } = await mount();
+    await shown("Billing tests");
+    expect(row("Billing tests").parentElement!.classList.contains("durable-pinned-tile")).toBe(true);
+    expect(within(row("Billing tests")).getByRole("img", { name: "Needs you" })).toBeTruthy();
+  });
+
+  it("has no dot on the row of its open chat", async () => {
+    give(pantry([{ ...talk, unread: false, question: "Which database?" }]));
+    const { row, shown, container } = await mount("/chat/connie?thread=t-1", inThread);
+    await shown("Talk");
+    expect(current(row("Talk"))).toBe("page");
+    expect(container.querySelector(".durable-agent-dot")).toBeNull();
+  });
+
+  it.each([
+    ["closed", true],
+    ["pinned", false],
+  ])("marks a %s group, and counts it apart from the new messages", async (_name, closed) => {
+    const working = { ...billing, working: true, unread: true };
+    const group = { id: "g1", name: "Autumn", items: [billing.key, figs.key] };
+    stored = { items: [], pinned: closed ? [] : ["group/g1"], groups: [group] };
+    if (closed) localStorage.setItem("mage:collapsed-agent-groups", JSON.stringify(["g1"]));
+    give(pantry([working, { ...figs, working: false }]));
+    const { view } = await mount();
+    const heading = () => view.getAllByRole("link", { name: /^Autumn/ }).at(closed ? -1 : 0)!;
+    await vi.waitFor(() => expect(heading().textContent).toContain(", 1 needs you"));
+    expect(heading().textContent).toContain(", 1 with new messages");
+    expect(heading().textContent).toContain("something is working");
+    // The dot takes the place of the spinner of a closed group. A pinned one shows both.
+    expect(heading().querySelector(".durable-agent-dot")).toBeTruthy();
+    expect(!!heading().querySelector("canvas")).toBe(!closed);
+  });
+
+  it("says that it needs you on the group page, and keeps its time", async () => {
+    stored = { items: [], pinned: [], groups: [{ id: "g1", name: "Autumn", items: [billing.key] }] };
+    give(pantry([billing]));
+    await saveDurableMode(true);
+    const container = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => <Router><Route path="*" component={() =>
+      <PageToolbarSlot>{(toolbar) => <><header>{toolbar()}</header><GroupPage groupId="g1" sources={sidebarSources({
+        selectedPath: "/groups/g1", visible: true, screen: {}, now: Date.now(), relativeTime: () => "1h",
+      })} /></>}</PageToolbarSlot>} /></Router>, container);
+    const view = within(container);
+    const link = await vi.waitFor(() => view.getByRole("link", { name: /Billing tests/ }));
+    expect(within(link).getByRole("img", { name: "Needs you" })).toBeTruthy();
+    expect(link.textContent).toBe("Billing testsJar1h");
+  });
+});
+
 describe("a row that opens a thread", () => {
   it("has the address of its chat", async () => {
     give(pantry([{ type: "jar", id: "talk", key: "ext//pantry/jar/talk", title: "Talk", thread: { agentId: "cook", id: "t-1" } }]));
@@ -267,6 +334,15 @@ describe("groups", () => {
     const { view } = await mount();
     await vi.waitFor(() => expect(view.getByRole("link", { name: /^Autumn/ }).textContent).toContain("something is working"));
     expect(view.getByRole("link", { name: /^Autumn/ }).textContent).toContain("1 with new messages");
+  });
+
+  it("shows the spinner, not the dot, on a closed group with an unread item that asks nothing", async () => {
+    localStorage.setItem("mage:collapsed-agent-groups", JSON.stringify(["g1"]));
+    const { view } = await mount();
+    await vi.waitFor(() => expect(view.getByRole("link", { name: /^Autumn/ }).textContent).toContain("something is working"));
+    const heading = view.getByRole("link", { name: /^Autumn/ });
+    expect(heading.querySelector("canvas")).toBeTruthy();
+    expect(heading.querySelector(".durable-agent-dot")).toBeNull();
   });
 
   it("shows type, message and state on the group page, and Add has the entry with the group", async () => {

@@ -877,6 +877,17 @@ describe("browser link between two real gateways", () => {
     expect(await json(await owner("GET", management, 200))).toMatchObject({ mode: "admin" });
     await owner("PUT", management, 200, { mode: currentMode.mode });
 
+    const contextDetails = "/api/admin/context-details";
+    await admin("GET", contextDetails, 403);
+    await admin("PUT", contextDetails, 403, { level: "anyone" });
+    expect(await json(await owner("GET", contextDetails, 200))).toEqual({ mode: "superadmin", source: "default", locked: false });
+    // The data route of a linked agent follows the level of its gateway, for the account of the link.
+    const linkedContext = async (link: string) => (await fetch(`${localBase}/api/agents/${encodeURIComponent("pom@" + link)}/context`)).status;
+    for (const sessionCookie of [cookie, staffCookie]) expect((await toggleDurable(remoteBase, true, sessionCookie)).status).toBe(200);
+    expect([await linkedContext("harbor-owner"), await linkedContext("harbor-admin")]).toEqual([200, 403]);
+    expect(await json(await owner("PUT", contextDetails, 200, { level: "admin" }))).toEqual({ mode: "admin", source: "ui", locked: false });
+    expect(await linkedContext("harbor-admin")).toBe(200);
+
     const cliRuntimes = "/api/admin/cli-runtimes";
     await admin("GET", cliRuntimes, 403);
     await admin("PUT", cliRuntimes, 403, { level: "anyone", warningAccepted: true });

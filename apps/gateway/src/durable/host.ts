@@ -17,7 +17,7 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type AgentConversationSource, type RoomRunTrace, type Schedule,
-  DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedTrigger, type FeedWindow, type FileAttachment, type FullHistoryMessage,
+  DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentContextDetails, type AgentMemory, type FeedItem, type FeedTrigger, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
   type InTurnMode, type ExtensionInput, type ExtensionInputResult, type PrivateThreadOptions, type PrivateThreadHistory, type PrivateThreadHistoryOptions, type SubagentReportInput, type SubagentReportResult, type FeedHit,
 } from "@mage/shared";
@@ -38,6 +38,7 @@ import { appendAttachmentContext, buildDocumentAttachmentContext, getAttachmentF
 import { createDurableModels, type DurableModelsFactory } from "./models.js";
 import { IMAGE_DIMENSIONS_REJECTION } from "../provider-bad-request.js";
 import { runtimeFailureMessage } from "./runtime-failure.js";
+import { contextDetails } from "./context-details.js";
 import { cliSessionCeiling, preventRuntimeReplay, RuntimeDoc, type RuntimeLiveTools } from "./runtime.js";
 import { COMPACTION_MEMORY_CHARS, compactionInputCeiling, createMainCompactionSettings, keptLoadedTools, summarizeCompaction } from "./compaction.js";
 
@@ -3549,15 +3550,49 @@ export class DurableHost {
     };
   }
 
-  /** The size of Main against the limit that applies to it. A CLI agent has the limit and size of its CLI session. */
-  private async memoryGauge(agent: AgentConfig | undefined, main: Conversation | undefined, inputTokens: number): Promise<AgentMemory["gauge"]> {
+  /** What fills Main or a private thread of `owner`, and what it cost, since the last memory refresh. */
+  async readContextDetails(owner: string, threadId?: string): Promise<AgentContextDetails | { forbidden: true }> {
+    const thread = threadId === undefined ? undefined : await this.requireThread(owner, threadId);
+    if (!thread && !await this.mayReadFeed(owner, owner)) return { forbidden: true };
+    const conversation = thread ? await this.threadConversation(thread) : await this.mainFor(owner);
+    const view = await conversation?.context(context) ?? { head: undefined, entries: [], contributions: [] };
+    const agent = getAgent(this.agent.id);
+    const { model, limitTokens, cli } = await this.contextBudget(agent, conversation);
+    return contextDetails(view, {
+      model, limitTokens, forkedAt: thread?.forkedAt,
+      ...(cli && { cli: {
+        name: this.runtime.getAgentRuntimes().get(agent!.sdk!)?.runtime.displayName ?? agent!.sdk!,
+        since: cli.session?.since, tokens: cli.session?.tokens ?? 0,
+      } }),
+    });
+  }
+
+  /**
+   * The limit that applies to a conversation: the one of the memory gauge and of the context details.
+   * A CLI agent has the limit and the window of its CLI session.
+   */
+  private async contextBudget(agent: AgentConfig | undefined, conversation: Conversation | undefined) {
     if (agent && !isPiSdk(agent.sdk)) {
-      const session = main && (await this.harness.snapshot(RuntimeDoc, main.id, context))?.session;
-      return { inputTokens: session?.tokens ?? 0, ceilingTokens: cliSessionCeiling(session, agent.model.model) };
+      const session = conversation && (await this.harness.snapshot(RuntimeDoc, conversation.id, context))?.session;
+      const id = agent.model.model;
+      return {
+        model: { id, contextWindow: session?.window?.model === id ? session.window.contextWindow : null },
+        limitTokens: cliSessionCeiling(session, id),
+        cli: { session },
+      };
     }
     const ref = agent && primaryModel(agent);
-    const model = ref?.provider && this.models.getModel(ref.provider, ref.modelId);
-    return { inputTokens, ceilingTokens: model ? compactionInputCeiling(model.contextWindow, model.maxTokens) : null };
+    const model = ref?.provider ? this.models.getModel(ref.provider, ref.modelId) : undefined;
+    return {
+      model: { id: ref?.modelId ?? "", contextWindow: model?.contextWindow ?? null },
+      limitTokens: model ? compactionInputCeiling(model.contextWindow, model.maxTokens) : null,
+    };
+  }
+
+  /** The size of Main against its limit. A CLI agent has the size of its CLI session. */
+  private async memoryGauge(agent: AgentConfig | undefined, main: Conversation | undefined, inputTokens: number): Promise<AgentMemory["gauge"]> {
+    const { limitTokens, cli } = await this.contextBudget(agent, main);
+    return { inputTokens: cli ? cli.session?.tokens ?? 0 : inputTokens, ceilingTokens: limitTokens };
   }
 
   async dropMemoryTopic(owner: string, id: string, title: string) {

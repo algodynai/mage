@@ -3,6 +3,7 @@ import { getGatewayListener } from "../relay/state.js";
 import { resolveSkillActor } from "../skills/context.js";
 import { agentManagementPolicy } from "./policy.js";
 import { readAgentManagementMode } from "./mode.js";
+import { contextDetailsAllowed, readContextDetailsMode } from "./context-details.js";
 import { cliRuntimeAllowed, readCliRuntimesMode } from "./cli-runtimes.js";
 
 export async function agentManagementRequest(multiUser: boolean, userId?: string) {
@@ -12,6 +13,8 @@ export async function agentManagementRequest(multiUser: boolean, userId?: string
     multiUser,
     /** Whether this account may pick and use CLI runtimes (always true on a single-user gateway). */
     cliRuntimes: !multiUser || cliRuntimeAllowed(readCliRuntimesMode().mode, actor?.role),
+    /** Whether this account may see context and cost (always true on a single-user gateway). */
+    contextDetails: !multiUser || contextDetailsAllowed(readContextDetailsMode().mode, actor?.role),
     ...agentManagementPolicy({
       value: readAgentManagementMode().value,
       multiUser,

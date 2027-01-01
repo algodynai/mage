@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { getByRole, queryByRole, queryByText, waitFor } from "@testing-library/dom";
+import { getByRole, queryByRole, queryByText, waitFor, fireEvent, getByText } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it } from "vitest";
@@ -62,9 +62,11 @@ it.each(["simple", "full"] as const)("draws the block of a live reply in the %s 
 });
 
 it("draws the controls of a stored reply off", async () => {
-  const content = '```openui-lang\nroot = Stack([c])\n$on = true\nc = Toggle("Trash", $on)\n```';
+  const content = '```openui-lang\nroot = Stack([c, d])\n$on = true\nc = Toggle("Trash", $on)\nd = Details([why], "Why")\nwhy = Text("Frost.")\n```';
   const message: SimpleViewMessage = { id: "a", role: "assistant", content, timestamp: at };
   mount("simple", "stored", message);
   const toggle = await waitFor(() => getByRole<HTMLInputElement>(document.body, "checkbox", { name: "Trash" }));
   expect([toggle.checked, toggle.disabled]).toEqual([true, true]);
+  fireEvent.click(getByText(document.body, "Why"));
+  await waitFor(() => expect(document.querySelector("details")!.open).toBe(true));
 });

@@ -84,6 +84,9 @@ describe("createExtensionContext media helpers", () => {
     const { loadConfig, getAgent, resolveWorkspaceDir } = await import("../config/index.js");
     const context = createExtensionContext(loadConfig());
     expect(bindExtensionContext(context, { id: "scheduler" }).manageAgentWebhooks).toBeUndefined();
+    // Only the extensions with ticks and calls can hand one to another extension.
+    for (const id of ["scheduler", "webhooks"]) expect(bindExtensionContext(context, { id }).getHandoff).toBeDefined();
+    expect(bindExtensionContext(context, { id: "projects" }).getHandoff).toBeUndefined();
     const created = await bindExtensionContext(context, { id: "webhooks" }).manageAgentWebhooks!("alpha", { userId: undefined }, { action: "create", input: { name: "github-push", prompt: "Triage it" } });
     expect(created).toMatchObject({ name: "github-push", enabled: false, pendingApproval: true });
     const agent = getAgent("alpha")!;

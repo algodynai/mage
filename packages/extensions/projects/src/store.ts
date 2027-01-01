@@ -40,6 +40,19 @@ const TaskSchema = z.object({
 export type Task = z.infer<typeof TaskSchema>;
 /** `next` numbers the next ID, so a removed ID never comes back. */
 const TaskFileSchema = z.object({ next: z.number().int().positive(), tasks: z.array(TaskSchema) });
+const TriggerSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["schedule", "webhook"]),
+  label: z.string(),
+  /** The job ID or the webhook name. */
+  source: z.string(),
+  /** Webhooks only: the switch of a webhook belongs to the person. */
+  paused: z.boolean().optional(),
+  createdAt: z.string(),
+});
+export type Trigger = z.infer<typeof TriggerSchema>;
+const TriggerFileSchema = z.object({ triggers: z.array(TriggerSchema) });
+
 export type NewProject = Omit<Project, "id" | "status" | "createdAt">;
 
 const SLUG = /^[a-z0-9-]+$/;
@@ -92,6 +105,8 @@ export function createProjectStore(dir: string) {
   const notesFile = (id: string) => path.join(dir, id, "notes.md");
   const tasksFile = (id: string) => path.join(dir, id, "tasks.json");
 
+  const triggersFile = (id: string) => path.join(dir, id, "triggers.json");
+
   const all = async () => JSON.parse(await readText(registry) ?? "[]") as Project[];
   /** The records whose ID can name a folder. An edited ID such as `../x` must not leave the data folder. */
   const usable = async () => (await all()).filter((project) => SLUG.test(project.id));
@@ -127,6 +142,17 @@ export function createProjectStore(dir: string) {
     } catch {
       // No cause and no path: the person can lack the right to see a server path.
       throw new Error("The file tasks.json of this project is broken. Ask an admin to repair it.");
+    }
+  }
+
+  async function triggers(owner: string, id: string): Promise<Trigger[]> {
+    await get(owner, id);
+    const text = await readText(triggersFile(id));
+    if (text === undefined) return [];
+    try {
+      return TriggerFileSchema.parse(JSON.parse(text)).triggers;
+    } catch {
+      throw new Error("The file triggers.json of this project is broken. Ask an admin to repair it.");
     }
   }
 
@@ -183,6 +209,11 @@ export function createProjectStore(dir: string) {
       await replaceFile(tasksFile(id), `${JSON.stringify({ next, tasks: changed.tasks }, null, 2)}\n`);
       await saved?.(changed.result);
       return changed.result;
+    }),
+    triggers,
+    changeTriggers: (owner: string, id: string, change: (triggers: Trigger[]) => Trigger[]) => write(async () => {
+      const next = change(await triggers(owner, id));
+      await replaceFile(triggersFile(id), `${JSON.stringify({ triggers: next }, null, 2)}\n`);
     }),
     create: (input: NewProject, notes = "") => write(async () => {
       checkNotes(notes);

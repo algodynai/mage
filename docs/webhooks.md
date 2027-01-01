@@ -360,6 +360,25 @@ Notion, or Zendesk HMAC-SHA256 signature. An unrecognized scheme or an empty or
 unresolved secret fails verification. `$env:` references are supported. Payload
 limit defaults to 1 MB and can be changed per webhook.
 
+## Webhooks with a handoff
+
+A webhook with `handoff: { to, ref }` in `agent.yaml` gives each call to an extension in place of an agent run. Only the gateway sets this key; the settings page and `webhooks.*` keep it. Projects uses it for [triggers](../packages/extensions/projects/README.md#triggers).
+
+The route waits for the filter script and for the stored message, then answers:
+
+| Case | Answer | Call record |
+|---|---|---|
+| stored | 200 | `done` |
+| the same delivery again | 200 | `skipped`, `duplicate` |
+| dropped by the script, or not accepted | 200 | `skipped` |
+| handoff failed, or an invalid prompt file | 503 | `failed` |
+
+`$WEBHOOK_*` variables are not replaced in the instruction: the call goes below it.
+
+## Linear
+
+Mage checks `linear-signature`, the hex HMAC-SHA256 of the raw body, for a webhook whose name contains `linear` or whose calls have this header. It is checked only when the webhook has a signing secret. `linear-delivery` is a delivery ID. No model gets the signature header. Example: [linear-webhook.md](examples/webhooks/linear-webhook.md) with [linear-bug-filter.mjs](examples/webhooks/linear-bug-filter.mjs).
+
 ## Rotate URL secret
 
 Use **Regenerate URL…** in the webhook's **⋯** menu, the `webhooks.rotate_secret`

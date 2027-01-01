@@ -4,7 +4,7 @@ import type { ExtensionAgentTool, ExtensionAgentToolContext, ExtensionContext, W
 const HUMAN_SOURCES = new Set(["web", "telegram", "discord", "slack", "mattermost", "irc"]);
 
 /** Only a person's chat turn may change webhooks: not a webhook, job, heartbeat, agent, compaction, extension input or subagent report. */
-function refusal(context: ExtensionAgentToolContext): string | undefined {
+export function webhookChangeRefusal(context: ExtensionAgentToolContext): string | undefined {
   const run = context.run;
   const human =
     HUMAN_SOURCES.has(run?.source ?? "") &&
@@ -67,7 +67,7 @@ const APPROVAL_NOTE =
 
 export function webhookAgentTools(getHost: () => ExtensionContext | undefined, multiUser: boolean): ExtensionAgentTool[] {
   async function run(context: ExtensionAgentToolContext, request: WebhookAdminRequest, shape: (result: unknown) => Record<string, unknown>) {
-    const refused = refusal(context);
+    const refused = webhookChangeRefusal(context);
     if (refused) return { ok: false, error: refused };
     const manage = getHost()?.manageAgentWebhooks;
     if (!manage) return { ok: false, error: "Webhooks are not available on this gateway." };

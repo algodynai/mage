@@ -12,7 +12,7 @@ import {
   saveWebhookSecrets,
   webhookSecretKey,
 } from "@mage/extension-webhooks";
-import { WebhookConfigSchema, type AgentConfig, type WebhookAdminActor, type WebhookAdminRequest, type WebhookCall, type WebhookSettings } from "@mage/shared";
+import { WebhookConfigSchema, type AgentConfig, type Handoff, type WebhookAdminActor, type WebhookAdminRequest, type WebhookCall, type WebhookSettings } from "@mage/shared";
 import { CONFIG_DIR, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { secretEnvName, updateAgentConfig, withAgentConfigLock } from "../extensions/agent-config-writer.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
@@ -347,7 +347,7 @@ function applyPatch(
   return { next, envVars, staleEnv };
 }
 
-async function createWebhookNow(agent: AgentConfig, body: unknown, authorize: AuthorizeWebhookActor): Promise<WebhookSettings> {
+async function createWebhookNow(agent: AgentConfig, body: unknown, authorize: AuthorizeWebhookActor, handoff?: Handoff): Promise<WebhookSettings> {
   const { name, ...patch } = parsePatch(body, true);
   const webhookName = name!;
   const { webhooks, actor } = await write(agent, webhookName, authorize, (doc, parsed, actor) => {
@@ -377,7 +377,8 @@ async function createWebhookNow(agent: AgentConfig, body: unknown, authorize: Au
       entry.setIn(["askedBy", "at"], at);
     }
     webhooks.set(webhookName, entry);
-    return applyPatch(doc, entry, current as Record<string, Raw>, webhookName, initial,
+    if (handoff) (entry as YAMLMap).set("handoff", doc.createNode(handoff));
+    return applyPatch(doc, entry, current as Record<string, Raw>, webhookName, { ...initial, ...(handoff && { handoff }) },
       { ...patch, enabled: actor.kind !== "tool" && patch.enabled === false ? false : undefined }, actor);
   });
   return settings(agent.id, webhookName, webhooks[webhookName]!, actor);
@@ -397,10 +398,12 @@ async function updateWebhookNow(agent: AgentConfig, name: string, body: unknown,
   return settings(agent.id, name, webhooks[name]!, actor);
 }
 
-async function deleteWebhookNow(agent: AgentConfig, name: string, authorize: AuthorizeWebhookActor): Promise<void> {
+async function deleteWebhookNow(agent: AgentConfig, name: string, authorize: AuthorizeWebhookActor, handoff?: Handoff): Promise<void> {
   await write(agent, name, authorize, (doc, parsed, actor) => {
     const current = existing(parsed, name);
     requireManage(current, actor);
+    // Read in the same write, so a webhook made again under this name stays.
+    if (handoff && !isDeepStrictEqual(current.handoff, handoff)) throw new WebhookAdminError(404, "Webhook not found");
     const envName = webhookSigningSecretEnvName(name);
     const webhooks = parsed.webhooks as Record<string, Raw>;
     if (!writableMap(doc.get("webhooks", true)).delete(name)) throw yamlMutationConflict();
@@ -438,16 +441,16 @@ function serialized<T>(agentId: string, run: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export function createWebhook(agent: AgentConfig, body: unknown, authorize: AuthorizeWebhookActor): Promise<WebhookSettings> {
-  return serialized(agent.id, () => createWebhookNow(agent, body, authorize));
+export function createWebhook(agent: AgentConfig, body: unknown, authorize: AuthorizeWebhookActor, handoff?: Handoff): Promise<WebhookSettings> {
+  return serialized(agent.id, () => createWebhookNow(agent, body, authorize, handoff));
 }
 
 export function updateWebhook(agent: AgentConfig, name: string, body: unknown, authorize: AuthorizeWebhookActor): Promise<WebhookSettings> {
   return serialized(agent.id, () => updateWebhookNow(agent, name, body, authorize));
 }
 
-export function deleteWebhook(agent: AgentConfig, name: string, authorize: AuthorizeWebhookActor): Promise<void> {
-  return serialized(agent.id, () => deleteWebhookNow(agent, name, authorize));
+export function deleteWebhook(agent: AgentConfig, name: string, authorize: AuthorizeWebhookActor, handoff?: Handoff): Promise<void> {
+  return serialized(agent.id, () => deleteWebhookNow(agent, name, authorize, handoff));
 }
 
 export function rotateWebhook(agent: AgentConfig, name: string, authorize: AuthorizeWebhookActor): Promise<WebhookSettings> {
@@ -458,9 +461,9 @@ export function rotateWebhook(agent: AgentConfig, name: string, authorize: Autho
 export async function runWebhookAdmin(agent: AgentConfig, authorize: AuthorizeWebhookActor, request: WebhookAdminRequest): Promise<unknown> {
   switch (request.action) {
     case "list": return listWebhooks(agent, await authorize());
-    case "create": return createWebhook(agent, request.input, authorize);
+    case "create": return createWebhook(agent, request.input, authorize, request.handoff);
     case "update": return updateWebhook(agent, request.name, request.patch, authorize);
-    case "delete": return deleteWebhook(agent, request.name, authorize);
+    case "delete": return deleteWebhook(agent, request.name, authorize, request.handoff);
     case "rotate": return rotateWebhook(agent, request.name, authorize);
   }
 }

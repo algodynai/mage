@@ -3,6 +3,8 @@ import type {
   AgentConfig,
   BackgroundInputScope,
   ExtensionContext,
+  Handoff,
+  HandoffSource,
   WebhookConfig,
   WebhookLastCall,
 } from "@mage/shared";
@@ -19,6 +21,7 @@ import {
   interpolateWebhookPrompt,
   resolveWebhookPrompt,
   WebhookPromptError,
+  type WebhookPrompt,
 } from "./prompt.js";
 import {
   getCachedWebhookSecrets,
@@ -40,7 +43,7 @@ export const WEBHOOK_SCRIPT_OWNER = "webhooks";
 const DURABLE_PAYLOAD_CHARS = 4_000;
 const DURABLE_HEADERS_CHARS = 1_000;
 const DURABLE_GATE_CONTEXT_CHARS = 1_000;
-const PRIVATE_HEADER = /^(?:authorization|proxy-authorization|cookie|x-hub-signature.*|x-notion-signature|x-zendesk-webhook-signature|webhook-signature)$/;
+const PRIVATE_HEADER = /^(?:authorization|proxy-authorization|cookie|x-hub-signature.*|x-notion-signature|x-zendesk-webhook-signature|webhook-signature|linear-signature)$/;
 const warnedOverrides = new Set<string>();
 
 function clip(value: string, max: number): string {
@@ -172,6 +175,102 @@ function getTraceContext(params: {
   };
 }
 
+type GateParams = Pick<Parameters<typeof runWebhookAgent>[0],
+  "ctx" | "agent" | "webhookName" | "prompt" | "originUrl" | "headers" | "payload" | "requestId">;
+
+const logSkipped = ({ ctx, agent, webhookName }: GateParams) => ctx.logger.info(`[webhooks] ${agent.id}/${webhookName} gate: skipped`);
+
+/** Runs the filter script of a webhook. A script that fails gives nothing, and the call then wakes the agent. */
+async function runGate(params: GateParams, options: WebhookPrompt["options"]) {
+  const script = options.script!;
+  const workspaceDir = params.ctx.resolveWorkspaceDir(params.agent);
+  try {
+    await resolveScriptPath(workspaceDir, script, getScriptMounts(params.agent));
+  } catch (err) {
+    if (err instanceof ScriptPathError)
+      throw new WebhookPromptError(params.prompt, err);
+    // A missing file is a gate failure; runScript supplies its spawn reason.
+  }
+  try {
+    const input = {
+      workspaceDir,
+      script,
+      timeoutMs: options.scriptTimeoutMs ?? 30_000,
+      owner: WEBHOOK_SCRIPT_OWNER,
+      stdin: params.payload,
+      env: {
+        WEBHOOK_AGENT_ID: params.agent.id,
+        WEBHOOK_NAME: params.webhookName,
+        WEBHOOK_REQUEST_ID: params.requestId,
+        WEBHOOK_ORIGIN_URL: params.originUrl,
+        WEBHOOK_HEADERS: JSON.stringify(params.headers),
+      },
+    };
+    if (!params.ctx.runAgentScript && params.agent.sandbox?.enabled) {
+      throw new ScriptExecutionError("Sandbox script runner is unavailable", "spawn", "");
+    }
+    const result = params.ctx.runAgentScript
+      ? await params.ctx.runAgentScript({ ...input, agentId: params.agent.id })
+      : await runScript(input);
+    return parseWakeAgent(result.finalStdoutLine);
+  } catch (err) {
+    const pathError = err instanceof ScriptExecutionError ? err.cause : err;
+    if (pathError instanceof ScriptPathError) throw new WebhookPromptError(params.prompt, pathError);
+    const reason =
+      err instanceof ScriptExecutionError ? err.reason : "spawn";
+    params.ctx.logger.error(
+      `[webhooks] ${params.agent.id}/${params.webhookName} gate: ${reason}`,
+      errorMessage(err).split("\n")[0],
+      {
+        reason,
+        stderrTail:
+          err instanceof ScriptExecutionError ? err.stderrTail : "",
+      }
+    );
+    return undefined;
+  }
+}
+
+/** What a model gets of the headers of a call. */
+const modelHeaders = (headers: Record<string, string>) =>
+  clip(JSON.stringify(Object.fromEntries(Object.entries(headers).filter(([name]) => !PRIVATE_HEADER.test(name)))), DURABLE_HEADERS_CHARS);
+
+/**
+ * Gives a call to the extension that owns the webhook, and waits until its message is stored. No agent run starts,
+ * also when this fails.
+ */
+async function handOff(
+  params: GateParams & { handoff: Handoff; key: string; ownerUserId?: string },
+): Promise<"done" | "duplicate" | "skipped" | "failed"> {
+  const name = `${params.agent.id}/${params.webhookName}`;
+  try {
+    const target = await params.ctx.getHandoff!(params.handoff.to);
+    const source: HandoffSource = {
+      kind: "webhook", agentId: params.agent.id, id: params.webhookName, ref: params.handoff.ref,
+      ...(params.ownerUserId && { ownerUserId: params.ownerUserId }),
+    };
+    if (!await target.accepts(source)) return "skipped";
+    // No variables in the instruction: the call goes below it.
+    const { prompt, options } = await resolveWebhookPrompt(params.prompt, params.ctx.resolveWorkspaceDir(params.agent));
+    const gate = options.script ? await runGate(params, options) : undefined;
+    if (gate && !gate.wake) {
+      logSkipped(params);
+      return "skipped";
+    }
+    const { duplicate } = await target.deliver({
+      ...source,
+      key: params.key,
+      instruction: prompt,
+      call: { headers: modelHeaders(params.headers), body: clip(params.payload, DURABLE_PAYLOAD_CHARS) },
+      ...(gate?.context !== undefined && { scriptResult: clip(gate.context, DURABLE_GATE_CONTEXT_CHARS) }),
+    });
+    return duplicate ? "duplicate" : "done";
+  } catch (err) {
+    params.ctx.logger.error(`[webhooks] ${name} handoff failed: ${errorMessage(err).replace(/\s+/g, " ")}`, err);
+    return "failed";
+  }
+}
+
 async function runWebhookAgent(params: {
   ctx: ExtensionContext;
   agent: AgentConfig;
@@ -203,35 +302,8 @@ async function runWebhookAgent(params: {
     );
     let gateContext: string | undefined;
     if (options.script) {
-      try {
-        await resolveScriptPath(workspaceDir, options.script, getScriptMounts(params.agent));
-      } catch (err) {
-        if (err instanceof ScriptPathError)
-          throw new WebhookPromptError(params.prompt, err);
-        // A missing file is a gate failure; runScript supplies its spawn reason.
-      }
-      try {
-        const input = {
-          workspaceDir,
-          script: options.script,
-          timeoutMs: options.scriptTimeoutMs ?? 30_000,
-          owner: WEBHOOK_SCRIPT_OWNER,
-          stdin: params.payload,
-          env: {
-            WEBHOOK_AGENT_ID: params.agent.id,
-            WEBHOOK_NAME: params.webhookName,
-            WEBHOOK_REQUEST_ID: params.requestId,
-            WEBHOOK_ORIGIN_URL: params.originUrl,
-            WEBHOOK_HEADERS: JSON.stringify(params.headers),
-          },
-        };
-        if (!params.ctx.runAgentScript && params.agent.sandbox?.enabled) {
-          throw new ScriptExecutionError("Sandbox script runner is unavailable", "spawn", "");
-        }
-        const result = params.ctx.runAgentScript
-          ? await params.ctx.runAgentScript({ ...input, agentId: params.agent.id })
-          : await runScript(input);
-        const gate = parseWakeAgent(result.finalStdoutLine);
+      const gate = await runGate(params, options);
+      if (gate) {
         sessionKey = `webhook:${params.agent.id}:${params.webhookName}:${gate.sessionScope ?? params.requestId}`;
         if (gate.abort) {
           if (params.ctx.abortRun) {
@@ -259,37 +331,20 @@ async function runWebhookAgent(params: {
           }
         }
         if (!gate.wake) {
-          params.ctx.logger.info(
-            `[webhooks] ${params.agent.id}/${params.webhookName} gate: skipped`
-          );
+          logSkipped(params);
           params.settle("skipped");
           return;
         }
         gateContext = gate.context;
-      } catch (err) {
-        const pathError = err instanceof ScriptExecutionError ? err.cause : err;
-        if (pathError instanceof ScriptPathError) throw new WebhookPromptError(params.prompt, pathError);
-        const reason =
-          err instanceof ScriptExecutionError ? err.reason : "spawn";
-        params.ctx.logger.error(
-          `[webhooks] ${params.agent.id}/${params.webhookName} gate: ${reason}`,
-          errorMessage(err).split("\n")[0],
-          {
-            reason,
-            stderrTail:
-              err instanceof ScriptExecutionError ? err.stderrTail : "",
-          }
-        );
       }
     }
     if (params.ctx.submitWebhookInput) {
       try {
         const { origin, pathname } = new URL(params.originUrl);
-        const headers = Object.fromEntries(Object.entries(params.headers).filter(([name]) => !PRIVATE_HEADER.test(name)));
         const context = gateContext === undefined ? undefined : clip(gateContext, DURABLE_GATE_CONTEXT_CHARS);
         let text = interpolateWebhookPrompt(prompt, {
           originUrl: origin + pathname.slice(0, pathname.lastIndexOf("/")),
-          headers: clip(JSON.stringify(headers), DURABLE_HEADERS_CHARS),
+          headers: modelHeaders(params.headers),
           payload: clip(params.payload, DURABLE_PAYLOAD_CHARS),
           gateContext: context,
         });
@@ -319,7 +374,7 @@ async function runWebhookAgent(params: {
 
     message = interpolateWebhookPrompt(prompt, {
       originUrl: params.originUrl,
-      headers: params.headers,
+      headers: Object.fromEntries(Object.entries(params.headers).filter(([name]) => name !== "linear-signature")),
       payload: params.payload,
       gateContext,
     });
@@ -507,7 +562,7 @@ export function registerWebhookRoutes(app: Hono): void {
       return c.json({ error }, 409);
     }
 
-    const deliveryId = ["x-github-delivery", "webhook-id", "idempotency-key"].map((name) => headers[name]).find(Boolean);
+    const deliveryId = ["x-github-delivery", "webhook-id", "idempotency-key", "linear-delivery"].map((name) => headers[name]).find(Boolean);
     const ownerUserId = webhookConfig.credentialMode === "owner" ? webhookConfig.ownerUserId : undefined;
     const durableScope: BackgroundInputScope = current.ctx.getConfig().extensions?.multiUser?.enabled
       ? ownerUserId ? { owner: ownerUserId } : { team: true }
@@ -516,6 +571,17 @@ export function registerWebhookRoutes(app: Hono): void {
     origin.pathname = origin.pathname.replace(/[^/]+$/, "[redacted]");
     const originUrl = origin.href;
     record({ id: requestId, outcome: "running" });
+
+    if (webhookConfig.handoff) {
+      // The sender gets 200 only after the message is stored, so it sends a lost call again.
+      const outcome = await handOff({
+        ctx: current.ctx, agent, webhookName, prompt: webhookConfig.prompt, originUrl, headers, payload, requestId,
+        handoff: webhookConfig.handoff, key: deliveryId ?? requestId, ownerUserId,
+      });
+      liveCalls()?.settleCall(agentId, webhookName, requestId,
+        outcome === "duplicate" ? "skipped" : outcome, outcome === "duplicate" ? "duplicate" : undefined);
+      return outcome === "failed" ? c.json({ error: "Webhook could not be handled" }, 503) : c.json({ ok: true, requestId });
+    }
 
     void runWebhookAgent({
       ctx: current.ctx,

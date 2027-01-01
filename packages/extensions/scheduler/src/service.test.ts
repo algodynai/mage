@@ -70,6 +70,35 @@ describe("SchedulerService run ledger", () => {
     }, ownerUserId);
   }
 
+  it.each([
+    ["stored", true, undefined, "ok", undefined],
+    ["not accepted", false, undefined, "skipped", undefined],
+    ["failed", true, "The thread is gone.", "error", "The thread is gone."],
+  ] as const)("hands the tick of a job with a handoff to its extension in place of an agent run: %s", async (_name, accepts, failure, status, error) => {
+    const { config, runAgent } = await setup(true);
+    const ctx = context(config, runAgent);
+    const inputs: unknown[] = [];
+    ctx.getHandoff = async () => ({
+      accepts: async () => accepts,
+      deliver: async (input) => {
+        inputs.push(input);
+        if (failure) throw new Error(failure);
+        return { duplicate: false };
+      },
+    });
+    setSchedulerContext(ctx);
+    const job = await scheduler.add("alpha", {
+      name: "Digest", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Look." }),
+    }, undefined, { to: "projects", ref: "one" });
+
+    const result = await scheduler.runNow("alpha", job.id);
+    expect(result.status).toBe(status);
+    expect(result.error).toBe(error);
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(inputs).toMatchObject(accepts ? [{ kind: "schedule", id: job.id, ref: "one", instruction: "Look." }] : []);
+    expect((await scheduler.listRuns("alpha", job.id)).map((run) => run.status)).toEqual(accepts ? [status] : []);
+  });
+
   it("creates no ledger directory while monitoring is disabled", async () => {
     const { alpha } = await setup(false);
     const job = await add();

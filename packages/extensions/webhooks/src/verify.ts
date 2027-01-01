@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 
-export type KnownWebhookType = "github" | "notion" | "zendesk";
+export type KnownWebhookType = "github" | "notion" | "zendesk" | "linear";
 
 const KNOWN_HEADER_BY_TYPE: Record<KnownWebhookType, string> = {
   github: "x-hub-signature-256",
   notion: "x-notion-signature",
   zendesk: "x-zendesk-webhook-signature",
+  linear: "linear-signature",
 };
 
 export function resolveSigningSecret(value: unknown): string | undefined {
@@ -22,10 +23,12 @@ export function detectKnownWebhookType(
   if (name.includes("github")) return "github";
   if (name.includes("notion")) return "notion";
   if (name.includes("zendesk")) return "zendesk";
+  if (name.includes("linear")) return "linear";
 
   if (headers.has(KNOWN_HEADER_BY_TYPE.github)) return "github";
   if (headers.has(KNOWN_HEADER_BY_TYPE.notion)) return "notion";
   if (headers.has(KNOWN_HEADER_BY_TYPE.zendesk)) return "zendesk";
+  if (headers.has(KNOWN_HEADER_BY_TYPE.linear)) return "linear";
   return undefined;
 }
 

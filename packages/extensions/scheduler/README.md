@@ -667,3 +667,7 @@ Run the isolated API and script-only gateway check separately from unit tests wi
 ## Hot reload
 
 Gateway polls config, agent YAML files, and agent `cron/jobs.json` files every 5 seconds. Manual cron file edits refresh scheduler state without restart.
+
+## Handoff
+
+A job with `handoff` gives its ticks to another extension in place of an agent run (`addHandoffJob`). See [scheduling](../../../docs/scheduling.md#jobs-with-a-handoff).

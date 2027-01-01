@@ -122,6 +122,7 @@ export function bindExtensionContext(
     }),
     manageAgentWebhooks: extensionId === "webhooks" ? manageWebhooks : undefined,
     ensureProjectLead: extensionId === "projects" ? ensureLead : undefined,
+    getHandoff: extensionId === "scheduler" || extensionId === "webhooks" ? context.getHandoff : undefined,
     resolveRoomReportTarget: extensionId === "subagents" ? context.resolveRoomReportTarget : undefined,
     preparePiSubagent: extensionId === "subagents" ? context.preparePiSubagent : undefined,
     listPiSubagentModels: extensionId === "subagents" ? context.listPiSubagentModels : undefined,
@@ -239,6 +240,12 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
       withdrawThreadQuestion: async (...args) => (await privateThreads).withdrawThreadQuestion(extensionId, ...args),
       waitingThreadQuestions: async (...args) => (await privateThreads).waitingThreadQuestions(extensionId, ...args),
     }),
+    async getHandoff(extensionId) {
+      await privateThreads;
+      const handoff = getLoadedExtensions().find((extension) => extension.id === extensionId)?.handoff;
+      if (!handoff) throw new Error(`The extension "${extensionId}" is off.`);
+      return handoff;
+    },
     connectJobTick(run) { runJobTick = run; },
     async runJobTick(input) {
       return runJobTick ? runJobTick(input) : { status: "not_durable" };

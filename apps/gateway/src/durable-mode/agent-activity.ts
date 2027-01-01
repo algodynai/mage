@@ -214,7 +214,7 @@ export function createAgentActivityRoutes(deps: {
     const input = await openLoopsInput(c, deps, userId);
     const waiting = remote.waiting || await openLoopWaits(input);
     const threads = [
-      ...[...local].flatMap(([agentId, { openThreads }]) => openThreads.map(({ id, title, lastActivityAt, lastMessage, ...conversation }) => ({
+      ...[...local].flatMap(([agentId, { openThreads }]) => openThreads.map(({ id, title, lastActivityAt, lastMessage: { wholeExcerpt: _, ...lastMessage }, ...conversation }) => ({
         id, agentId, title, lastActivityAt, working: conversation.running,
         unread: unreadReply(conversation, listSeenAt(read, agentId, id)),
         ...lastMessage,

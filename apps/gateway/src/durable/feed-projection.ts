@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { AssistantEntry, CompactionEntry, ToolResultEntry, type EntryId, type EntryRecord, type LiveState, type TypedEntry } from "@earendil-works/pi-durable";
 import {
-  McpAppViewReferenceSchema, runFailureMessage, splitActivityText, type ContentBlock, type FeedDelivery, type FeedDetail, type FeedHit, type FeedItem, type FeedLive, type FeedPart, type FeedToolCall, type FullHistoryMessage,
+  McpAppViewReferenceSchema, runFailureMessage, splitActivityText, type ContentBlock, type FeedDelivery, type FeedDetail, type FeedHit, type FeedItem, type FeedLive, type FeedPart, type FeedToolCall, type FeedTrigger, type FullHistoryMessage,
   type McpAppViewReference, type ModelMeta, type RunFailureKind, type ToolCallBlock, type TurnPlan,
 } from "@mage/shared";
 import { storedModelAccessError } from "../desktop/model-auth.js";
@@ -46,7 +46,7 @@ export type PublicRecord =
   | { kind: "result"; message: PublicResult; startedAt?: number; endedAt?: number; stopped?: true; aborted?: true; statusOnly?: true }
   | { kind: "plan"; entryId: EntryId; plan: TurnPlan };
 type FailureRecord = Extract<PublicRecord, { kind: "failure" }>;
-type UserRecord = { kind: "user"; id: string; sender: string; inTurn?: Extract<FeedItem, { role: "user" }>["inTurn"]; run?: string; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface: NonNullable<Extract<FeedItem, { role: "user" }>["surface"]>; message: Extract<FullHistoryMessage, { role: "user" }>; agent?: Extract<FeedItem, { role: "user" }>["agent"] };
+type UserRecord = { kind: "user"; id: string; sender: string; inTurn?: Extract<FeedItem, { role: "user" }>["inTurn"]; run?: string; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface: NonNullable<Extract<FeedItem, { role: "user" }>["surface"]>; message: Extract<FullHistoryMessage, { role: "user" }>; agent?: Extract<FeedItem, { role: "user" }>["agent"]; trigger?: FeedTrigger };
 // Some events also have a user-shaped record for model-facing consumers.
 type EventRecord = { kind: "event"; item: Extract<FeedItem, { role: "event" }>; digest?: UserRecord; threadKey?: string; legacyThread?: string };
 
@@ -465,7 +465,8 @@ export function projectRecords(
       const text = [data.text, files].filter(Boolean).join("\n\n");
       const inTurn = "inTurn" in data ? data.inTurn : undefined;
       const agent = "agent" in data ? data.agent : undefined;
-      const user: UserRecord = { kind: "user", id: "m_" + entry.id, sender, surface: data.surface ?? "web", ...(inTurn && { inTurn }), ...(agent && { agent }), ...(attachments && { attachments }), message: {
+      const trigger = "trigger" in data ? data.trigger : undefined;
+      const user: UserRecord = { kind: "user", id: "m_" + entry.id, sender, surface: data.surface ?? "web", ...(inTurn && { inTurn }), ...(agent && { agent }), ...(trigger && { trigger }), ...(attachments && { attachments }), message: {
         role: "user", timestamp: data.timestamp, content: [{ type: "text", text }],
       } };
       records.push(subagentEvent(entry, user) ?? user);
@@ -653,6 +654,7 @@ export function feedItems(records: readonly PublicRecord[], deliveries?: Readonl
       ...(record.attachments && { attachments: record.attachments }),
       ...(record.inTurn && { inTurn: record.inTurn }),
       ...(record.agent && { agent: record.agent }),
+      ...(record.trigger && { trigger: record.trigger }),
       ...(includeRuns && record.run !== undefined && { run: record.run }) }
       : { ...base, role: "failure", kind: record.message.meta.failure.kind });
   }

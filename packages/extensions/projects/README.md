@@ -194,6 +194,7 @@ The page reads `POST /x/projects/board/<project ID>/data` every 5 seconds while 
 - A webhook is added only in a turn that a person started. It is off until a person turns it on at the Webhooks page. The signing secret goes there too.
 - The webhook has a neutral name (`project-1a2b3c4d`). On a multi-user gateway the job and webhook are Mine, owned by the project's owner.
 - Each tick or call is one message: the instruction, then the headers, body and script result in a marked block. The Lead treats the block as data.
+- The chat of the project shows the message as one line, `<label> woke this project`. A filter script can add a short text to it: give `context` as a text, and its first line (at most 80 characters) shows. An object or a list gives none. See [What woke a project](../../../docs/web-ui.md#what-woke-a-project).
 - Nothing is stored while the project is archived, the trigger is paused, Projects is off for the lead, the owner cannot use Projects or the lead, or the source is not Mine of the owner.
 - The records are in `triggers.json` beside `tasks.json`. A job or webhook that was deleted elsewhere is not listed.
 - A job or webhook that is not Mine of the owner any more has the state `off`.

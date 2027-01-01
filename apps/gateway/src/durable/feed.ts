@@ -434,14 +434,18 @@ export class DurableFeed {
       remaining -= newestFirst.length;
       selector = { direction: "before", id: page.items[0].id };
     }
-    const excerpt = latest ? activityExcerpt(latest.text) : "";
+    // A wake-up is no text of the person, and its stored text comes partly from outside.
+    const wake = latest?.role === "user" && latest.trigger ? latest.sender : undefined;
+    const excerpt = wake !== undefined ? `${wake} woke this project` : latest ? activityExcerpt(latest.text) : "";
     return {
       running,
       lastResponseAt: reply?.timestamp ?? 0,
       // A tab's unread dot wants the finished reply: 0 while a run may still be adding to it.
       replyDoneAt: running || !reply ? 0 : answerEndedAt.get(reply) ?? reply.timestamp,
       excerpt,
-      ownExcerpt: latest?.role === "user",
+      ownExcerpt: latest?.role === "user" && wake === undefined,
+      /** The excerpt is a whole line: a list puts no name before it. */
+      wholeExcerpt: wake !== undefined,
       lastMessageAt: latest?.timestamp,
       latest,
       lastRequest: read.find((item) => item.role === "user"),

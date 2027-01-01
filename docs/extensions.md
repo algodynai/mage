@@ -364,6 +364,8 @@ A closed or deleted thread sends `submitExtensionInput` to Main. With `mainFallb
 
 `fromAgent` is the ID of an agent that passes the message on for the owner; give its name as `label`. The model reads `[from AGENT for PERSON via web]`, and the feed item has `agent: { id, for? }`. The gateway takes the name of the person from the account, or from the local profile.
 
+`fromTrigger` marks an input that a trigger sends: `{ kind: "schedule" | "webhook", about? }`. Give the label of the trigger as `label`. The feed item has `trigger`, and the chat shows one line, `<label> woke this project`, in place of a bubble. `about` is a short plain text for that line. The model reads the same text as without the mark.
+
 ### Know the thread of a run
 
 For the tool calls of the `projects` extension, the Durable host sets `context.run.turn`: `key` is the same for each call of one turn, and in a room `room: { userId, startMessage }` names the local member who wrote the message that started the turn, and the full key of that message. `room` is absent for a message of an agent or a channel author, and in a room of a linked gateway.
@@ -539,7 +541,8 @@ Do not give `lastMessage`, `activityAt`, `unread` or `working`. Mage fills them
 in and replaces your values:
 
 - `lastMessage` and `activityAt` are those of an open thread. The message starts
-  with `You: `, or with `role` for a reply.
+  with `You: `, or with `role` for a reply. A wake-up of a trigger is the whole
+  line, `<label> woke this project`, with no name before it.
 - `unread` follows the read marks of the list of open threads. When the person
   reads the newest finished reply in the chat, Mage clears `unread`. Your
   extension does nothing.

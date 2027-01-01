@@ -1144,6 +1144,7 @@
         .feed-subagent-error { color: var(--danger); }
         .feed-subagent-body > p { margin: 0; white-space: pre-line; }
         .feed-subagent-footer { display: flex; margin-top: 10px; }
+        .feed-trigger .feed-subagent-body > p { white-space: pre-wrap; }
         .subagent-link {
           flex: none;
           padding: 0;

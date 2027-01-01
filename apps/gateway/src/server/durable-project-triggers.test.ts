@@ -777,3 +777,138 @@ it("shows a pill on the desktop, and the groups on a phone or when the pill does
     await gateway.close();
   }
 }, 90_000);
+
+// ALG-1296: what the chat and the sidebar get. Same seam (Pom: "spec accepted as groomed").
+type Item = { role: string; text: string; sender?: string; trigger?: { kind: string; about?: string } };
+const feed = async (gateway: Gateway, project: Lead, user: User = "local") => {
+  await gateway.waitForIdle(user, project.sessionId);
+  const response = await gateway.request(user, `/api/agents/pilot/feed?thread=${project.threadId}`);
+  return ((await response.json()) as { items: Item[] }).items;
+};
+const wakeItems = async (gateway: Gateway, project: Lead) =>
+  (await feed(gateway, project)).filter(({ text }) => text.includes("woke this project"));
+
+it("marks the wake-up of a call and of a tick in the feed, also after a restart", async () => {
+  const gateway = await start();
+  try {
+    const project = await newProject(gateway);
+    const added = await addWebhook(gateway, project);
+    await approve(gateway, added.trigger.webhook!);
+    gateway.script("Noted.");
+    expect((await post(added.url!, bug(1))).status).toBe(200);
+    await vi.waitFor(async () => expect(await wakeItems(gateway, project)).toHaveLength(1), { timeout: 15_000 });
+    const [called] = await wakeItems(gateway, project);
+    expect(called).toMatchObject({ role: "user", sender: "Linear bugs" });
+    expect(called!.trigger).toEqual({ kind: "webhook" });
+    // The Lead reads the stored text, as before.
+    expect(JSON.stringify(gateway.requests.at(-1)!.messages)).toContain(JSON.stringify(called!.text).slice(1, -1));
+
+    await trigger(gateway, project, { action: "add", kind: "schedule", label: "Nightly", instruction: "Look.", cron: "0 3 * * *", tz: "UTC" });
+    gateway.script("Looked.");
+    await runJobs(gateway);
+    await vi.waitFor(async () => expect(await wakeItems(gateway, project)).toHaveLength(2), { timeout: 15_000 });
+    await gateway.waitForIdle("local", project.sessionId);
+    await gateway.restart();
+    expect((await wakeItems(gateway, project)).map(({ sender, trigger: mark }) => [sender, mark]))
+      .toEqual([["Linear bugs", { kind: "webhook" }], ["Nightly", { kind: "schedule" }]]);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("takes the short text from the first line of a text context only", async () => {
+  const gateway = await start();
+  try {
+    const project = await newProject(gateway);
+    const marks = async () => (await wakeItems(gateway, project)).map((item) => item.trigger);
+    await fs.writeFile(path.join(gateway.home, "agents", "pilot", "bugs.md"), "---\nscript: scripts/filter.sh\n---\nHandle it.\n");
+    const long = "<b>#216</b> [x](y) " + "a".repeat(100);
+    // Each row is the context of one script run, as JSON.
+    const contexts = [
+      '"  #215 Refunds  \\nhttps://example.test/215"',
+      `"${long}"`,
+      '"\\nsecond line"',
+      '{"number":"ORC-1","title":"The gate sticks"}',
+      '["#215"]',
+      // Cut at 1,000 characters, so it is no JSON any more.
+      `"#217 Cut\\n${"b".repeat(1_200)}"`,
+    ];
+    const added = await addWebhook(gateway, project, "bugs.md");
+    await approve(gateway, added.trigger.webhook!);
+    for (const [index, context] of contexts.entries()) {
+      await fs.writeFile(path.join(gateway.home, "context.json"), `{"wakeAgent":true,"context":${context}}\n`);
+      await script(gateway, "filter.sh", `cat "${gateway.home}/context.json"`);
+      gateway.script("Noted.");
+      // The title in the body of the call is never the short text.
+      expect((await post(added.url!, bug(index))).status).toBe(200);
+      await vi.waitFor(async () => expect(await marks()).toHaveLength(index + 1), { timeout: 15_000 });
+    }
+    expect(await marks()).toStrictEqual([
+      { kind: "webhook", about: "#215 Refunds" },
+      { kind: "webhook", about: "<b>#216</b> [x](y) " + "a".repeat(61) },
+      { kind: "webhook" }, { kind: "webhook" }, { kind: "webhook" }, { kind: "webhook" },
+    ]);
+
+    // Without a script there is none either.
+    const plain = await addWebhook(gateway, project);
+    await approve(gateway, plain.trigger.webhook!);
+    gateway.script("Noted.");
+    expect((await post(plain.url!, bug(7))).status).toBe(200);
+    await vi.waitFor(async () => expect(await marks()).toHaveLength(7), { timeout: 15_000 });
+    expect((await marks()).at(-1)).toStrictEqual({ kind: "webhook" });
+    await gateway.waitForIdle("local", project.sessionId);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+it("says in the sidebar what woke the project, without You, the lead or text of the call", async () => {
+  const gateway = await start();
+  // Each held reply ends before the gateway closes, also after a failure.
+  const held: (() => void)[] = [];
+  const hold = () => new Promise<void>((resolve) => { held.push(resolve); });
+  try {
+    const project = await newProject(gateway);
+    const lastMessage = async () => {
+      const body = await (await gateway.request("local", "/api/me/sidebar-extensions")).json() as
+        { extensions: { id: string; items: { id: string; lastMessage?: string }[] }[] };
+      return body.extensions.find(({ id }) => id === "projects")!.items.find(({ id }) => id === project.id)!.lastMessage;
+    };
+    // The wake-up has a short text, and the sidebar does not show it.
+    await script(gateway, "filter.sh", `echo '{"wakeAgent": true, "context": "#215 Refunds"}'`);
+    await fs.writeFile(path.join(gateway.home, "agents", "pilot", "bugs.md"), "---\nscript: scripts/filter.sh\n---\nHandle it.\n");
+    const added = await trigger(gateway, project, { action: "add", kind: "webhook", label: "**PR check** failed", instruction: "bugs.md" });
+    await approve(gateway, added.trigger.webhook!);
+
+    // The Lead does not answer yet, so the wake-up stays the newest message.
+    const answer = hold();
+    gateway.script(async () => { await answer; return "Noted."; });
+    expect((await post(added.url!, bug(1))).status).toBe(200);
+    await vi.waitFor(async () => expect(await lastMessage()).toBe("**PR check** failed woke this project"), { timeout: 15_000 });
+    held.shift()!();
+    await gateway.waitForIdle("local", project.sessionId);
+    expect(await lastMessage()).toMatch(/: Noted\.$/);
+
+    // A message of the person looks as before.
+    const typed = hold();
+    gateway.script(async () => { await typed; return "Fine."; });
+    expect((await gateway.postMessage("local", "Status?", { sessionId: project.sessionId, clientSendId: "own-1" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await lastMessage()).toBe("You: Status?"));
+    held.shift()!();
+    await gateway.waitForIdle("local", project.sessionId);
+
+    // So does a message that the Lead of Main passes on, while its answer is not there yet.
+    const passed = hold();
+    gateway.script({ tool: "project_send", args: { project: project.id, message: "Do refunds first." } },
+      async () => { await passed; return "Sent."; }, async () => { await passed; return "Sent."; });
+    expect((await gateway.postMessage("local", "Tell it.", { clientSendId: "pass-1" })).status).toBe(202);
+    await vi.waitFor(async () => expect(await lastMessage()).toBe("You: Do refunds first."), { timeout: 15_000 });
+    held.shift()!();
+    await gateway.waitForIdle("local");
+    await gateway.waitForIdle("local", project.sessionId);
+    expect((await feed(gateway, project)).filter(({ trigger: mark }) => mark).map(({ sender }) => sender)).toEqual(["**PR check** failed"]);
+  } finally {
+    for (const release of held) release();
+    await gateway.close();
+  }
+}, 90_000);

@@ -1328,6 +1328,11 @@ Both frames carry the latest `hasBefore` and `live` values and may include seams
 A user item that an agent passed on for a person (`project_send`) has
 `agent: { id, for? }`: the ID of the sending agent and the name of the person.
 Its `sender` is the name of the agent. Other user items have no `agent`.
+A user item that a schedule or a webhook sent to a project has
+`trigger: { kind: "schedule" | "webhook", about? }`, and its `sender` is the label
+of the trigger. `about` is at most 80 characters of plain text. While this item is
+the newest message, the sidebar item has `lastMessage`
+`<label> woke this project`, with no name before it.
 User items admitted as a steer or interrupt include that `inTurn` value in live
 feed updates and history. Queued and idle sends omit it.
 A frame can include `revokedCloseKeys`, the close keys of deleted threads.

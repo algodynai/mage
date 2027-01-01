@@ -1677,6 +1677,9 @@ export type WebhookInput = BackgroundInputScope & {
 export type RoomReportScope = { roomId: string; threadId?: string };
 export type RoomReportTarget = RoomReportScope & { membership: { generation: number; mirror?: string } };
 
+/** The kind of the trigger that woke a thread. `about` is a short text of its filter script. */
+export type FeedTrigger = { kind: "schedule" | "webhook"; about?: string };
+
 export type ExtensionInput = {
   agentId: string;
   owner: string;
@@ -1686,6 +1689,8 @@ export type ExtensionInput = {
   text: string;
   /** ID of the agent that passes the message on for the owner. `label` is its name. */
   fromAgent?: string;
+  /** Set when a trigger sends the message. `label` is the label of the trigger. */
+  fromTrigger?: FeedTrigger;
   /** `false`: a closed or deleted thread is an error. By default, the message goes to Main. */
   mainFallback?: boolean;
 };
@@ -3075,7 +3080,7 @@ export type TurnPlan = {
 };
 
 export type FeedItem = FeedMessage & (
-  | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[]; /** The agent that passed this message on, and the name of the person that it did this for. */ agent?: { id: string; for?: string } }
+  | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[]; /** The agent that passed this message on, and the name of the person that it did this for. */ agent?: { id: string; for?: string }; /** Set when a trigger sent this message. `sender` is its label. */ trigger?: FeedTrigger }
   | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; /** The agent of a room message. */ agentId?: string; mentions?: RoomMention[]; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[] }
   | { role: "failure"; kind: RunFailureKind }
   | { role: "seam"; reason: "manual" | "threshold" | "overflow"; carried: { firstKept: string; indexed: number } }

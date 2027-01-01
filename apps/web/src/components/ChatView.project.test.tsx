@@ -611,6 +611,23 @@ it("opens a project of a linked gateway from its line, and shows the sender of a
   expect(view.getByText("Do invoice webhooks first.")).toBeTruthy();
 });
 
+// ALG-1296: the same line for a project of a linked gateway (Pom: "spec accepted as groomed").
+it("shows what woke a project of a linked gateway as one line", async () => {
+  const wake = { id: "m_1", role: "user", sender: "PR check failed", surface: "web", timestamp: Date.now(),
+    text: "Handle it.", trigger: { kind: "schedule", about: "#215 Refunds" } };
+  const lead = { id: "lead@Mac-Studio", name: "Project Lead", gateway: "Mac-Studio", durable: true };
+  const { view } = await mount({ agentId: lead.id, respond: (url) => {
+    if (url === "/api/agents") return Response.json([lead]);
+    if (url === "/api/agents/lead%40Mac-Studio") return Response.json(lead);
+    if (url.includes("/feed?")) return Response.json({ items: [wake], hasBefore: false, hasAfter: false, live: null });
+  } });
+  const line = await vi.waitFor(() => view.getByRole("button", { name: /woke this project/ }));
+  expect(line.textContent).toContain("PR check failed woke this project · #215 Refunds");
+  expect(view.queryByText("Handle it.")).toBeNull();
+  fireEvent.click(line);
+  expect(view.getByText("Handle it.")).toBeTruthy();
+});
+
 // ALG-1294: the back arrow. Seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
 const entry = { type: "list", id: "all", key: "ext//projects/list/all", title: "Projects", list: "project" };
 const withList = (...items: object[]) => ({ ...projects(...items),

@@ -228,11 +228,11 @@ export function createSidebarExtensions(deps: {
         const web = durableWeb(c);
         if (!web) throw new Error("Durable mode is not available");
         const found = await web.extensionThread(extensionId, thread.agentId, userId, thread.id);
-        const { excerpt, ownExcerpt }: { excerpt?: string; ownExcerpt?: true } = found.lastMessage;
+        const { excerpt, ownExcerpt, wholeExcerpt }: { excerpt?: string; ownExcerpt?: true; wholeExcerpt?: true } = found.lastMessage;
         const reply = found.finishedReply;
         return [{
           ...item,
-          lastMessage: excerpt && `${ownExcerpt ? "You" : thread.role ?? found.agentName}: ${excerpt}`,
+          lastMessage: excerpt && (wholeExcerpt ? excerpt : `${ownExcerpt ? "You" : thread.role ?? found.agentName}: ${excerpt}`),
           activityAt: found.lastActivityAt,
           unread: unreadReply(found, listSeenAt(read, thread.agentId, thread.id)),
           working: found.working,

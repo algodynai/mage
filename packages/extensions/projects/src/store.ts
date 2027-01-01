@@ -22,6 +22,7 @@ export type Project = {
   createdAt: string;
 };
 export type ProjectMemory = { rules: string[]; notes: string };
+export type MemoryFile = keyof ProjectMemory;
 
 export const MAX_NOTE = 500;
 export const MAX_QUESTION = 240;
@@ -192,6 +193,40 @@ export function createProjectStore(dir: string) {
         fs.stat(file).then((stat) => stat.mtime.toISOString(), () => undefined)));
       return { ...(rules && { rules }), ...(notes && { notes }) };
     },
+    editMemory: (
+      owner: string, id: string, file: MemoryFile, start: string, draft: string,
+      access: () => Promise<{ show: (text: string) => string; editable: boolean; hasHiddenLine: (text: string) => boolean } | undefined>,
+    ) => write(async () => {
+      const permission = await access();
+      if (!permission) return { status: 404 as const };
+      if (!permission.editable) return { status: 403 as const };
+      const memoryNow = await memory(owner, id);
+      const current = file === "rules" ? memoryNow.rules.join("\n") : memoryNow.notes;
+      const editable = !permission.hasHiddenLine(current);
+      if (current !== start) return { status: 409 as const, text: permission.show(current), editable };
+      if (!editable) return { status: 403 as const };
+
+      let text: string;
+      try {
+        if (file === "rules") {
+          text = [...new Set(draft.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean).map(ruleLine))].join("\n");
+        } else {
+          text = draft.trim() ? draft : "";
+          checkNotes(text);
+        }
+      } catch {
+        return { status: 400 as const };
+      }
+      if (text !== current) {
+        const target = file === "rules" ? rulesFile(id) : notesFile(id);
+        await replaceFile(target, file === "rules" && text ? `${text}\n` : text);
+        if (file === "rules") {
+          const { newRule, ...project } = await get(owner, id);
+          if (newRule && !text.split("\n").includes(newRule.text)) await saveRecord(project);
+        }
+      }
+      return { status: 200 as const, text: permission.show(text), editable: !permission.hasHiddenLine(text) };
+    }),
     /** The key that signs the board tokens. It stays, so an open board continues after a restart. */
     boardKey: () => write(async () => {
       const file = path.join(dir, "board.key");

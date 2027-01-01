@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
-import { fakeWorker, interrupt, lead, newProject, startGateway, startWorker, task, touch, type Gateway, type User } from "../test-utils/projects-gateway.js";
+import { call, fakeWorker, interrupt, lead, newProject, startGateway, startWorker, task, touch, type Gateway, type User } from "../test-utils/projects-gateway.js";
 
 // ALG-1291: the main seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
 
@@ -169,6 +169,58 @@ it("reads the data with the token of its page only, also after a restart, for 8 
   }
 }, 60_000);
 
+async function save(gateway: Gateway, id: string, token: unknown, file: string, start: string, text: string) {
+  const response = await fetch(gateway.url(`/x/projects/board/${id}/save`), {
+    method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ token, file, start, text }),
+  });
+  return { status: response.status, cors: response.headers.get("Access-Control-Allow-Origin"), body: await response.json() as object };
+}
+
+it("saves project files with the page token and keeps concurrent writes apart", async () => {
+  const gateway = await startGateway();
+  try {
+    const project = await newProject(gateway);
+    const { id } = project;
+    const { token, data } = await board(gateway, id);
+    expect(data).toMatchObject({ editable: { rules: true, notes: true } });
+    expect(data).not.toHaveProperty("folder");
+    expect(await save(gateway, id, null, "rules", "", "No")).toMatchObject({ status: 401, cors: "*" });
+    expect((await save(gateway, id, token, "rules", "", "x".repeat(501))).status).toBe(400);
+    expect((await save(gateway, id, token, "notes", "", "x".repeat(8001))).status).toBe(400);
+    expect(await save(gateway, id, token, "rules", "", " First \r\n\r\nSecond\n First ")).toMatchObject({
+      status: 200, cors: "*", body: { text: "First\nSecond" },
+    });
+    const results = await Promise.all([" First draft \n", "Second draft"].map((draft) => save(gateway, id, token, "notes", "", draft)));
+    expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const current = (results.find(({ status }) => status === 200)!.body as { text: string }).text;
+    expect(results.find(({ status }) => status === 409)?.body).toMatchObject({ text: current });
+    expect([" First draft \n", "Second draft"]).toContain(current);
+    let next = (await read(gateway, id, token)).body;
+    expect(next).toMatchObject({ rules: ["First", "Second"], notes: current });
+    expect(next).not.toHaveProperty("newRule");
+    expect((await save(gateway, id, token, "notes", current, "  \n")).body).toMatchObject({ text: "" });
+
+    const configFile = path.join(gateway.home, "mage.json");
+    const config = JSON.parse(await fs.readFile(configFile, "utf8"));
+    const { reloadConfig } = await import("../config/index.js");
+    config.extensions.projects.enabled = false;
+    await fs.writeFile(configFile, JSON.stringify(config));
+    reloadConfig();
+    expect((await save(gateway, id, token, "rules", "First\nSecond", "No")).status).toBe(404);
+    expect((await board(gateway, id)).status).toBe(404);
+    config.extensions.projects.enabled = true;
+    await fs.writeFile(configFile, JSON.stringify(config));
+    reloadConfig();
+
+    expect((await call(gateway, "project_archive", { project: id })).isError).toBe(false);
+    expect((await save(gateway, id, token, "notes", "", "No")).status).toBe(403);
+    next = (await read(gateway, id, token)).body;
+    expect(next).toMatchObject({ notes: "", rules: ["First", "Second"], editable: { rules: false, notes: false } });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
 const asJson = (body: unknown, method = "POST"): RequestInit =>
   ({ method, headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" }, body: JSON.stringify(body) });
 
@@ -193,12 +245,15 @@ it("gives no other person the board, and no token to an admin who views the app 
     const viewed = await board(gateway, project.id, "alice");
     expect(viewed).toMatchObject({ status: 200, data: { groups: [{ id: "todo", tasks: [{ title: "Secret gate" }] }] } });
     expect(viewed.token).toBeUndefined();
+    expect(viewed.data).toMatchObject({ editable: { rules: false, notes: false } });
+    expect((await save(gateway, project.id, viewed.token, "notes", "", "No")).status).toBe(401);
     expect((await gateway.request("alice", "/api/admin/impersonate/end", asJson({}))).status).toBe(204);
 
     // An open board gives nothing after the owner loses the lead or Projects.
     const refusedNow = async () => {
       expect((await board(gateway, project.id, "bob")).status).toBe(404);
       expect(await read(gateway, project.id, own.token)).toEqual({ status: 404, cors: "*", body: { error: "not_found" } });
+      expect(await save(gateway, project.id, own.token, "notes", "", "No")).toEqual({ status: 404, cors: "*", body: { error: "not_found" } });
     };
     const visibility = (value: boolean) => gateway.request("alice", "/api/admin/forks/pilot/visibility", asJson({ public: value }, "PATCH"));
     expect((await visibility(false)).status).toBeLessThan(300);
@@ -305,7 +360,13 @@ it("gives an owner who cannot choose a folder no server path, on the board, in F
     const project = await newProject(gateway, "Orchard", "alice");
     const tell = async (tool: string, args: object) =>
       expect((await lead(gateway, project, args, { user: "alice", tool })).isError).toBe(false);
-    await tell("project_memory", { action: "set_notes", text: "Goal: tests.\nThe code is in /srv/orchard.\nSee https://example.test/a." });
+    await tell("project_memory", { action: "set_notes", text: "Goal: tests." });
+    const notesStart = "Goal: tests.";
+    const realNotes = notesStart + "\nThe code is in /srv/orchard.\nSee https://example.test/a.";
+    const folder = path.join(gateway.home, "orchard");
+    await fs.mkdir(folder);
+    const withFolder = (await call(gateway, "project_create", { title: "Folder", lead: "pilot", folder }, { user: "alice" })).json();
+    expect((await board(gateway, withFolder.id, "alice")).data.folder).toMatchObject({ name: "orchard", path: expect.stringMatching(/\/orchard$/) });
     await tell("project_memory", { action: "add_rule", text: "One PR per area." });
     await tell("project_memory", { action: "add_rule", text: "Build in /srv/orchard." });
     await tell("project_task", { action: "add", title: "Clean /srv/orchard", status: "needs_you", question: "Delete /srv/orchard?" });
@@ -319,12 +380,21 @@ it("gives an owner who cannot choose a folder no server path, on the board, in F
     await fs.writeFile(file, JSON.stringify(config));
     (await import("../config/index.js")).reloadConfig();
 
+    expect((await board(gateway, withFolder.id, "alice")).data).not.toHaveProperty("folder");
+    expect((await read(gateway, project.id, own.token)).body).toMatchObject({ editable: { rules: false, notes: true } });
+    // A write by the Lead can already be in progress when folder access changes.
+    const { createProjectStore } = await import("../../../../packages/extensions/projects/src/store.js");
+    await createProjectStore(path.join(gateway.home, "extensions", "projects")).setNotes(gateway.accountId("alice"), project.id, realNotes);
     const hidden = "Hidden, because it names a folder of the server.";
+    const conflict = await save(gateway, project.id, own.token, "notes", notesStart, "My draft");
+    expect(conflict).toMatchObject({ status: 409, body: { text: notesStart + "\n" + hidden + "\nSee https://example.test/a.", editable: false } });
+    expect(JSON.stringify(conflict)).not.toContain("/srv/orchard");
+    expect((await save(gateway, project.id, own.token, "notes", realNotes, "My draft")).status).toBe(403);
     const page = await board(gateway, project.id, "alice");
     const next = await read(gateway, project.id, own.token);
     for (const data of [page.data, next.body]) {
       expect(data).toMatchObject({
-        rules: ["One PR per area.", hidden], notes: "Goal: tests.\n" + hidden + "\nSee https://example.test/a.",
+        editable: { rules: false, notes: false }, rules: ["One PR per area.", hidden], notes: "Goal: tests.\n" + hidden + "\nSee https://example.test/a.",
         groups: [{ tasks: [{ title: hidden, text: hidden }] }],
       });
       expect(data).not.toHaveProperty("newRule");

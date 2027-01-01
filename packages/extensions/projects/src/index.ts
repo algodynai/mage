@@ -5,7 +5,7 @@ import type { Context } from "hono";
 import { listSubagentRuns } from "@mage/extension-subagents";
 import { z } from "zod";
 import { boardPage } from "./board-page.js";
-import { boardData } from "./board.js";
+import { boardData, memoryAccess } from "./board.js";
 import { boardToken, boardTokenOwner } from "./board-token.js";
 import { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectOwner, projectSettings, type RunContext } from "./access.js";
 import { historyResult } from "./history.js";
@@ -64,6 +64,10 @@ async function boardProject(userId: string | undefined, id: string) {
   if (!project || !await context.canUserAccessAgent!(owner!, project.leadAgentId)) return undefined;
   return { project, paths: await canChooseFolder(context.getConfig(), owner) };
 }
+
+const boardEditable = (project: Project) => project.status === "active" && running().context.getConfig().extensions?.projects?.enabled === true;
+const boardPaths = ["/board/:project/data", "/board/:project/save"] as const;
+const BoardEdit = z.object({ file: z.enum(["rules", "notes"]), start: z.string(), text: z.string() });
 
 const optedOut = (agent: AgentConfig) => agent.extensions?.projects?.enabled === false;
 const chatLink = (project: Project) => `/chat/${project.leadAgentId}?thread=${project.threadId}`;
@@ -608,29 +612,42 @@ export const projectsExtension: Extension = {
     return { valid: result.success, errors: result.success ? [] : result.error.issues.map((issue) => issue.message) };
   },
   registerRoutes() {},
-  tokenAuthenticatedRoutes: [{ method: "POST", path: "/board/:project/data" }],
+  tokenAuthenticatedRoutes: boardPaths.map((path) => ({ method: "POST", path })),
   registerPageRoutes(app) {
     app.get("/board/:project", async (c) => {
       const auth = (c as unknown as Context<{ Variables: { multiUserAuthContext?: AuthContext } }>).get("multiUserAuthContext");
       const found = await boardProject(auth?.session.userId, c.req.param("project"));
       if (!found) return c.notFound();
       const { project, paths } = found;
-      const data = await boardData(taskHost(), running(), project, paths);
       // No token while an admin views the app as another person.
       const token = auth?.impersonator ? undefined : boardToken(await running().store.boardKey(), project);
+      const data = await boardData(taskHost(), running(), project, paths, !!token && boardEditable(project));
       return c.html(boardPage({ data, token, theme: parseThemeCookie(c.req.header("cookie")) }));
     });
     // The page sends no cookies, so this route checks the token of the page.
-    app.post("/board/:project/data", async (c) => {
-      // Without it, the page cannot read the status.
+    for (const route of boardPaths) app.post(route, async (c) => {
       c.header("Access-Control-Allow-Origin", "*");
       const id = c.req.param("project");
-      const { token } = (await c.req.json().catch(() => ({})) ?? {}) as { token?: unknown };
-      const owner = boardTokenOwner(await running().store.boardKey(), token, id);
+      const body = await c.req.json().catch(() => null);
+      const store = running().store;
+      const owner = boardTokenOwner(await store.boardKey(), body?.token, id);
       if (!owner) return c.json({ error: "unauthorized" }, 401);
-      const found = await boardProject(owner, id);
-      if (!found) return c.json({ error: "not_found" }, 404);
-      return c.json(await boardData(taskHost(), running(), found.project, found.paths));
+      if (route === "/board/:project/data") {
+        const found = await boardProject(owner, id);
+        if (!found) return c.json({ error: "not_found" }, 404);
+        return c.json(await boardData(taskHost(), running(), found.project, found.paths, boardEditable(found.project)));
+      }
+      const edit = BoardEdit.safeParse(body);
+      if (!edit.success) return c.json({ error: "invalid_edit" }, 400);
+      const { file, start, text } = edit.data;
+      const result = await store.editMemory(owner, id, file, start, text, async () => {
+        const found = await boardProject(owner, id);
+        return found && memoryAccess(found.paths, boardEditable(found.project));
+      });
+      if (result.status === 404) return c.json({ error: "not_found" }, 404);
+      if (result.status === 403) return c.json({ error: "read_only" }, 403);
+      if (result.status === 400) return c.json({ error: "invalid_edit" }, 400);
+      return c.json({ text: result.text, editable: result.editable, now: new Date().toISOString() }, result.status);
     });
   },
   async start(ctx) {

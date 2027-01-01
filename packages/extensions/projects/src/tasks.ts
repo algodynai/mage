@@ -73,7 +73,7 @@ type Run = NonNullable<Awaited<ReturnType<typeof readRun>>>;
 
 /** A text of a task or a worker can name a folder of the server. */
 const SERVER_PATH = /(^|[^\w./])\/[^\s/]|file:\/\//;
-const HIDDEN_TEXT = "Hidden, because it names a folder of the server.";
+export const HIDDEN_TEXT = "Hidden, because it names a folder of the server.";
 
 /** `paths` is false for a person who cannot choose a folder. */
 export const shownText = (text: string, paths: boolean) => paths || !SERVER_PATH.test(text) ? text : HIDDEN_TEXT;

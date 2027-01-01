@@ -1416,3 +1416,25 @@ it("folds a page whose button shows only with the sent choices", async () => {
   frame([reply(hidden, { answered: { ...record, values: { $gift: true } } })]);
   await waitFor(() => expect(answeredLine()).toBeTruthy());
 });
+
+it("keeps the button off in a place where the controls are off", async () => {
+  const onAnswer = vi.fn(async () => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: false, onAnswer });
+  frame([reply(orderReply)]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("true"));
+  fireEvent.click(orderButton());
+  expect(onAnswer).not.toHaveBeenCalled();
+});
+
+it("leaves the page open after a typed message, with its values and a button that works", async () => {
+  const onAnswer = vi.fn(async () => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer });
+  frame([reply(orderReply)]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("false"));
+  slide("5");
+  frame([reply(orderReply), { id: "u_2", role: "user", timestamp: finished + 1, sender: "Avery", text: "Make it nine." }]);
+  await waitFor(() => getByText(root, "Make it nine."));
+  expect(trays().value).toBe("5");
+  expect(orderButton().getAttribute("aria-disabled")).toBe("false");
+  expect(queryByRole(root, "button", { name: /You answered/ })).toBeNull();
+});

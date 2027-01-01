@@ -288,3 +288,16 @@ it("does not answer a block that the reply only quotes", async () => {
     await gateway.close();
   }
 }, 60_000);
+
+it("gives the agent a typed message and leaves the page open", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const reply = await replyWith(gateway, BLOCK_REPLY, "glazes");
+    gateway.script("Noted.");
+    expect((await gateway.send("local", "Make it tenmoku.", { clientSendId: "typed" })).status).toBe(202);
+    expect(JSON.stringify(gateway.requests.at(-1))).toContain("Make it tenmoku.");
+    expect(await item(gateway, reply)).not.toHaveProperty("answered");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

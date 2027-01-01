@@ -106,8 +106,8 @@ export async function report(dir: string, model: string, cut: Run, baseline: Run
     `# Durable compaction eval — ${model}`, "", issues.length ? `**INVALID:** ${issues.join("; ")}` : "**Valid scenario.**", "",
     `Stream cache retention (default = delegated to provider): cut ${retention(cut)}; baseline ${baseline ? retention(baseline) : "skipped"}.`,
     ...(!baseline ? ["Baseline skipped because the cut run was INVALID."] : []),
-    full ? "Full-size cut vs cheap-scenario baseline on the same model (a full-size uncut baseline exceeds the 150k ceiling). Cache is informational only." :
-      "Cheap cuts do not test the production 20k tail or 16k-character summary budget at scale. At 150k the tail is ~4× larger and the same summary takes ~7× less of the ceiling.",
+    full ? "Full-size cut vs cheap-scenario baseline on the same model (a full-size uncut baseline exceeds the 250k ceiling). Cache is informational only." :
+      "Cheap cuts do not test the production 20k tail or 16k-character summary budget at scale. At 250k the tail is ~3× larger and the same summary takes ~10× less of the ceiling.",
     "OpenCode Go's Anthropic route does not use pi-ai Anthropic message threads; direct Anthropic may behave differently.",
     "Cold proxy: post-cut cacheRead ≤ P (first request input + cacheRead + cacheWrite). Requests are grouped through the next cut; exclude the idle-gap request. Pi normalizes missing cache fields to zero; without any positive cache usage the proxy is unmeasurable.",
     "Keeper calls use separate completions. Both runs have a 20,000-byte transcript/memory prompt limit. Keeper calls allow up to 2,000 output tokens and 20 seconds, or 6,000 tokens and 60 seconds for reasoning models.",

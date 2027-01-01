@@ -1065,7 +1065,7 @@ it("serves each account's own memory with public references, plan, and context g
   try {
     expect(await get("alice")).toEqual({
       topics: [], plan: { goals: [], nextSteps: [], updatedAt: null },
-      gauge: { inputTokens: 0, ceilingTokens: 72_000 },
+      gauge: { inputTokens: 0, ceilingTokens: 84_000 },
     });
     gateway.script(
       { tool: "plan_update", args: { goals: ["Store the cedar"], nextSteps: ["Clear the rack"] } }, "I will reserve it.",
@@ -1083,7 +1083,7 @@ it("serves each account's own memory with public references, plan, and context g
         updatedAt: ref.timestamp,
       }],
       plan: { goals: ["Store the cedar"], nextSteps: ["Clear the rack"], updatedAt: expect.any(Number) },
-      gauge: { inputTokens: expect.any(Number), ceilingTokens: 72_000 },
+      gauge: { inputTokens: expect.any(Number), ceilingTokens: 84_000 },
     }));
     expect((await get("alice")).gauge.inputTokens).toBeGreaterThan(0);
     expect(await get("bob")).toMatchObject({ topics: [], plan: { goals: ["Store the maple"], nextSteps: [] } });
@@ -1190,7 +1190,8 @@ it("keeper batch line: logs net topic changes and the entry range per committed 
 }, 20_000);
 
 it("keeper batch line: logs the clip width and dropped topic count when memory is clipped", async () => {
-  const { gateway, onBatch, complete, log, turn } = await setup();
+  // The prompt budget depends on the model window.
+  const { gateway, onBatch, complete, log, turn } = await setup({ fauxLimits: { contextWindow: 8_000 } });
   const topics = [
     ...Array.from({ length: 12 }, (_, index) => ({ kind: "open", title: "Loop " + index, note: "n".repeat(600) })),
     ...Array.from({ length: 12 }, (_, index) => ({ kind: "decision", title: "Decision " + index, note: "n".repeat(600) })),

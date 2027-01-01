@@ -1222,7 +1222,10 @@ ineligible agents return 404. An empty memory returns 200 with empty lists.
 - `plan` contains `goals`, `nextSteps`, and `updatedAt`.
 - `gauge` contains `inputTokens` from the active context since the latest
   seam and `ceilingTokens` from the Main model's compaction ceiling, or
-  `null` when the ceiling is unavailable.
+  `null` when the ceiling is unavailable. For a CLI runtime agent,
+  `inputTokens` is the size of the Main CLI session (reported or estimated,
+  0 with no session) and `ceilingTokens` is its renewal limit: from the
+  window that the CLI reported for the configured model, else 150,000.
 
 `POST /api/agents/:id/memory/topics/:topicId/drop` takes a JSON body with the
 displayed `title` and removes a matching open loop from the caller's memory.

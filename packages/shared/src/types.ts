@@ -3848,6 +3848,9 @@ export const HistoryEventSchema = z.discriminatedUnion("type", [
     usage: ModelUsageSchema.optional(),
     stopReason: z.string().optional(),
     failure: z.object({ kind: RunFailureKindSchema }).optional(),
+    /** The model window and max output, from a runtime whose CLI reports them. */
+    contextWindow: z.number().int().positive().optional(),
+    maxOutputTokens: z.number().int().positive().optional(),
     timestamp: z.number(),
   }),
   z.object({

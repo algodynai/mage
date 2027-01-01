@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { AgentRuntime, ExtensionContext, FeedWindow, JobTickInput } from "@mage/shared";
+import type { AgentMemory, AgentRuntime, ExtensionContext, FeedWindow, JobTickInput } from "@mage/shared";
 import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
 import { sessionHistoryExtension } from "../session-history/index.js";
@@ -728,6 +728,94 @@ it("renews on the estimated size of text accepted by a mid-turn steer", async ()
     expect((await feed(gateway)).items.filter(({ role }) => role === "seam")).toHaveLength(1);
   } finally {
     finish();
+    await gateway.close();
+  }
+}, 30_000);
+
+// ALG-1301 seam 4 (approved in the issue's Testing Decisions): the runtime fixture reports `meta` with and without a window.
+type Report = { input: number; contextWindow?: number; maxOutputTokens?: number };
+
+/** One runtime turn for each report. A turn past the list reports nothing. */
+async function reportingGateway(...reports: (Report | undefined)[]) {
+  const recorded = recorder(({ onHistoryEvent }, turn) => {
+    const report = reports[turn - 1];
+    if (report) {
+      const { input, ...window } = report;
+      onHistoryEvent({ type: "meta", usage: { input, output: 1, totalTokens: input + 1 }, ...window, timestamp: Date.now() });
+    }
+    return "Answer " + turn + ".";
+  });
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(recorded.run)] });
+  return { ...recorded, gateway };
+}
+
+const LARGE = { contextWindow: 1_000_000, maxOutputTokens: 128_000 };
+
+it("keeps a CLI session with a reported 1M window at 160,000 tokens and renews it at 250,000", async () => {
+  // The second turn reports no window: the stored one stays.
+  const { seen, gateway } = await reportingGateway({ input: 160_000, ...LARGE }, { input: 249_999 }, { input: 250_000 });
+  try {
+    for (const text of ["One", "Two", "Three", "Four"]) await say(gateway, text);
+    expect(seen.map(({ native }) => native)).toEqual([undefined, "handle-1", "handle-2", undefined]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("renews a CLI session with no reported window at 150,000 tokens", async () => {
+  const { seen, gateway } = await reportingGateway({ input: 149_999 }, { input: 150_000 });
+  try {
+    for (const text of ["One", "Two", "Three"]) await say(gateway, text);
+    expect(seen.map(({ native }) => native)).toEqual([undefined, "handle-1", undefined]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("counts a reported window with no max output as a 128,000 max output", async () => {
+  // Codex reports 258,400 and no max output: 258,400 - 128,000 = 130,400.
+  const window = { contextWindow: 258_400 };
+  const { seen, gateway } = await reportingGateway({ input: 130_399, ...window }, { input: 130_400, ...window });
+  try {
+    for (const text of ["One", "Two", "Three"]) await say(gateway, text);
+    expect(seen.map(({ native }) => native)).toEqual([undefined, "handle-1", undefined]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("renews at 150,000 after the model changes, until the new model reports its window", async () => {
+  const { seen, gateway } = await reportingGateway(
+    { input: 160_000, ...LARGE }, { input: 160_000 }, { input: 160_000, ...LARGE },
+  );
+  try {
+    await say(gateway, "One");
+    await gateway.configure("fixture-alternate", "sdk: echo");
+    // The large report belongs to the former model.
+    await say(gateway, "Two");
+    await say(gateway, "Three");
+    await say(gateway, "Four");
+    expect(seen.map(({ native }) => native)).toEqual([undefined, undefined, undefined, "handle-3"]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+async function gauge(gateway: Gateway) {
+  return ((await (await gateway.request("local", "/api/agents/pilot/memory")).json()) as AgentMemory).gauge;
+}
+
+it("shows the renewal limit and the session size of a CLI agent on the memory gauge", async () => {
+  const { gateway } = await reportingGateway(undefined, { input: 160_000, ...LARGE });
+  try {
+    expect(await gauge(gateway)).toEqual({ inputTokens: 0, ceilingTokens: 150_000 });
+    expect((await gateway.send("local", "Count the pear crates " + "pear ".repeat(1_000), { clientSendId: "crates" })).status).toBe(202);
+    // No usage reported: the estimated session size.
+    await vi.waitFor(async () => expect((await gauge(gateway)).inputTokens).toBeGreaterThan(1_200));
+    expect((await gauge(gateway)).ceilingTokens).toBe(150_000);
+    await say(gateway, "Two");
+    await vi.waitFor(async () => expect(await gauge(gateway)).toEqual({ inputTokens: 160_000, ceilingTokens: 250_000 }));
+  } finally {
     await gateway.close();
   }
 }, 30_000);

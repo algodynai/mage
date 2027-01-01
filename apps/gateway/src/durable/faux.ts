@@ -34,8 +34,8 @@ export function createDurableFaux(
     api,
     provider: fixture?.provider,
     models: [
-      { id: fixture?.model ?? "fixture", contextWindow: 8000, maxTokens: 1000, ...limits },
-      { id: "fixture-alternate", contextWindow: limits?.alternateContextWindow ?? 6100, maxTokens: 1000 },
+      { id: fixture?.model ?? "fixture", contextWindow: 7000, maxTokens: 1000, ...limits },
+      { id: "fixture-alternate", contextWindow: limits?.alternateContextWindow ?? 5100, maxTokens: 1000 },
     ],
     tokensPerSecond, tokenSize,
   });

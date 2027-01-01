@@ -448,3 +448,88 @@ it("reports usage from a private assistant tool round after a cut without exposi
     await gateway.close();
   }
 }, 20000);
+
+// ALG-1301 seam 2 (approved in the issue's Testing Decisions): what the Faux provider receives. Usage counts are scripted.
+// More than the 20,000-token retained tail, so that a refresh has text to remove.
+const LEDGER = "Old ledger. " + "orchard ".repeat(12_000);
+const SEED = "Remember the seed order. " + "seed ".repeat(400);
+
+it("does not trim the rest of a run when the config changes the model during it", async () => {
+  const gateway = await startDurableTestGateway({
+    // A max output close to the window: a general reserve of that size leaves almost no room.
+    fauxLimits: { contextWindow: 100_000, maxTokens: 90_000, alternateContextWindow: 100_000 },
+    extraYaml: "toolDeferral: { enabled: false }",
+    fixture: { extension: defineExtension({
+      name: "model-change-fixture",
+      tools: [defineTool({
+        name: "switch_model", description: "Change the model", parameters: { type: "object" },
+        async execute() {
+          await change();
+          return { output: [{ type: "text", text: "Changed." }] };
+        },
+      })],
+    }) },
+  });
+  const change = () => gateway.configure("fixture-alternate", "toolDeferral: { enabled: false }");
+  try {
+    gateway.script("Seed order filed.", "Ledger filed.", { content: { tool: "switch_model" }, usage: { input: 30_000 } }, "Done.");
+    expect((await gateway.send("local", SEED, { clientSendId: "seed" })).status).toBe(202);
+    expect((await gateway.send("local", LEDGER, { clientSendId: "ledger" })).status).toBe(202);
+    expect((await gateway.send("local", "Change the model.", { clientSendId: "change" })).status).toBe(202);
+    expect(gateway.requests).toHaveLength(4);
+    expect(JSON.stringify(gateway.requests[3]?.messages)).toContain(SEED);
+    expect(JSON.stringify(gateway.requests[3]?.messages)).not.toContain("Answer the latest request");
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it.each([
+  { contextWindow: 1_000_000, maxTokens: 128_000, below: [150_500, 249_000], above: 250_100 },
+  { contextWindow: 262_144, maxTokens: 64_000, below: [149_000], above: 150_100 },
+])("refreshes a $contextWindow-token chat only above its limit", async ({ contextWindow, maxTokens, below, above }) => {
+  const gateway = await startDurableTestGateway({ fauxLimits: { contextWindow, maxTokens } });
+  try {
+    gateway.script(
+      "Seed order filed.",
+      ...[...below, above].map((input) => ({ content: "Noted.", usage: { input } })),
+      "Still here.",
+    );
+    const turns = [SEED, LEDGER, ...below.map((_, index) => "Check the ledger " + index), "Check it again."];
+    for (const [index, text] of turns.entries()) {
+      expect((await gateway.send("local", text, { clientSendId: "turn-" + index })).status).toBe(202);
+    }
+    expect(gateway.requests).toHaveLength(turns.length);
+    for (const request of gateway.requests.slice(0, -1)) expect(JSON.stringify(request.messages)).not.toContain("Answer the latest request");
+    const refreshed = JSON.stringify(gateway.requests.at(-1)?.messages);
+    expect(refreshed).toContain("Answer the latest request");
+    expect(refreshed).not.toContain("seed ".repeat(400));
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("refreshes before a smaller fallback answers a context above the fallback's limit", async () => {
+  const gateway = await startDurableTestGateway({
+    fauxLimits: { contextWindow: 1_000_000, maxTokens: 128_000, alternateContextWindow: 200_000 },
+    extraYaml: "retryMaxAttempts: 1\nfallback_model: { provider: faux, model: fixture-alternate }",
+  });
+  try {
+    gateway.script(
+      "Seed order filed.",
+      { content: "Ledger filed.", usage: { input: 160_000 } },
+      { content: { errorMessage: "429 Too Many Requests" }, usage: { input: 0 } },
+      { content: (model) => `The ${model} model answered.`, usage: { input: 300 } },
+    );
+    for (const [index, text] of [SEED, LEDGER, "Confirm the ledger."].entries()) {
+      expect((await gateway.send("local", text, { clientSendId: "turn-" + index })).status).toBe(202);
+    }
+    expect((await gateway.history("local")).messages.at(-1)).toMatchObject({ content: "The fixture-alternate model answered." });
+    expect(gateway.requests).toHaveLength(4);
+    expect(JSON.stringify(gateway.requests[2]?.messages)).toContain("seed ".repeat(400));
+    expect(JSON.stringify(gateway.requests[3]?.messages)).toContain("Answer the latest request");
+    expect(JSON.stringify(gateway.requests[3]?.messages)).not.toContain("seed ".repeat(400));
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

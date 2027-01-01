@@ -38,8 +38,8 @@ import { appendAttachmentContext, buildDocumentAttachmentContext, getAttachmentF
 import { createDurableModels, type DurableModelsFactory } from "./models.js";
 import { IMAGE_DIMENSIONS_REJECTION } from "../provider-bad-request.js";
 import { runtimeFailureMessage } from "./runtime-failure.js";
-import { preventRuntimeReplay, type RuntimeLiveTools } from "./runtime.js";
-import { COMPACTION_MEMORY_CHARS, compactionInputCeiling, INPUT_CEILING_TOKENS, createMainCompactionSettings, keptLoadedTools, summarizeCompaction } from "./compaction.js";
+import { cliSessionCeiling, preventRuntimeReplay, RuntimeDoc, type RuntimeLiveTools } from "./runtime.js";
+import { COMPACTION_MEMORY_CHARS, compactionInputCeiling, createMainCompactionSettings, keptLoadedTools, summarizeCompaction } from "./compaction.js";
 
 import { DurableAttachmentError, ThreadError, type DurableWebInput, type WebSender } from "./contract.js";
 import type { GatewayExtensionContext } from "../extensions/context.js";
@@ -259,6 +259,9 @@ export type AgentCallerContext = Pick<AskToolInput, "owner" | "userName" | "call
 export type LoopThread = { id: string; title: string; hidden?: true };
 
 export type LoopMemory = { key: string; roomId?: string; teamParent?: string; name?: string; topics: readonly Topic[]; closed: readonly ClosedTopic[] };
+
+/** The size of the text that opens a new CLI session, in characters. */
+const SEED_MAX_CHARS = 150_000;
 
 export class DurableHost {
   readonly deliveries: DeliveryQueue;
@@ -573,7 +576,7 @@ export class DurableHost {
         settings() {
           const current = getAgent(agent.id) ?? agent;
           return {
-            compaction: isPiSdk(current.sdk) ? compactionSettings(current) : { enabled: false },
+            compaction: isPiSdk(current.sdk) ? compactionSettings : { enabled: false },
             steeringMode: "all", followUpMode: "all",
             ...(options.runtimeTraceFixture && { progress: { partialIntervalMs: options.runtimeTraceFixture.partialIntervalMs } }),
             ...(current.sandbox?.env?.PI_CACHE_RETENTION === "long" && { stream: { cacheRetention: "long" } }),
@@ -618,7 +621,7 @@ export class DurableHost {
     const memoryText = memory && renderMemory(memory, COMPACTION_MEMORY_CHARS);
     const { text, indexed } = buildHandoff({
       transcript, memory: memoryText ? { text: memoryText } : undefined, templates: await readToolLabels(),
-      maxChars: INPUT_CEILING_TOKENS,
+      maxChars: SEED_MAX_CHARS,
       // Only where session_history can open every indexed id: a room-backed private thread reads the room log, not its own feed.
       olderIndex: this.rooms?.opens(id) || this.rooms?.sessionRef(id) === undefined,
     });
@@ -3521,8 +3524,6 @@ export class DurableHost {
     const messages = new Map(feedItems(projection?.records.map(subagentReportAsUser) ?? []).filter(isFeedMessage).map((row) => [row.id, row]));
     const { topics, plan } = stored ?? emptyMemory();
     const agent = getAgent(this.agent.id);
-    const ref = agent && primaryModel(agent);
-    const model = ref?.provider && this.models.getModel(ref.provider, ref.modelId);
     return {
       topics: topics.map(({ refs: ids, createdAt: _createdAt, updatedAt: storedUpdatedAt, fullNote, ...topic }) => {
         const refs = ids.flatMap((id) => {
@@ -3544,11 +3545,19 @@ export class DurableHost {
         };
       }),
       plan,
-      gauge: {
-        inputTokens: projection?.contextUsage.inputTokens ?? 0,
-        ceilingTokens: model ? compactionInputCeiling(model.contextWindow, model.maxTokens) : null,
-      },
+      gauge: await this.memoryGauge(agent, main, projection?.contextUsage.inputTokens ?? 0),
     };
+  }
+
+  /** The size of Main against the limit that applies to it. A CLI agent has the limit and size of its CLI session. */
+  private async memoryGauge(agent: AgentConfig | undefined, main: Conversation | undefined, inputTokens: number): Promise<AgentMemory["gauge"]> {
+    if (agent && !isPiSdk(agent.sdk)) {
+      const session = main && (await this.harness.snapshot(RuntimeDoc, main.id, context))?.session;
+      return { inputTokens: session?.tokens ?? 0, ceilingTokens: cliSessionCeiling(session, agent.model.model) };
+    }
+    const ref = agent && primaryModel(agent);
+    const model = ref?.provider && this.models.getModel(ref.provider, ref.modelId);
+    return { inputTokens, ceilingTokens: model ? compactionInputCeiling(model.contextWindow, model.maxTokens) : null };
   }
 
   async dropMemoryTopic(owner: string, id: string, title: string) {

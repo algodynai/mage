@@ -17,11 +17,12 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type AgentConversationSource, type RoomRunTrace, type Schedule,
-  DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentContextDetails, type AgentMemory, type FeedItem, type FeedTrigger, type FeedWindow, type FileAttachment, type FullHistoryMessage,
+  DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type GatewayConfig, type AgentContextDetails, type AgentMemory, type FeedItem, type FeedTrigger, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
   type InTurnMode, type ExtensionInput, type ExtensionInputResult, type PrivateThreadOptions, type PrivateThreadHistory, type PrivateThreadHistoryOptions, type SubagentReportInput, type SubagentReportResult, type FeedHit,
   type ChatAnswer,
 } from "@mage/shared";
+import { drawingText } from "@mage/shared/ui-drawing";
 import { visualSource } from "@mage/shared/ui-fence";
 import { marked } from "marked";
 import { getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
@@ -2763,6 +2764,19 @@ export class DurableHost {
     return inLane(this.conversationMutations, id, operation);
   }
 
+  /**
+   * Whether this conversation gets the drawing text. The kind of the conversation decides, never the single turn:
+   * the prompt stays the same between turns.
+   */
+  private drawingTextFor(id: ConversationId, agent: AgentConfig, config: GatewayConfig) {
+    const openLoopsJob = this.childKinds.get(id) === "job" &&
+      this.runtime.isEnabled("openLoops", config) && agent.extensions?.openLoops?.enabled !== false;
+    // Main and private threads. A room thread that a channel opens is in the thread list too.
+    const personal = this.rooms?.mayRun(id) === undefined &&
+      (this.mainIds.has(id) || (this.threadIds.has(id) && !this.sharedScopes.has(id)));
+    return personal || openLoopsJob ? drawingText : undefined;
+  }
+
   private async configureFor(id: ConversationId, storedRoomInstructions?: string | null) {
     const { agent, config, principal, roomProject, shared } = await this.tools.authority(id);
     if (agent.modelRouting?.enabled && !routingWarnings.has(agent.id)) {
@@ -2780,7 +2794,7 @@ export class DurableHost {
       const contributions = await durablePromptContributions(agent, config, principal, this.runtime, shared);
       const prompt = await buildRuntimeSystemPrompt(agent, workspaceDir, displayName, undefined, firstRun, platformName(config.branding), {
         contributions, runtimePath: principal.conversationFiles.runtimePath,
-      });
+      }, this.drawingTextFor(id, agent, config));
       const primary = { provider: agent.sdk, modelId: agent.model.model };
       const change: AgentChange = {
         model: primary,
@@ -2806,7 +2820,7 @@ export class DurableHost {
         ...(agent.codemode ? [this.codemode] : []),
         ...(agent.toolDeferral?.enabled !== false ? [toolSearch] : []),
       ],
-      instructions: storedRoomInstructions ?? await durableInstructions(agent, config, principal, this.runtime, shared, summary, room, agentsBlock),
+      instructions: storedRoomInstructions ?? await durableInstructions(agent, config, principal, this.runtime, shared, summary, room, agentsBlock, this.drawingTextFor(id, agent, config)),
     };
     const fallback = agent.fallback_model;
     return {

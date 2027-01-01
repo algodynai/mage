@@ -1452,3 +1452,56 @@ it("rechecks DM ownership after recovering a close before admitting a reply", as
     await gateway.close();
   }
 }, 10_000);
+
+it("gives a paired Slack DM plain text for a reply with a page", async () => {
+  const posts: string[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const fields = new URLSearchParams(Buffer.concat(chunks).toString());
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/chat.postMessage") posts.push(fields.get("text") ?? "");
+    res.end(JSON.stringify(req.url === "/users.info" ? { ok: true, user: { name: "Morgan" } }
+      : req.url === "/conversations.info" ? { ok: true, channel: { id: "D-orchard", is_im: true, user: "U-gardener" } }
+      : { ok: true, ts: "321.654" }));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const gateway = await startDurableTestGateway({
+    async startChannels(ctx) {
+      const { createSlackBot } = await import("@mage/extension-slack");
+      const registry = await import("../../../../packages/extensions/slack/src/bot-registry.js");
+      const { createSlackDeliverySink } = await import("../../../../packages/extensions/slack/src/agent-tools.js");
+      const { setSlackContext, clearSlackContext } = await import("../../../../packages/extensions/slack/src/context.js");
+      setSlackContext(ctx);
+      slackApps.length = 0;
+      const bot = createSlackBot(ctx.getAgents(), {
+        token: "xoxb-garden-fixture", appToken: "xapp-garden-fixture", dm: { agent: "pilot", allowFrom: ["U-gardener"] },
+      })!;
+      slackApps[0]!.client.slackApiUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+      slackApps[0]!.client.auth.test.mockResolvedValue({ user_id: "U-bot", team_id: "T-garden" });
+      await bot.start();
+      registry.registerComponentBot(bot);
+      ctx.registerChannelOwnerResolver!("slack", registry.resolveSlackDmOwner);
+      ctx.registerDeliverySink("slack", createSlackDeliverySink(ctx));
+      return async () => { await bot.stop(); registry.clearActiveBots(); clearSlackContext(); };
+    },
+  });
+  try {
+    gateway.script([
+      "Which day do we move the party to?", "", "```openui-lang",
+      "root = Stack([why, go])", 'why = Text("Tuesday leaves time to fix problems.")',
+      'go = Button("Move the party", @ToAssistant("Move it to Tuesday."))', "```",
+    ].join("\n"));
+    await getMessageHandler(slackApps[0]!)({
+      message: { ts: "1.0", text: "Plan the party.", channel: "D-orchard", user: "U-gardener", channel_type: "im" },
+      body: { team_id: "T-garden", event_id: "Ev-party" }, client: slackApps[0]!.client,
+    });
+    await vi.waitFor(() => expect(posts).toHaveLength(1), { timeout: 10_000 });
+    expect(posts[0]).toContain("Which day do we move the party to?");
+    expect(posts[0]).toContain("Tuesday leaves time to fix problems.");
+    expect(posts[0]).not.toMatch(/openui-lang|root = |@ToAssistant/);
+  } finally {
+    await gateway.close();
+    server.close();
+  }
+}, 20_000);

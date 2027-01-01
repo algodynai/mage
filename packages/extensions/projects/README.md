@@ -124,6 +124,10 @@ The `status` in a result is the shown state:
 
 A task with a worker also has `worker`: `runId`, `label`, `status`, `startedAt`, `finishedAt`, `progress` and `error`. A run that no longer exists gives no `worker`. A person who cannot choose a folder gets no text of a task or a worker that names a server path, also not in Open loops.
 
+### Pages
+
+The Lead is told how to draw a decision page in the project chat (see [Drawn blocks](../../../docs/web-ui.md#drawn-blocks)). The text of `project_task` holds no block, so a project question in Open loops is text.
+
 ### Questions in Open loops
 
 A task with `needs_you` puts one question in the Open loops of the person. A reply there goes to the thread of the project. A second update of the task changes the same item. A call with `needs_you` or a new `question` asks again, also after **Mark handled**. `remove`, another status and an archive take the question away, and no **Undo** brings it back. An archived project asks nothing. An unarchive does not ask again. A change of the title, note or PR link updates the context of a question that waits.

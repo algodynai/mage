@@ -129,6 +129,15 @@ export function Composer(props: {
     onSend={props.onSend} />;
 }
 
+/** The last link of an open waiting loop. */
+export function MarkUnread(props: { state: State; id: string; onClick: () => void }) {
+  return <Show when={props.state.markable(props.id)}>
+    <button type="button" class="open-loops-link" disabled={impersonationStatus()?.active} onClick={() => props.onClick()}>
+      <span class="open-loops-point" aria-hidden="true" />Mark as unread
+    </button>
+  </Show>;
+}
+
 /** The link to the chat, thread, room or source. `children` come after them. */
 export function Links(props: { item: OpenLoop; children?: JSX.Element }) {
   return <div class="open-loops-links">

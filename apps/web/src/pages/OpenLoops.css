@@ -36,7 +36,7 @@
 .open-loops-avatar { display: inline-grid; flex: none; place-items: center; width: var(--size); height: var(--size); overflow: hidden; border-radius: var(--r-full); background: var(--hover); font-size: calc(var(--size) * 0.6); }
 .open-loops-avatar img { width: 100%; height: 100%; object-fit: cover; }
 
-.open-loops-entry { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 8px; align-items: start; padding-left: 4px; border-radius: var(--r-lg); }
+.open-loops-entry { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 8px; align-items: start; padding-left: 4px; border-radius: var(--r-lg); }
 .open-loops-entry:hover { background: var(--hover); }
 .open-loops-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 8px; align-items: start; min-width: 0; padding: 10px 12px 10px 0; border: 0; border-radius: var(--r-lg); background: none; text-align: start; }
 .open-loops .open-loops-circle { display: grid; place-items: center; width: 32px; height: 40px; margin-top: 4px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-muted); }
@@ -65,6 +65,18 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
 /* The head of an open memory row keeps its question. */
 .open-loops-item.open .open-loops-row .open-loops-say { -webkit-line-clamp: 6; }
 .open-loops-when.open-loops-due, .open-loops-entry:hover .open-loops-due { color: var(--accent-ink); font-weight: 600; }
+.open-loops-say, .open-loops-when { transition: color var(--dur-3); }
+/* A read loop: regular weight, muted, no dot. */
+section[aria-labelledby="open-loops-waiting"] .open-loops-item.read .open-loops-row .open-loops-say { color: var(--ink-muted); font-weight: 400; }
+.open-loops-item.read .open-loops-when.open-loops-due, .open-loops-item.read .open-loops-entry:hover .open-loops-due { color: var(--ink-muted); font-weight: 400; }
+/* The dot sits under the time, at the far side from the close circle. It is also the button. */
+.open-loops .open-loops-mark { position: absolute; top: 28px; right: 2px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-md); background: none; }
+.open-loops-mark i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); transition: transform var(--dur-3) var(--ease), background var(--dur-2), opacity var(--dur-2); }
+.open-loops .open-loops-mark:hover:not(:disabled) { background: var(--selected); }
+.open-loops-item.read .open-loops-mark i { background: color-mix(in srgb, var(--ink) 38%, transparent); opacity: 0; transform: scale(.4); }
+.open-loops-item.read .open-loops-entry:hover .open-loops-mark i, .open-loops-item.read .open-loops-mark:focus-visible i { opacity: 1; transform: none; }
+.open-loops-point { display: grid; place-items: center; width: 14px; height: 14px; }
+.open-loops-point::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .open-loops .open-loops-more { display: inline-flex; align-items: center; height: 32px; margin: 4px 0 0 32px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-muted); font: 500 13px/18px var(--font); }
 .open-loops .open-loops-more:hover { background: var(--hover); color: var(--ink); }
 
@@ -186,6 +198,9 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-row .open-loops-say { 
   .open-loops-what { padding-left: 6px; }
   .open-loops-when { padding-left: 8px; }
   .open-loops .open-loops-circle { width: 44px; height: 48px; margin-top: 0; }
+  /* A 44px touch area, with the dot still under the time. */
+  .open-loops .open-loops-mark { top: 22px; right: 0; width: 44px; height: 44px; justify-items: end; padding-right: 12px; }
+  .open-loops .open-loops-mark:hover:not(:disabled) { background: none; }
   .open-loops-detail { padding-left: 86px; }
   /* At the top, as in the mockup: a thumb does not cover it. */
   .open-loops-message { top: 60px; bottom: auto; }

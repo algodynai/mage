@@ -65,7 +65,8 @@ The folder picker of the form and of the Projects settings reads the folders of 
 
 The [Open loops page](web-ui.md#open-loops) shows the items of each linked gateway. You can reply to an item,
 close it, undo that, reopen what its agents closed, give it to an agent of another gateway and start a task with a linked agent
-([API](api.md#linked-gateways)). The rail dot also shows when only a linked item waits. The linked gateway shows only what the account of your link can see there.
+([API](api.md#linked-gateways)). The rail dot also shows when only a linked item is unread. A linked gateway keeps the [read state](web-ui.md#read-and-unread-loops) of its loops.
+An older linked gateway has no read state: its waiting loops stay unread and keep the rail dot on, and a click on a dot asks you to update it. The linked gateway shows only what the account of your link can see there.
 The list read sends nothing of this computer to it. A redirect or a new task sends your text to the gateway of
 the agent that you pick, and a redirect also sends the quote and its link. A reply that you read here in the chat of a linked agent is read there too.
 The linked gateway needs a version with Open loops. A key that the linked gateway refuses counts as no answer.

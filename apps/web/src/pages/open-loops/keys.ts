@@ -7,6 +7,7 @@ type Actions = {
   press(item: OpenLoop, row: HTMLButtonElement): void;
   close(item: OpenLoop, page: HTMLElement): void;
   newTask(): void;
+  toggleRead(id: string, page: HTMLElement): void;
   /** Closes the New task box when the focus is in it. False when it is not. */
   cancelTask(): boolean;
 };
@@ -19,7 +20,7 @@ const overlays = () => [...document.querySelectorAll('dialog[open], [role="dialo
 /** The full-screen item of a phone is a dialog of this page: Undo stays on in it, the other keys do not. */
 const fullItem = (element: Element) => element.matches(".open-loops-full");
 
-/** J and K move over the visible rows, E closes, N starts a task, Escape collapses, Command or Control Z undoes. */
+/** J and K move over the visible rows, E closes, U switches read and unread, N starts a task, Escape collapses, Command or Control Z undoes. */
 export function createKeys(state: State, actions: Actions) {
   const onKey = (event: KeyboardEvent) => {
     const page = document.querySelector<HTMLElement>(".open-loops");
@@ -46,6 +47,11 @@ export function createKeys(state: State, actions: Actions) {
       if (!item || event.repeat) return;
       event.preventDefault();
       actions.close(item, page);
+    } else if (key === "u") {
+      const id = focused?.dataset.id;
+      if (!id || event.repeat || state.unread(id) === undefined) return;
+      event.preventDefault();
+      actions.toggleRead(id, page);
     } else if (key === "n") {
       event.preventDefault();
       actions.newTask();

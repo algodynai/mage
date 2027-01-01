@@ -13,7 +13,7 @@ import { createAgents } from "./open-loops/agents";
 import { createNewTask } from "./open-loops/new-task";
 import { Message } from "./open-loops/Message";
 import { ReplyBox } from "./open-loops/ReplyBox";
-import { Avatar, Composer, count, Exchange, Links, Place, span, DropForm } from "./open-loops/parts";
+import { Avatar, Composer, count, Exchange, Links, MarkUnread, Place, span, DropForm } from "./open-loops/parts";
 import { FullItem } from "./open-loops/FullItem";
 import { AwayNote } from "./open-loops/AwayNote";
 import { useIsPhone } from "../lib/viewport";
@@ -62,16 +62,18 @@ function dueWords(due: string, now: number) {
 }
 
 /** The header line when the gateway checks for questions. */
-function waitingSentence(items: OpenLoop[], now: number) {
+function waitingSentence(items: OpenLoop[], unread: number, now: number) {
   if (!items.length) return "No agent is waiting for you.";
-  const lead = `${count(items.length, "item")} ${items.length === 1 ? "waits" : "wait"} for your answer`;
+  const all = unread === items.length;
+  const lead = `${count(items.length, "item")} ${items.length === 1 ? "waits" : "wait"} for your answer`
+    + (all ? "" : unread ? `, ${unread} unread` : ", nothing unread");
   const dues = items.flatMap((item) => item.due ?? []).sort();
   if (dues.length) {
     const first = dues.filter((due) => due === dues[0]).length;
     return `${lead}. ${first} ${first === 1 ? "is" : "are"} due ${dueWords(dues[0]!, now)}.`;
   }
   const dates = items.flatMap((item) => item.at ?? []);
-  const wait = dates.length ? span(Math.min(...dates), now) : undefined;
+  const wait = all && dates.length ? span(Math.min(...dates), now) : undefined;
   return wait ? `${lead}, the oldest for ${wait}.` : lead + ".";
 }
 
@@ -152,6 +154,7 @@ function Page() {
     press: (item, button) => press(state, item, button),
     close: (item, page) => void close(state, item, page),
     newTask: openTask,
+    toggleRead: (id, page) => toggleRead(state, id, page),
     cancelTask: () => {
       if (!document.activeElement?.closest(".open-loops-new")) return false;
       cancelTask();
@@ -163,7 +166,8 @@ function Page() {
     if (!state.complete()) return "Reading your agents’ chats";
     // Posted questions wait also without question detection.
     if (state.questionCheck() || state.waitingIds().length) {
-      return waitingSentence(state.waitingIds().map((id) => state.item(id)!), state.now());
+      const ids = state.waitingIds();
+      return waitingSentence(ids.map((id) => state.item(id)!), ids.filter(state.unread).length, state.now());
     }
     const replies = state.replyIds().length;
     return replies ? `${replies} new ${replies === 1 ? "reply" : "replies"}.` : "No new replies.";
@@ -186,7 +190,8 @@ function Page() {
       <Show when={full()} fallback={message()}>
         <FullItem state={state} agents={agents} message={message()} onBack={() => goBack(state, page)}
           onClose={(item) => void close(state, item, page)}
-          onSend={(item) => void reply(state, item, page)} />
+          onSend={(item) => void reply(state, item, page)}
+          onUnread={(item) => toggleRead(state, item.id, page)} />
       </Show>
       <div class="open-loops-column">
         <header class="open-loops-head">
@@ -231,6 +236,7 @@ function Page() {
           <p class="open-loops-keys">
             <span><kbd>J</kbd><kbd>K</kbd>Move</span>
             <span><kbd>↵</kbd>Open</span>
+            <span><kbd>U</kbd>Read or unread</span>
             <span><kbd>E</kbd>Close</span>
             <span><kbd>N</kbd>New task</span>
           </p>
@@ -257,6 +263,8 @@ function Detail(props: { state: State; agents: Agents; item: OpenLoop }) {
         onClick={(event) => void close(props.state, props.item, event.currentTarget.closest<HTMLElement>(".open-loops")!)}>
         <Icon name="check" size={14} aria-hidden="true" />{props.state.closeWord(props.item)}
       </button>
+      <MarkUnread state={props.state} id={props.item.id}
+        onClick={() => toggleRead(props.state, props.item.id, page())} />
     </Links>
   </div>;
 }
@@ -307,6 +315,16 @@ function goBack(state: State, page: HTMLElement) {
   // A row below "Show more": the button that shows it.
   else page.querySelector<HTMLButtonElement>(".open-loops-more")?.focus({ preventScroll: true });
 }
+
+/** Switches read and unread. An open loop folds first, and its row gets the focus. */
+const toggleRead = (state: State, id: string, page: HTMLElement) => state.toggleRead(id, () => {
+  goBack(state, page);
+  const row = () => entry(page, id)?.querySelector<HTMLButtonElement>(".open-loops-row");
+  // A row below "Show more" comes into view first.
+  if (!row()) page.querySelector<HTMLButtonElement>(".open-loops-more")?.click();
+  row()?.focus({ preventScroll: true });
+  row()?.scrollIntoView?.({ block: "nearest" });
+});
 
 const entry = (page: Element, id: string) =>
   [...page.querySelectorAll<HTMLElement>(".open-loops-item")].find((item) => item.dataset.id === id);
@@ -398,9 +416,19 @@ function Row(props: { state: State; agents: Agents; section: Section; id: string
       // An open row shows the reason of a failed send above its box.
       return !expanded() && props.state.failedSend(props.id) ? "Not sent" : undefined;
     };
+    const unread = () => props.section === "waiting" ? props.state.unread(props.id) : undefined;
+    // No dot on the head of an open row or on a row that leaves. Touch has no hover: no dot on a read row.
+    const dot = () => !expanded() && !going() && unread() !== undefined && !(isPhone() && !unread());
+    const markName = () => unread() ? "Mark as read" : "Mark as unread";
+    const mark = (button: HTMLButtonElement) => {
+      const row = button.parentElement!.querySelector<HTMLButtonElement>(".open-loops-row")!;
+      props.state.toggleRead(props.id, () => {});
+      // On a phone, the dot of a read row goes with its focus.
+      if (!button.isConnected) row.focus();
+    };
     collapse(() => element, () => going()?.phase === "collapse" && !props.state.collapses(props.section));
     return <li ref={element} class="open-loops-item" data-id={props.id}
-      classList={{ open: expanded() }}>
+      classList={{ open: expanded(), read: unread() === false }}>
       <div class="open-loops-entry" classList={{ done: !!going() && going()!.phase !== "held" }}>
       <button type="button" class="open-loops-circle" title={props.state.closeWord(item())}
         aria-label={`${props.state.closeWord(item())}: ${item().text}`}
@@ -424,7 +452,12 @@ function Row(props: { state: State; agents: Agents; section: Section; id: string
             {when() || <span class="open-loops-sr">no date</span>}
           </span>
         </Show>
+        <Show when={unread() && !going()}><span class="open-loops-sr">Unread</span></Show>
       </button>
+      <Show when={dot()}>
+        <button type="button" class="open-loops-mark" title={`${markName()} (U)`} aria-label={`${markName()}: ${item().text}`}
+          disabled={impersonationStatus()?.active} onClick={(event) => mark(event.currentTarget)}><i /></button>
+      </Show>
       </div>
       <Show when={expanded()}><Detail state={props.state} agents={props.agents} item={item()} /></Show>
     </li>;
@@ -449,7 +482,7 @@ function Waiting(props: { state: State; agents: Agents }) {
     <section ref={section} aria-labelledby="open-loops-waiting">
       <div class="open-loops-section-head">
         <h2 id="open-loops-waiting">Waiting for you <span>{ids().length}</span></h2>
-        <p>{hasDue() ? "Due first, then longest wait" : "Longest wait first"}</p>
+        <p>{props.state.unreadFirst() ? "Unread first" : hasDue() ? "Due first, then longest wait" : "Longest wait first"}</p>
       </div>
       <ul>
         <For each={shown()}>{(id) => <Row state={props.state} agents={props.agents} section="waiting" id={id} />}</For>

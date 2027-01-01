@@ -3,7 +3,7 @@ import type { OpenLoop } from "../../api/open-loops";
 import { Icon } from "../../components/ui/Icon";
 import type { createAgents } from "./agents";
 import type { createOpenLoops } from "./list-state";
-import { Avatar, Composer, Exchange, Links, Place, span, stored } from "./parts";
+import { Avatar, Composer, Exchange, Links, MarkUnread, Place, span, stored } from "./parts";
 
 /**
  * The open item at phone width, over the whole screen. It is a modal dialog, so all below it takes no input.
@@ -17,6 +17,7 @@ export function FullItem(props: {
   onBack: () => void;
   onClose: (item: OpenLoop) => void;
   onSend: (item: OpenLoop) => void;
+  onUnread: (item: OpenLoop) => void;
 }) {
   let dialog!: HTMLDialogElement;
   let backButton!: HTMLButtonElement;
@@ -120,7 +121,9 @@ export function FullItem(props: {
       <Show when={item().type === "loop"}><h2>{item().text}</h2></Show>
       {/* A new item gets a new exchange, so no text of the last one stays. */}
       <Show when={item().id} keyed>{(_id) => <Exchange state={props.state} item={item()} />}</Show>
-      <Links item={item()} />
+      <Links item={item()}>
+        <MarkUnread state={props.state} id={item().id} onClick={() => props.onUnread(item())} />
+      </Links>
     </div>
     <div class="open-loops-dock">
       {props.message}

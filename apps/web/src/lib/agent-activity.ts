@@ -73,7 +73,7 @@ export function noteRoomRead(roomId: string, threadId?: string) {
 }
 export const activityAgentIds = () => Object.keys(snapshot());
 const [hasWaitingQuestion, setWaitingQuestion] = createSignal(false);
-/** An agent question waits for the viewer. */
+/** A loop that waits for the viewer is unread. */
 export { hasWaitingQuestion };
 const [finishedAgentTurns, setFinishedAgentTurns] = createSignal<string[]>([]);
 type Exit = { closing: boolean; thread?: string };

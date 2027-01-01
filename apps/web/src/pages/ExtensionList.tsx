@@ -9,7 +9,7 @@ import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { ThreadWorking } from "../components/chat/ThreadWorking";
 import { ItemTitle } from "../components/ItemTitle";
 import { PageToolbar } from "../components/PageToolbar";
-import type { IconName } from "../components/ui/Icon";
+import { Icon, iconName, type IconName } from "../components/ui/Icon";
 import { agentsKey } from "../lib/agent-list";
 import { createCachedRead } from "../lib/cached-read";
 import { extensionItemHref, extensionMissedRead, listedItems, type ExtensionItem } from "../lib/extension-items";
@@ -53,6 +53,18 @@ export function ExtensionList(props: { extension: string; type: string; title: s
     return <><Show when={done}><p>{done}</p></Show><Show when={state}><p>{state}</p></Show></>;
   };
 
+  /** The first label and the number of the others. The tooltip and the name have all of them. */
+  const pill = (pills: NonNullable<ExtensionItem["pills"]>) => {
+    const all = () => pills.map(({ text }) => text).join(", ");
+    return (
+      <span class="item-list-pill" role="img" aria-label={all()} title={all()}>
+        <Icon name={iconName(pills[0]!.icon)} size={14} aria-hidden="true" />
+        <span class="item-list-pill-text">{pills[0]!.text}</span>
+        <Show when={pills.length > 1}><span class="item-list-pill-more">+{pills.length - 1}</span></Show>
+      </span>
+    );
+  };
+
   const row = (key: string) => {
     const found = () => rows().find(({ item }) => item.key === key)!;
     const item = () => found().item;
@@ -79,6 +91,7 @@ export function ExtensionList(props: { extension: string; type: string; title: s
             </>}</Show>
           </span>
           <div class="item-list-progress">{progress(item())}</div>
+          <Show when={item().pills?.length ? item().pills : undefined} keyed>{pill}</Show>
         </A>
       </li>
     );

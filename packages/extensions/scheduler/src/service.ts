@@ -256,6 +256,11 @@ export function clearSchedulerContext(): void {
   instance = null;
 }
 
+/** A job with a handoff shows in the sidebar of its owner. Without an owner, everyone reads again. */
+function noteHandoffChange(job: ScheduleJob): void {
+  if (job.handoff) getSchedulerContext().notifySidebarChanged?.(job.ownerUserId);
+}
+
 export class SchedulerService {
   private store: ScheduleStore = { version: 1, jobs: [] };
   private jobStore: PerAgentScheduleStore;
@@ -344,7 +349,8 @@ export class SchedulerService {
     const on = isSwitchedOn(ctx);
     // A one-shot job whose time passed while the scheduler was off must not fire now.
     // A failure here keeps the scheduler off.
-    if (on && this.on === false) {
+    const switchedOn = on && this.on === false;
+    if (switchedOn) {
       await turnOffPastOneShots(ctx, "the scheduler was turned on");
       this.skipOneShotsBefore = await applyFirstStartRule(ctx);
     }
@@ -361,6 +367,12 @@ export class SchedulerService {
     this.loaded = true;
     this.recomputeNextRuns();
     this.armTimer();
+    // A one-time job that passed while the scheduler was off is over now.
+    if (switchedOn) {
+      for (const job of loaded.jobs) {
+        if (job.schedule.runAt !== undefined && !job.enabled) noteHandoffChange(job);
+      }
+    }
   }
 
   async list(agentId?: string): Promise<ScheduleJob[]> {
@@ -499,12 +511,14 @@ export class SchedulerService {
 
     await this.saveAgent(agentId);
     this.armTimer();
+    noteHandoffChange(job);
 
     return job;
   }
 
   async remove(agentId: string, id: string): Promise<{ removed: boolean }> {
     await this.load();
+    const job = this.findJob(agentId, id);
     const before = this.store.jobs.length;
     this.store.jobs = this.store.jobs.filter(
       (job) => !(job.agentId === agentId && job.id === id)
@@ -513,6 +527,7 @@ export class SchedulerService {
     if (removed) {
       await this.saveAgent(agentId);
       this.armTimer();
+      noteHandoffChange(job!);
     }
     return { removed };
   }
@@ -808,7 +823,19 @@ export class SchedulerService {
     return `${job.agentId}/${job.id}`;
   }
 
+  /** A one-time job is over after each run, also after a refused one. Then the pill of its project leaves. */
   private async executeJob(
+    job: JobWithState,
+    detached?: DetachedRun,
+    scheduledFiredAtMs?: number
+  ): Promise<SchedulerRunResult> {
+    const once = job.schedule.runAt !== undefined;
+    const result = await this.runJob(job, detached, scheduledFiredAtMs);
+    if (once) noteHandoffChange(this.findJob(job.agentId, job.id) ?? job);
+    return result;
+  }
+
+  private async runJob(
     job: JobWithState,
     detached?: DetachedRun,
     scheduledFiredAtMs?: number

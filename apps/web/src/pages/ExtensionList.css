@@ -17,11 +17,11 @@
 
 .item-list-empty { margin: 0; color: var(--ink-muted); font-size: 14px; line-height: 20px; }
 
-/* The last column stays empty. */
+/* The last column has the pill of an item that gives one. */
 .item-list-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 130px 160px 128px;
-  grid-template-areas: "main lead progress .";
+  grid-template-areas: "main lead progress pill";
   column-gap: 16px;
   align-items: center;
   padding: 12px 0 13px;
@@ -58,9 +58,31 @@
 .item-list-progress p { display: flex; align-items: center; gap: 6px; }
 .item-list-progress p + p { color: var(--ink-muted); }
 
-/* A narrow desktop window has no room for the empty column. */
+.item-list-pill {
+  grid-area: pill;
+  display: inline-flex;
+  justify-self: end;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--hover) 60%, var(--surface));
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.item-list-row:hover .item-list-pill { background: var(--surface); }
+.item-list-pill-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.item-list-pill-more { flex: none; }
+
+/* A narrow desktop window has no room for the last column, so the pill goes below the row. */
 @container (max-width: 720px) {
   .item-list-row { grid-template-columns: minmax(0, 1fr) 130px 160px; grid-template-areas: "main lead progress"; }
+  .item-list-pill { grid-area: auto; grid-column: 1 / -1; justify-self: start; margin-top: 10px; }
 }
 
 @container (max-width: 560px) {
@@ -71,6 +93,8 @@
     row-gap: 10px;
     padding: 14px 0;
   }
+  /* The row gap gives the space above the pill. */
+  .item-list-pill { margin-top: 0; }
   .item-list-name h3 { font-size: 16px; }
   .item-list-main p { font-size: 14px; }
   .item-list-progress { text-align: right; }

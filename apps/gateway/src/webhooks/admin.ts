@@ -17,6 +17,7 @@ import { CONFIG_DIR, loadConfig, resolveWorkspaceDir } from "../config/index.js"
 import { secretEnvName, updateAgentConfig, withAgentConfigLock } from "../extensions/agent-config-writer.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
 import { reloadAfterExtensionWrite } from "../extensions/reload.js";
+import { notifySidebarChanged } from "../extensions/sidebar.js";
 
 /**
  * One place for every webhook admin rule (REST routes and the webhooks.* agent
@@ -258,6 +259,12 @@ async function write(
   return { webhooks: webhooks as Record<string, Raw>, actor };
 }
 
+/** A webhook with a handoff shows in the sidebar of its owner. Without an owner, everyone reads again. */
+function noteHandoffChange(raw: Raw) {
+  if (!raw.handoff) return;
+  notifySidebarChanged(raw.credentialMode === "owner" && typeof raw.ownerUserId === "string" ? raw.ownerUserId : undefined);
+}
+
 function existing(parsed: Raw, name: string): Raw {
   const raw = isRecord(parsed.webhooks) && Object.hasOwn(parsed.webhooks, name) ? parsed.webhooks[name] : undefined;
   if (!isRecord(raw)) throw new WebhookAdminError(404, "Webhook not found");
@@ -395,12 +402,15 @@ async function updateWebhookNow(agent: AgentConfig, name: string, body: unknown,
     const entry = writableMap(webhooks.get(name, true));
     return applyPatch(doc, entry, parsed.webhooks as Record<string, Raw>, name, current, patch, actor);
   });
+  noteHandoffChange(webhooks[name]!);
   return settings(agent.id, name, webhooks[name]!, actor);
 }
 
 async function deleteWebhookNow(agent: AgentConfig, name: string, authorize: AuthorizeWebhookActor, handoff?: Handoff): Promise<void> {
+  let removed!: Raw;
   await write(agent, name, authorize, (doc, parsed, actor) => {
     const current = existing(parsed, name);
+    removed = current;
     requireManage(current, actor);
     // Read in the same write, so a webhook made again under this name stays.
     if (handoff && !isDeepStrictEqual(current.handoff, handoff)) throw new WebhookAdminError(404, "Webhook not found");
@@ -410,6 +420,7 @@ async function deleteWebhookNow(agent: AgentConfig, name: string, authorize: Aut
     const stale = current.signingSecret === `$env:${envName}` && !references(webhooks, envName, name);
     return { next: undefined, staleEnv: stale ? [envName] : [] };
   });
+  noteHandoffChange(removed);
   getWebhookCallStore(CONFIG_DIR)?.forgetCall(agent.id, name);
   const secrets = loadWebhookSecrets(CONFIG_DIR);
   const key = webhookSecretKey(agent.id, name);

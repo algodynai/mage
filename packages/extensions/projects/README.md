@@ -158,6 +158,8 @@ A project with a question that waits keeps the dot until the question has its an
 
 Each person who can use Projects has one sidebar entry, **Projects**, also without a project. It is the [list item](../../../docs/extensions.md#a-list-item) `/items/projects/list/all`: a page of Mage with all projects of all gateways. See [Page of a list](../../../docs/web-ui.md#page-of-a-list). Do not change the IDs `list` and `all`, because each saved sidebar order has them.
 
+At the end of a row, a pill shows what wakes the project: the label of its oldest [trigger](#triggers) that is on, with the icon of its kind, and "+1" for each more one. Paused, off and waiting triggers are on the board only. The page changes without a reload after a change of a trigger, and after a one-time schedule is over. A broken `triggers.json` takes away only the pill of that project.
+
 ## Board
 
 The sidebar item of a project has a panel, **Board**, and the field `question` with the first question that waits. The page is `GET /x/projects/board/<project ID>` and has the tabs **Board** and **Files**. It is read only.

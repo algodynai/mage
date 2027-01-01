@@ -77,12 +77,48 @@ async function readJson<T>(file: string, empty: T): Promise<T> {
   return saved === undefined ? empty : JSON.parse(saved) as T;
 }
 
-/** The two files of one person, beside the agent read marks. One task at a time reads and writes them. */
-function withFiles<T>(dataDir: string, userId: string | undefined, task: (files: { questions: string; replies: string }) => Promise<T>) {
+/** The files of one person, beside the agent read marks. One task at a time reads and writes them. */
+function withFiles<T>(dataDir: string, userId: string | undefined, task: (files: { questions: string; replies: string; marks: string }) => Promise<T>) {
   if (userId !== undefined && !isUserId(userId)) throw new Error("Invalid user id");
   const directory = path.dirname(getUserSessionsPath(userId, dataDir));
-  const files = { questions: path.join(directory, "agent-questions.json"), replies: path.join(directory, "agent-handled.json") };
+  const files = { questions: path.join(directory, "agent-questions.json"), replies: path.join(directory, "agent-handled.json"),
+    marks: path.join(directory, "agent-loop-marks.json") };
   return serializeByKey(writes, directory, () => task(files));
+}
+
+/** What the person saw of a waiting loop when they marked it as read. */
+export type ReadMark = { text: string; marked: number; at?: number };
+export type ReadMarks = Record<string, ReadMark>;
+
+export function readReadMarks(dataDir: string, userId?: string): Promise<ReadMarks> {
+  return withFiles(dataDir, userId, (files) => readJson(files.marks, {}));
+}
+
+/** The calendar day of a time in the time zone of this gateway, as in the question check. */
+export const calendarDay = (time: number) => new Intl.DateTimeFormat("sv-SE").format(time);
+
+/** True when the mark of a waiting item holds for what the item is now. */
+export function isRead(marks: ReadMarks, item: { id: string; text: string; at?: number; due?: string }): boolean {
+  const mark = Object.hasOwn(marks, item.id) ? marks[item.id]! : undefined;
+  // `at` of a question moves only when the agent asks again. A new note moves the date of a memory loop.
+  if (!mark || normal(mark.text) !== normal(item.text) || (item.id.startsWith("q_") && mark.at !== item.at)) return false;
+  // The due day arrived after the mark.
+  return !(item.due && calendarDay(mark.marked) < item.due && item.due <= calendarDay(Date.now()));
+}
+
+/** Stores the mark of one item, or removes it. Drops old marks of items that are not in `waiting`. */
+export function setReadMark(
+  dataDir: string, userId: string | undefined, id: string, mark: ReadMark | undefined, waiting: Set<string>,
+) {
+  return withFiles(dataDir, userId, async (files) => {
+    const marks = await readJson<ReadMarks>(files.marks, {});
+    if (mark) marks[id] = mark;
+    else delete marks[id];
+    for (const [other, { marked }] of Object.entries(marks)) {
+      if (marked < Date.now() - 30 * day && !waiting.has(other)) delete marks[other];
+    }
+    await writeJsonAtomic(files.marks, marks);
+  });
 }
 
 /** `change` returns the new list. It also gets the handled replies of the person. */

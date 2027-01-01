@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createSession, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { ChannelInput, ExtensionContext } from "@mage/shared";
 import { expect, it, vi } from "vitest";
@@ -711,3 +712,82 @@ it("lists no reply, run or quiet item for a hidden thread of an extension", asyn
     await gateway.close();
   }
 }, 40_000);
+
+const markRead = (gateway: Gateway, item: Pick<Loop, "id" | "text">, user: User = "local") =>
+  gateway.request(user, "/api/me/open-loops/read", json("PUT", { id: item.id, text: item.text, read: true }));
+const readStates = async (gateway: Gateway, user: User = "local") =>
+  (await memoryLoops(gateway, user) as (MemoryLoop & { read?: boolean })[]).filter(({ status }) => status === "waiting")
+    .map(({ text, read }) => [text, read]).sort();
+
+it("keeps my read mark on a memory loop through a note change and a restart, and for me only", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true });
+  try {
+    for (const [user, name] of [["alice", "Alice Orchard"], ["bob", "Bob Meadow"]] as const) {
+      await call(gateway, user, "/api/auth/update-user", "POST", { name });
+    }
+    const room = await createRoom(gateway, "alice");
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob") });
+    await savedInRoom(gateway, room.path, question("Both", "Alice and Bob"), "both", "alice");
+    gateway.script({ tool: "topics_update", args: { action: "save", ...question("Alice private", "user") } }, "Saved.");
+    expect((await gateway.send("alice", "Note it.", { clientSendId: "private" })).status).toBe(202);
+    const items = await vi.waitFor(async () => {
+      const items = (await memoryLoops(gateway, "alice")).filter(({ status }) => status === "waiting");
+      expect(items).toHaveLength(2);
+      return items;
+    });
+    const [mine, both] = ["Alice private?", "Both?"].map((text) => items.find((item) => item.text === text)!);
+    for (const item of [mine!, both!]) expect((await markRead(gateway, item, "alice")).status).toBe(200);
+    const unmark = { id: mine!.id, text: mine!.text, read: false };
+    expect((await gateway.request("alice", "/api/me/open-loops/read", json("PUT", unmark))).status).toBe(200);
+    expect(await readStates(gateway, "alice")).toEqual([["Alice private?", false], ["Both?", true]]);
+    expect(await waits(gateway, "alice")).toBe(true);
+    expect((await markRead(gateway, mine!, "alice")).status).toBe(200);
+    expect(await waits(gateway, "alice")).toBe(false);
+    expect(await readStates(gateway, "bob")).toEqual([["Both?", false]]);
+    expect(await waits(gateway, "bob")).toBe(true);
+    expect((await markRead(gateway, mine!, "bob")).status).toBe(404);
+    expect((await markRead(gateway, mine!, "local")).status).toBe(401);
+
+    // The keeper or an agent writes a new note: only the date of the loop changes.
+    let stored: { at: number } | undefined;
+    await offline(gateway, async (store) => {
+      await store.commit(async (tx) => {
+        const memory = await tx.doc(MemoryDoc, "user:" + gateway.accountId("alice"), null);
+        const topic = memory.topics.find(({ title }) => title === "Alice private")!;
+        topic.note = "A newer note.";
+        topic.updatedAt = mine!.at + 60_000;
+        stored = { at: topic.updatedAt };
+      }, BACKGROUND_CONTEXT);
+    });
+    const after = (await memoryLoops(gateway, "alice")).find(({ text }) => text === "Alice private?")!;
+    expect(after.at).toBe(stored!.at);
+    expect(await readStates(gateway, "alice")).toEqual([["Alice private?", true], ["Both?", true]]);
+    expect(await waits(gateway, "alice")).toBe(false);
+    expect(await readStates(gateway, "bob")).toEqual([["Both?", false]]);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("leaves out a room loop when the agent loses the room while the read marks are read", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const room = await createRoom(gateway);
+    await savedInRoom(gateway, room.path, question("Room shed", "user"), "shed");
+    await vi.waitFor(async () => expect(await statuses(gateway)).toEqual([["Room shed?", "waiting"]]));
+    const readFile = fs.readFile;
+    let removed = false;
+    vi.spyOn(fs, "readFile").mockImplementation((async (...args: Parameters<typeof readFile>) => {
+      if (!removed && String(args[0]).endsWith("agent-loop-marks.json")) {
+        removed = true;
+        await call(gateway, "local", room.path + "/agents/pilot", "DELETE" as "PUT");
+      }
+      return readFile(...args);
+    }) as typeof readFile);
+    expect(await memoryLoops(gateway)).toEqual([]);
+    expect(removed).toBe(true);
+  } finally {
+    vi.restoreAllMocks();
+    await gateway.close();
+  }
+}, 60_000);

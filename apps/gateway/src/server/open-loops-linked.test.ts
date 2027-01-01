@@ -506,3 +506,27 @@ it("shows, answers and handles the question of a hidden thread of a linked gatew
     await hub.close();
   }
 }, 60_000);
+
+it("marks a linked loop as read on its gateway, and the flag follows here", async () => {
+  const { hub, desktop } = await linkedGateways();
+  try {
+    await hubLoops(hub);
+    await post(hub, { agent: "pilot", key: "gate", question: "Which gate opens?", context: "" });
+    const flag = async (response: Promise<Response>) => (await call(response)).waiting as boolean;
+    const here = () => flag(desktop.request("/api/me/agent-activity"));
+    const there = () => flag(hub.request("alice", "/api/me/agent-activity"));
+    const [item] = await linkedLoops(desktop) as (Loop & { read?: boolean })[];
+    expect(item!.read).toBe(false);
+    await vi.waitFor(async () => expect(await here()).toBe(true), { timeout: 12_000, interval: 200 });
+
+    const put = desktop.request(relay + "/api/me/open-loops/read", write("PUT", { id: raw(item!), text: item!.text, read: true }));
+    expect(await call(put)).toEqual({ ok: true });
+    expect((await hubLoops(hub) as (Loop & { read?: boolean })[]).map(({ read }) => read)).toEqual([true]);
+    expect((await linkedLoops(desktop) as (Loop & { read?: boolean })[]).map(({ read }) => read)).toEqual([true]);
+    expect(await there()).toBe(false);
+    await vi.waitFor(async () => expect(await here()).toBe(false), { timeout: 12_000, interval: 200 });
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);

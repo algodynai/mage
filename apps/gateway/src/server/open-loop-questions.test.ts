@@ -10,7 +10,7 @@ import { bindExtensionContext } from "../extensions/context.js";
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
 type User = Parameters<Gateway["request"]>[0];
 type Loop = { id: string; type: string; status: string; text: string; at: number; due?: string; href: string;
-  source?: { url: string; title?: string }; key?: string; agent: { id: string; name: string }; place: { kind: string; room?: { id: string }; thread?: { id: string; title: string } } };
+  source?: { url: string; title?: string }; key?: string; read?: boolean; agent: { id: string; name: string }; place: { kind: string; room?: { id: string }; thread?: { id: string; title: string } } };
 type CheckInput = { agent: string; person: string; today: string; openQuestions: { id: string; question: string }[];
   messagesBeforeReply: string; agentReply: string };
 /** What the model says about one reply. `answers` names open questions by their text. */
@@ -1159,3 +1159,194 @@ it("runs no question check for a reply in a hidden thread of an extension", asyn
     await gateway.close();
   }
 }, 30_000);
+
+const mark = (gateway: Gateway, item: Pick<Loop, "id" | "text">, done = true, user: User = "local") =>
+  gateway.request(user, "/api/me/open-loops/read", json("PUT", { id: item.id, text: item.text, read: done }));
+const reads = async (gateway: Gateway, user: User = "local") =>
+  (await waiting(gateway, user)).map(({ text, read }) => [text, read]);
+
+it("marks a question of a chat, a private thread, a room and a room thread as read, and the flag follows the unread ones", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(({ agentReply }) => ({ kind: "question", question: agentReply }));
+    await list(gateway);
+    const nursery = await thread(gateway, "Nursery");
+    const room = await createRoom(gateway);
+    const roomThread = (await call(gateway, "local", room.path + "/threads", "POST", {})).id as string;
+    await ask(gateway, "Paint the shed.", "Main?");
+    await ask(gateway, "Restock the nursery.", "Private thread?", nursery);
+    await turn(gateway, room.path, "@pilot Count the pears.", "Room?");
+    await turn(gateway, room.path + "/threads/" + roomThread, "@pilot Check the lanterns.", "Room thread?");
+    const items = await vi.waitFor(async () => {
+      const items = await waiting(gateway);
+      expect(items).toHaveLength(4);
+      return items;
+    });
+    const order = items.map(({ text }) => text);
+    expect(items.map(({ read }) => read)).toEqual([false, false, false, false]);
+    const events = await gateway.socket("local");
+    events.send({ type: "subscribeStatus" });
+    await events.flush();
+    const frames = () => events.events.filter(({ type }) => type === "agent_activity").length;
+
+    for (const item of items.slice(0, 3)) {
+      const before = frames();
+      const response = await mark(gateway, item);
+      expect([response.status, await response.json()]).toEqual([200, { ok: true }]);
+      await vi.waitFor(() => expect(frames()).toBeGreaterThan(before));
+      expect(await activity(gateway)).toBe(true);
+    }
+    expect((await mark(gateway, items[3]!)).status).toBe(200);
+    expect(await reads(gateway)).toEqual(order.map((text) => [text, true]));
+    expect(await activity(gateway)).toBe(false);
+    // Only a waiting item has the field.
+    expect((await list(gateway)).items.filter((item) => item.status !== "waiting" && "read" in item)).toEqual([]);
+
+    // Each kind of place goes back to unread by itself.
+    for (const question of ["Main?", "Private thread?", "Room?", "Room thread?"]) {
+      const item = items.find(({ text }) => text === question)!;
+      expect((await mark(gateway, item, false)).status).toBe(200);
+      expect(await reads(gateway)).toEqual(order.map((text) => [text, text !== question]));
+      expect(await activity(gateway)).toBe(true);
+      expect((await mark(gateway, item)).status).toBe(200);
+      expect(await activity(gateway)).toBe(false);
+    }
+
+    expect((await mark(gateway, { id: "q_nothing", text: "Main?" })).status).toBe(404);
+    expect((await gateway.request("local", "/api/me/open-loops/read", json("PUT", { id: items[0]!.id, read: true }))).status).toBe(400);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+it("keeps a posted item read for the same text, and unread after a new text, a stale mark or a new ask", async () => {
+  const gateway = await posting({ extraConfig: {} });
+  try {
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    await post(gate);
+    const [first] = await items(gateway);
+    expect((await mark(gateway, first!)).status).toBe(200);
+    expect((await reads(gateway)).map(([, read]) => read)).toEqual([true]);
+    expect((await mark(gateway, first!, false)).status).toBe(200);
+    expect((await reads(gateway)).map(([, read]) => read)).toEqual([false]);
+    // A reply removes the mark, also of a posted item that Undo puts back.
+    expect((await mark(gateway, first!)).status).toBe(200);
+    for (const done of [true, false]) {
+      const body = { id: first!.id, at: first!.at, handled: done, reply: done };
+      expect((await gateway.request("local", "/api/me/open-loops/handled", json("PUT", body))).status).toBe(200);
+    }
+    expect((await reads(gateway)).map(([, read]) => read)).toEqual([false]);
+    expect((await mark(gateway, first!)).status).toBe(200);
+
+    // The same question, with other letters and spaces, stays read.
+    await post({ ...gate, question: "  which gate SHOULD open?", context: "Three gates are built." });
+    expect((await reads(gateway)).map(([, read]) => read)).toEqual([true]);
+    expect(await activity(gateway)).toBe(false);
+
+    await post({ ...gate, question: "Which gate opens today?" });
+    expect(await reads(gateway)).toEqual([["Which gate opens today?", false]]);
+    expect(await activity(gateway)).toBe(true);
+    // The person saw the old question.
+    expect((await mark(gateway, first!)).status).toBe(200);
+    expect(await reads(gateway)).toEqual([["Which gate opens today?", false]]);
+
+    const [changed] = await items(gateway);
+    expect((await mark(gateway, changed!)).status).toBe(200);
+    expect((await close(gateway, changed!)).status).toBe(200);
+    expect((await mark(gateway, changed!)).status).toBe(404);
+    // A close and its Undo keep the mark.
+    expect((await close(gateway, changed!, false)).status).toBe(200);
+    expect(await reads(gateway)).toEqual([["Which gate opens today?", true]]);
+
+    // The agent asks again after the person handled it.
+    expect((await close(gateway, changed!)).status).toBe(200);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 60_000);
+    await (await script(gateway, undefined))({ ...gate, question: "Which gate opens today?" });
+    expect(await reads(gateway)).toEqual([["Which gate opens today?", false]]);
+    expect(await activity(gateway)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("makes a read item unread when its due day arrives, and keeps one that is marked on that day or later", async () => {
+  const gateway = await posting({ extraConfig: {} });
+  try {
+    await list(gateway);
+    await (await script(gateway, undefined))({ ...gate, due: "2027-03-10" });
+    const [item] = await items(gateway);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const flags = async () => [(await reads(gateway)).map(([, read]) => read), await activity(gateway)];
+
+    vi.setSystemTime(new Date(2027, 2, 9, 23, 59));
+    expect((await mark(gateway, item!)).status).toBe(200);
+    expect(await flags()).toEqual([[true], false]);
+    vi.setSystemTime(new Date(2027, 2, 10, 0, 1));
+    expect(await flags()).toEqual([[false], true]);
+
+    expect((await mark(gateway, item!)).status).toBe(200);
+    expect(await flags()).toEqual([[true], false]);
+    vi.setSystemTime(new Date(2027, 2, 12, 9, 0));
+    expect(await flags()).toEqual([[true], false]);
+  } finally {
+    vi.useRealTimers();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("drops a mark older than 30 days when its item does not wait at the next write", async () => {
+  const gateway = await posting({ extraConfig: {} });
+  try {
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    const other = { key: "ORC-2", question: "Which seeds?", context: "" };
+    await post(gate);
+    await post(other);
+    const find = async (key: string) => (await items(gateway)).find((item) => item.key === key)!;
+    const states = async () => (await reads(gateway)).sort();
+    expect((await mark(gateway, await find("ORC-1"))).status).toBe(200);
+
+    // It does not wait for a while: a write within 30 days keeps the mark.
+    await post({ ...gate, waiting: false });
+    expect((await mark(gateway, await find("ORC-2"))).status).toBe(200);
+    await post(gate);
+    expect(await states()).toEqual([["Which gate should open?", true], ["Which seeds?", true]]);
+
+    await post({ ...gate, waiting: false });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 31 * 24 * 60 * 60 * 1000);
+    expect((await mark(gateway, await find("ORC-2"))).status).toBe(200);
+    await (await script(gateway, undefined))(gate);
+    expect(await states()).toEqual([["Which gate should open?", false], ["Which seeds?", true]]);
+  } finally {
+    vi.useRealTimers();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("marks no room question for a person who loses the room while the loops are read", async () => {
+  const gateway = await start({ multiUser: true });
+  try {
+    await stubCheck(shed);
+    const room = await createRoom(gateway, "alice");
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    await turn(gateway, room.path, "@pilot Paint the shed.", "Which colour do you want?", "bob");
+    await settled(gateway, [colour], "bob");
+    const [item] = await waiting(gateway, "bob");
+    const { DurableWeb } = await import("../durable/web.js");
+    const loopMemory = DurableWeb.prototype.loopMemory;
+    // The mark reads the memory too: bob leaves the room during that read.
+    const spy = vi.spyOn(DurableWeb.prototype, "loopMemory").mockImplementationOnce(async function (this: InstanceType<typeof DurableWeb>, ...args) {
+      await call(gateway, "alice", `${room.path}/members/${gateway.accountId("bob")}`, "DELETE");
+      return loopMemory.apply(this, args);
+    });
+    expect((await mark(gateway, item!, true, "bob")).status).toBe(404);
+    expect(spy).toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    await gateway.close();
+  }
+}, 60_000);

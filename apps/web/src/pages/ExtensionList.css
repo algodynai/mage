@@ -1,8 +1,8 @@
 /* The page of a list item. The width of the page, not of the window, picks the layout: the sidebar takes its part. */
-.list-page { flex: 1; min-height: 0; overflow-y: auto; container-type: inline-size; }
-.list-body { padding: 30px 40px 48px; }
-.list-body section + section { margin-top: 24px; }
-.list-body h2 {
+.item-list-page { flex: 1; min-height: 0; overflow-y: auto; container-type: inline-size; }
+.item-list-body { padding: 30px 40px 48px; }
+.item-list-body section + section { margin-top: 24px; }
+.item-list-body h2 {
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -11,14 +11,14 @@
   font-weight: 600;
   line-height: 20px;
 }
-.list-count { color: var(--ink-faint); font-size: var(--type-sm); font-weight: 400; }
-.list-body ul { margin: 0; padding: 0; list-style: none; }
-.list-body li { border-bottom: 1px solid var(--line); }
+.item-list-count { color: var(--ink-faint); font-size: var(--type-sm); font-weight: 400; }
+.item-list-body ul { margin: 0; padding: 0; list-style: none; }
+.item-list-body li { border-bottom: 1px solid var(--line); }
 
-.list-empty { margin: 0; color: var(--ink-muted); font-size: 14px; line-height: 20px; }
+.item-list-empty { margin: 0; color: var(--ink-muted); font-size: 14px; line-height: 20px; }
 
 /* The last column stays empty. */
-.list-row {
+.item-list-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 130px 160px 128px;
   grid-template-areas: "main lead progress .";
@@ -28,12 +28,12 @@
   color: var(--ink);
   text-decoration: none;
 }
-.list-row:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
-.list-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.item-list-row:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
+.item-list-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
-.list-main { grid-area: main; min-width: 0; }
-.list-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.list-name h3 {
+.item-list-main { grid-area: main; min-width: 0; }
+.item-list-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.item-list-name h3 {
   min-width: 0;
   overflow: hidden;
   margin: 0;
@@ -43,40 +43,40 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.list-name .item-gateway { flex: none; }
-.list-dot { flex: none; width: 8px; height: 8px; border-radius: var(--r-full); background: var(--accent); }
-.list-row p { margin: 0; font-size: 13px; line-height: 20px; }
-.list-question { overflow-wrap: anywhere; }
-.list-said { overflow: hidden; color: var(--ink-muted); white-space: nowrap; text-overflow: ellipsis; }
+.item-list-name .item-gateway { flex: none; }
+.item-list-dot { flex: none; width: 8px; height: 8px; border-radius: var(--r-full); background: var(--accent); }
+.item-list-row p { margin: 0; font-size: 13px; line-height: 20px; }
+.item-list-question { overflow-wrap: anywhere; }
+.item-list-said { overflow: hidden; color: var(--ink-muted); white-space: nowrap; text-overflow: ellipsis; }
 
-.list-lead { grid-area: lead; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 20px; }
-.list-face { display: grid; flex: none; width: 24px; height: 24px; overflow: hidden; place-items: center; border-radius: var(--r-full); background: var(--selected); }
-.list-face img { width: 100%; height: 100%; object-fit: cover; }
-.list-lead-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.item-list-lead { grid-area: lead; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 20px; }
+.item-list-face { display: grid; flex: none; width: 24px; height: 24px; overflow: hidden; place-items: center; border-radius: var(--r-full); background: var(--selected); }
+.item-list-face img { width: 100%; height: 100%; object-fit: cover; }
+.item-list-lead-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.list-progress { grid-area: progress; min-width: 0; }
-.list-progress p { display: flex; align-items: center; gap: 6px; }
-.list-progress p + p { color: var(--ink-muted); }
+.item-list-progress { grid-area: progress; min-width: 0; }
+.item-list-progress p { display: flex; align-items: center; gap: 6px; }
+.item-list-progress p + p { color: var(--ink-muted); }
 
 /* A narrow desktop window has no room for the empty column. */
 @container (max-width: 720px) {
-  .list-row { grid-template-columns: minmax(0, 1fr) 130px 160px; grid-template-areas: "main lead progress"; }
+  .item-list-row { grid-template-columns: minmax(0, 1fr) 130px 160px; grid-template-areas: "main lead progress"; }
 }
 
 @container (max-width: 560px) {
-  .list-body { padding: 20px 16px 32px; }
-  .list-row {
+  .item-list-body { padding: 20px 16px 32px; }
+  .item-list-row {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "main main" "lead progress";
     row-gap: 10px;
     padding: 14px 0;
   }
-  .list-name h3 { font-size: 16px; }
-  .list-main p { font-size: 14px; }
-  .list-progress { text-align: right; }
-  .list-progress p { justify-content: flex-end; line-height: 18px; }
+  .item-list-name h3 { font-size: 16px; }
+  .item-list-main p { font-size: 14px; }
+  .item-list-progress { text-align: right; }
+  .item-list-progress p { justify-content: flex-end; line-height: 18px; }
 }
 
 @media (max-width: 768px) {
-  .list-waiting { display: none; }
+  .item-list-waiting { display: none; }
 }

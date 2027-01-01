@@ -59,26 +59,26 @@ export function ExtensionList(props: { extension: string; type: string; title: s
     const lead = () => item().thread && agentOf(item().thread!.agentId);
     return (
       <li>
-        <A class="list-row" href={extensionItemHref(found().extension, item(), found().gateway)}>
-          <div class="list-main">
-            <div class="list-name">
-              <Show when={item().question}><span class="list-dot" aria-hidden="true" /></Show>
+        <A class="item-list-row" href={extensionItemHref(found().extension, item(), found().gateway)}>
+          <div class="item-list-main">
+            <div class="item-list-name">
+              <Show when={item().question}><span class="item-list-dot" aria-hidden="true" /></Show>
               <h3>{item().title}</h3>
               <Show when={found().gateway}><span class="item-gateway">{"@" + found().gateway}</span></Show>
             </div>
-            <Show when={item().question} fallback={<Show when={said(item())}><p class="list-said">{said(item())}</p></Show>}>
-              <p class="list-question">{item().question}</p>
+            <Show when={item().question} fallback={<Show when={said(item())}><p class="item-list-said">{said(item())}</p></Show>}>
+              <p class="item-list-question">{item().question}</p>
             </Show>
           </div>
-          <span class="list-lead">
+          <span class="item-list-lead">
             <Show when={lead()}>{(agent) => <>
-              <span class="list-face" aria-hidden="true">
+              <span class="item-list-face" aria-hidden="true">
                 <AgentAvatarFill agentId={agent().id} avatar={agent().avatar} class="avatar-img" emojiClass="avatar-emoji" />
               </span>
-              <span class="list-lead-name">{agent().name}</span>
+              <span class="item-list-lead-name">{agent().name}</span>
             </>}</Show>
           </span>
-          <div class="list-progress">{progress(item())}</div>
+          <div class="item-list-progress">{progress(item())}</div>
         </A>
       </li>
     );
@@ -87,7 +87,7 @@ export function ExtensionList(props: { extension: string; type: string; title: s
   // Keys, not rows: a new read then keeps each row element, and the focus on it.
   const section = (name: string, list: () => Row[]) => (
     <section>
-      <h2>{name}<span class="list-count">{list().length}</span></h2>
+      <h2>{name}<span class="item-list-count">{list().length}</span></h2>
       <ul><For each={list().map(({ item }) => item.key)}>{row}</For></ul>
     </section>
   );
@@ -97,14 +97,14 @@ export function ExtensionList(props: { extension: string; type: string; title: s
       <div class="item-toolbar">
         <ItemTitle icon={props.icon} title={props.title} />
         <Show when={waiting().length}>
-          <span class="item-lead list-waiting">{waiting().length} {waiting().length === 1 ? "needs" : "need"} you</span>
+          <span class="item-lead item-list-waiting">{waiting().length} {waiting().length === 1 ? "needs" : "need"} you</span>
         </Show>
       </div>
     </PageToolbar>
-    <div class="list-page">
-      <div class="list-body">
+    <div class="item-list-page">
+      <div class="item-list-body">
         <Show when={!rows().length}>
-          <p class="list-empty" role="status">
+          <p class="item-list-empty" role="status">
             {away().length ? `${away()[0] ?? props.title} did not answer.` : `No ${many()} yet`}
           </p>
         </Show>

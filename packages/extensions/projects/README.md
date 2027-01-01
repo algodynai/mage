@@ -172,7 +172,7 @@ At the end of a row, a pill shows what wakes the project: the label of its oldes
 
 ## Board
 
-The sidebar item of a project has a panel, **Board**, and the field `question` with the first question that waits. The page is `GET /x/projects/board/<project ID>` and has the tabs **Board** and **Files**. It is read only.
+The project chat has a **Board** panel with two tabs: **Board** and **Files**. The sidebar item has a `question` field for the first question that waits. See [Project board](../../../docs/web-ui.md#project-board) for desktop and phone behavior.
 
 | Group | Second line | Right side |
 | --- | --- | --- |
@@ -185,12 +185,14 @@ The sidebar item of a project has a panel, **Board**, and the field `question` w
 
 A failed or stopped task shows its note only when the task changed after the worker ended. An older note is about the time before.
 
-The page reads `POST /x/projects/board/<project ID>/data` every 5 seconds while it is visible. It sends no cookies, only its token.
+`GET /x/projects/board/<id>` serves the page. The page calls `POST /x/projects/board/<id>/data` every 5 seconds while visible. It sends its token instead of cookies.
 
-- The token names the owner and the project and ends after 8 hours. Its key is `board.key` (mode 0600), so an open board continues after a restart.
-- Each call of the page and of the data route checks the right to use Projects, the owner of the project and the access to its lead. Each refusal is the same 404. A wrong or old token is 401.
-- While an admin views the app as another person, the page has its data and no token. It does not update.
-- A person who cannot choose a folder gets no server path on the board and in `question`.
+- The token names the owner and project. It expires after 8 hours. The key stays in `board.key` (mode 0600) across gateway restarts.
+- The page, data and save routes check Projects access, project ownership and access to the lead. Each refusal returns 404. A missing, invalid or expired token returns 401 on POST.
+- `POST /x/projects/board/<id>/save` takes `token`, `file` (`rules` or `notes`), `start` and `text`. It compares `start` and saves in the same queue as `project_memory`.
+- A conflict returns 409 and the current text with a notice in place of each hidden line. The save route refuses writes to archived projects or files with a hidden line.
+- If Projects is off, the gateway does not serve these routes. An admin who views the app as another person gets no token and cannot save or read updates.
+- A person who cannot choose a folder gets no folder path in the board data. The gateway also hides server paths in task text, questions, rules and notes.
 
 ## Triggers
 

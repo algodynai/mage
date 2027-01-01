@@ -600,8 +600,9 @@ parent.postMessage({ type: "mage:open-webhooks" }, "*");
   `/chat/<agent>?panel=webhooks`. Mage takes no agent ID and no address from the
   message. An older gateway ignores it.
 
-Mage ignores all other messages and fields. An item page does not get these 3
-messages, and a panel page does not get the 2 messages of an item page.
+The Projects panel also sends `mage:project-dirty` with a Boolean `dirty` field. Mage uses it to ask before it discards a draft. `mage:ask-lead` focuses the message box and closes the panel on a phone only. When the linked Board frame loads, Mage sends `mage:project-gateway` with the linked gateway name in `name`. The frame treats that name as text.
+
+Mage ignores unknown messages and fields. Item pages and panel pages accept separate messages.
 
 **On a phone.** The panel covers the chat, and the page draws the only row: make
 it 40 px high at the top, and keep its last 48 px free for the close button of

@@ -134,6 +134,7 @@ Mage listens only on your machine by default. Before you open it to others, read
 | Run Mage on a server | [Self-hosting](docs/self-hosting.md) |
 | Set up accounts and teams | [Multi-user](packages/extensions/multi-user/README.md) |
 | Connect my Mac to a team gateway | [Linked gateways](docs/linked-gateways.md) |
+| Set project rules and notes | [Project board](docs/web-ui.md#project-board) |
 | Change settings, agents or models | [Configuration](docs/configuration.md) |
 | Use the command line or the API | [CLI](docs/cli.md) · [API](docs/api.md) |
 | Work on Mage itself | [Development](docs/development.md) |

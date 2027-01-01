@@ -227,7 +227,7 @@ A chat whose agent and thread are those of an [item that opens a thread](extensi
 - The header has the icon of the item, its name, `@gateway` for a linked one and `Led by <agent>`. The browser tab has the name. There are no thread tabs, thread menu or agent panels.
 - Each reply has the avatar and the `role` of the item, or else the name of the agent. It shows again above text that follows worker rows. The message box says `Message the Lead…`.
 - Subagents are called workers in the strip, the rows and the reports.
-- A `panel` of the item has one button. The panel starts closed, is about 384 px wide on the desktop with no title row, and covers the chat on a phone. Device access and Agent Conversations open only from their cards and rows; the "Full access" warning button stays.
+- A `panel` of the item has one button. It is about 384 px wide on a desktop and has no title row. It covers the chat on a phone. See [Project board](#project-board) for the Projects opening rules. Device access and Agent Conversations open from their cards and rows. The **Full access** warning button stays.
 - The panel button has a dot while the item has a `question`. The desktop tooltip shows the text.
 - On a phone the page of the panel draws the only row, and Mage puts the close button at its right end.
 - The page can [open the log of a worker or send you to the message box](extensions.md#messages-of-a-panel-page).
@@ -236,13 +236,15 @@ A chat whose agent and thread are those of an [item that opens a thread](extensi
 
 ### Project board
 
-The chat of a project has a **Board** button ([Chat of an item](#chat-of-an-item)). The board has two tabs and is read only.
+An empty project chat shows its name and the Lead’s avatar. The message box says **Message the Lead…**.
 
-- **Board** shows the tasks in groups: **Needs you**, **Not running**, **Working**, **To do** and **Done**. It reads the data again every 5 seconds while it is visible.
-- A task with a worker opens the log of that worker. A PR link opens a new tab. On a phone, a question has **Answer in chat**.
-- **Files** shows the rules and the notes. A rule that the Lead added less than one hour ago has the mark "Added just now".
-- "Not up to date. Trying again…" means that a read failed. After 8 hours the board stops: close it and open it again. A linked board also stops when your gateway restarts.
-- A linked board follows the theme of the system.
+- The **Board** panel opens on a desktop if at least 480 px remain for the chat. The browser remembers when you close the panel for that project. A panel named in the address takes priority. On a phone, use the **Board** button.
+- The panel starts on **Files** if there are no tasks, or **Board** if there are tasks. The first task can open **Board** once. Mage keeps your tab if you select a tab or open an editor.
+- Both tabs show the project folder if you can choose folders. **Copy folder path** copies the displayed path without the linked gateway name.
+- **Board** groups tasks by state. A task with a worker opens its log. A PR link opens a new tab. On a phone, a question has **Answer in chat**.
+- **Files** shows rules and notes. Use **Add** or **Edit** to change either file. Use **ask the lead agent** to focus the message box without adding text.
+- The panel reads data every 5 seconds while visible. If a file changes during your edit, use **Use new version** or **Save mine**. If you leave with a draft, Mage asks before it discards your changes.
+- After 8 hours, close the panel and open it again for a new session. A linked panel also stops when your gateway restarts. A linked panel uses the system theme.
 
 ### Instructions passed on to a project
 

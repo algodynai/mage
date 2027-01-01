@@ -875,6 +875,8 @@ export function FeedTranscript(props: TranscriptProps & {
   roomReplyFiles?: (detail: FeedDetail) => JSX.Element;
   /** A private chat draws the `openui-lang` blocks of its replies. A room keeps them as code. */
   drawBlocks?: boolean;
+  /** The person can change the controls of a drawn block. Off shows them with their start values. */
+  controls?: boolean;
   /** Room feeds: draws the text of a reply that mentions agents. */
   assistantContent?: (item: Extract<FeedItem, { role: "assistant" }>, text: string) => JSX.Element;
   isViewer?: (item: Extract<FeedItem, { role: "user" }>) => boolean;
@@ -993,6 +995,7 @@ export function FeedTranscript(props: TranscriptProps & {
       const activity = () => isRunning() ? live() ?? undefined : undefined;
       const [near, setNear] = createSignal(false);
       const disclosures = new Map<string, boolean>();
+      const values = new Map<string, unknown>();
       const observe = (row: HTMLElement) => {
         visible.set(row, setNear);
         rowElements.set(key, row);
@@ -1131,7 +1134,8 @@ export function FeedTranscript(props: TranscriptProps & {
             <Show when={bubble.text}>{(content) =>
               <Show when={assistant()?.mentions?.length ? props.assistantContent : undefined} fallback={
                 <AssistantText class="content markdown-content" text={content()} options={{ copyCode: true }}
-                  drawing={props.drawBlocks ? { live: !!bubble.streaming, disclosures, textPart: bubble.textPart } : undefined} />
+                  drawing={props.drawBlocks
+                    ? { live: !!bubble.streaming, controls: props.controls, disclosures, values, textPart: bubble.textPart } : undefined} />
               }>
                 {(draw) => <div class="content markdown-content">{draw()(assistant()!, content())}</div>}
               </Show>

@@ -15,6 +15,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - Web chat: the Memory panel has a Context tab with what fills the context of Main or a thread, the cache hit rate and the cost. Superadmins choose who sees it in Admin → Agent management.
 - The gateway gives the context, cache and cost of Main or a private thread, since the last memory refresh (`GET /api/agents/:id/context`). On a multi-user gateway, superadmins can read it by default. `contextDetails.multiUser` changes who can. See [Context details](docs/api.md#context-details).
+- A drawn block in a reply can hold six controls: tabs, choice cards, a menu, a toggle, a slider and a text field. A change updates texts, numbers, charts and visible parts at once, and nothing leaves the browser. Agents are not told about the controls yet.
 - A place that cannot draw an `openui-lang` block now gets readable text: Slack, Discord, Telegram, Mattermost, IRC, `mage notify`, job results, previews and Open loops rows. The question check reads that text too.
 - Web chat: a reply in a private chat, a project chat, a shared chat or a job run can draw a fenced `openui-lang` block with 16 Mage components. No agent is told about it yet. Rooms keep the block as code. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - Projects: the chat of a project shows what woke it as one line, `<label> woke this project`, with the time. A click opens the full text that the Lead got. The sidebar says the same, in place of `You: …`. See [What woke a project](docs/web-ui.md#what-woke-a-project).

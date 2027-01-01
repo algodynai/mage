@@ -9,17 +9,30 @@ const MAX_NODES = 20_000;
 /** Characters of all texts, counted at each use and in each statement: four times the largest source. */
 const MAX_CHARACTERS = 200_000;
 /** `lang-core` does not export its token types. */
-const STATE_VARIABLE_TOKEN = 18;
+const OPEN_BRACKET_TOKEN = 1;
 const BUILTIN_CALL_TOKEN = 35;
+/** The functions that a block can use. Their result is a number that is never larger than their input. */
+const OPEN_FUNCTIONS = new Set(["Count", "Sum", "Avg", "Min", "Max", "Round", "Abs", "Floor", "Ceil"]);
+/** A number that an operator or a function gives, and a value without a length, count as this many characters. */
+const NUMBER_CHARACTERS = 25;
+const INPUT_CHARACTERS = 2_000;
+/** The place of the variable and of the options in the arguments of each control. */
+const CONTROLS: Record<string, { value: number; options?: number }> = {
+  Tabs: { value: 1, options: 0 }, Choice: { value: 1, options: 0 }, Select: { value: 2, options: 1 },
+  Toggle: { value: 1 }, Slider: { value: 3 }, Input: { value: 1 },
+};
 /** The runtime reads an object with one of these keys as an expression, an element or an action, and not as data. */
 const RUNTIME_KEY = /^(k|type|steps|__.*)$/;
 const ACTING_CALLS = new Set(["Query", "Mutation", "Action"]);
 /** A list of these components holds data only, never a component. */
 const DATA_COMPONENTS = new Set(["BarChart", "Compare", "Table"]);
 
-type Measure = { nodes: number; depth: number; characters: number };
+/** `text` is the length of the value when an operator turns it into a text. */
+type Measure = { nodes: number; depth: number; characters: number; text: number };
 
 class Refused extends Error {}
+/** A refusal that a statement can also get when it is only half written. */
+class Unfinished extends Refused {}
 
 /** The source without comments, which the parser also removes. A fence line would make the parser drop other lines. */
 function withoutComments(source: string): string {
@@ -48,8 +61,12 @@ function written(node: ASTNode): string {
     // `Infinity` would read as a name.
     case "Num": return Number.isFinite(node.v) ? String(node.v) : "null";
     case "Bool": return String(node.v);
-    case "Ref": return node.n;
-    case "Comp": return `${node.name}(${all(node.args)})`;
+    case "Ref": case "StateRef": return node.n;
+    // Brackets around each operator keep the order that the source had.
+    case "BinOp": return `(${written(node.left)} ${node.op} ${written(node.right)})`;
+    case "UnaryOp": return `${node.op}(${written(node.operand)})`;
+    case "Ternary": return `(${written(node.cond)} ? ${written(node.then)} : ${written(node.else)})`;
+    case "Comp": return `${OPEN_FUNCTIONS.has(node.name) ? "@" : ""}${node.name}(${all(node.args)})`;
     case "Arr": return `[${all(node.els)}]`;
     case "Obj": return `{${node.entries.map(([key, value]) => `${quoted(key)}:${written(value)}`).join(",")}}`;
     default: return "null";
@@ -65,15 +82,113 @@ function withoutHalfToken(source: string): string {
   return source.replace(/(?<=[[(,:=]\s*)-$|\/$/, "").replace(/(?<![\w.])(-?\d+(?:\.\d+)?)(?:\.|[eE][+-]?)$/, "$1");
 }
 
-/** Throws for a source over a limit, with a name that refers to itself, or with anything computed or acting. */
+/** The direct parts of a node. */
+function partsOf(node: ASTNode): ASTNode[] {
+  switch (node.k) {
+    case "Comp": return node.args;
+    case "Arr": return node.els;
+    case "Obj": return node.entries.map(([, value]) => value);
+    case "BinOp": return [node.left, node.right];
+    case "UnaryOp": return [node.operand];
+    case "Ternary": return [node.cond, node.then, node.else];
+    default: return [];
+  }
+}
+
+/**
+ * The node that a name stands for, through other names. Nothing for a name without a statement. `known` keeps the
+ * answer for each name, so that many uses of a long chain of names stay fast.
+ */
+function named(expressions: Map<string, ASTNode>, node: ASTNode | undefined, known: Map<string, ASTNode | undefined>): ASTNode | undefined {
+  const chain: string[] = [];
+  while (node?.k === "Ref" && !known.has(node.n)) {
+    chain.push(node.n);
+    // A circle of names ends here. The measure refuses it.
+    known.set(node.n, undefined);
+    node = expressions.get(node.n);
+  }
+  const target = node?.k === "Ref" ? known.get(node.n) : node;
+  for (const name of chain) known.set(name, target);
+  return target;
+}
+
+/** A plain value as the start of a variable, also a number with a minus sign. */
+const isPlain = (node: ASTNode) => ["Str", "Num", "Bool", "Null"].includes(node.k) ||
+  (node.k === "UnaryOp" && node.op === "-" && node.operand.k === "Num");
+
+/**
+ * Checks the start values and the option values, and gives the longest text that each variable can hold.
+ */
+function variables(expressions: Map<string, ASTNode>): Map<string, number> {
+  const longest = new Map<string, number>();
+  const holds = (name: string, characters: number) =>
+    longest.set(name, Math.max(characters, longest.get(name) ?? NUMBER_CHARACTERS));
+  const known = new Map<string, ASTNode | undefined>();
+  const resolve = (node: ASTNode | undefined) => named(expressions, node, known);
+  const seen = new Map<ASTNode, number>();
+  /** The longest value of the options that a list, an option or a condition can give. */
+  const optionCharacters = (node: ASTNode | undefined): number => {
+    const target = resolve(node);
+    if (!target) return 0;
+    const before = seen.get(target);
+    if (before !== undefined) return before;
+    seen.set(target, 0);
+    let characters = 0;
+    if (target.k === "Obj") {
+      // Each entry with this key, because the runtime keeps the last one.
+      for (const [key, entry] of target.entries) {
+        const value = key === "value" ? resolve(entry) : undefined;
+        // The control compares and stores these, so they must be known before anything runs.
+        if (value && !isPlain(value)) throw new Unfinished();
+        if (value?.k === "Str") characters = Math.max(characters, value.v.length);
+      }
+    } else {
+      const parts = target.k === "Arr" ? target.els : target.k === "Ternary" ? [target.then, target.else]
+        : target.k === "BinOp" ? [target.left, target.right] : [];
+      for (const part of parts) characters = Math.max(characters, optionCharacters(part));
+    }
+    seen.set(target, characters);
+    return characters;
+  };
+  const walk = (node: ASTNode) => {
+    const control = node.k === "Comp" ? CONTROLS[node.name] : undefined;
+    if (node.k === "Comp" && control) {
+      const options = control.options === undefined ? 0 : optionCharacters(node.args[control.options]);
+      const bound = resolve(node.args[control.value]);
+      if (bound?.k === "StateRef") {
+        holds(bound.n, node.name === "Input" ? INPUT_CHARACTERS : Math.max(options, NUMBER_CHARACTERS));
+      }
+    }
+    partsOf(node).forEach(walk);
+  };
+  for (const [name, expression] of expressions) {
+    if (name.startsWith("$")) {
+      // The runtime computes a start value once, so a computed one would show a wrong value later.
+      if (!isPlain(expression)) throw new Unfinished();
+      holds(name, expression.k === "Str" ? expression.v.length : NUMBER_CHARACTERS);
+    }
+    walk(expression);
+  }
+  return longest;
+}
+
+/** Throws for a source over a limit, with a name that refers to itself, or with anything that a block cannot do. */
 function check(source: string): Map<string, ASTNode> {
   // All tokens, also the ones that are in no statement.
   const tokens = tokenize(autoClose(source).text);
-  if (tokens.some(({ t }) => t === STATE_VARIABLE_TOKEN || t === BUILTIN_CALL_TOKEN)) throw new Refused();
+  tokens.forEach((token, index) => {
+    if (token.t === BUILTIN_CALL_TOKEN && !(OPEN_FUNCTIONS.has(String(token.v)) && tokens[index + 1]?.t === OPEN_BRACKET_TOKEN)) {
+      throw new Unfinished();
+    }
+  });
   const statements = split(tokens);
   const expressions = new Map(statements.map(({ id, tokens }) => [id, parseExpression(tokens)]));
   // The parser does not always keep the last definition of a name, so a second one would pass this check unseen.
   if (expressions.size !== statements.length) throw new Refused();
+  // A function outside each statement is not written again, so it would pass unseen.
+  const calls = (all: { t: number }[]) => all.filter(({ t }) => t === BUILTIN_CALL_TOKEN).length;
+  if (calls(tokens) !== statements.reduce((count, statement) => count + calls(statement.tokens), 0)) throw new Unfinished();
+  const longest = variables(expressions);
   const measured = new Map<string, Measure | "measuring">();
   const measureName = (name: string, expression: ASTNode): Measure => {
     const known = measured.get(name);
@@ -87,43 +202,53 @@ function check(source: string): Map<string, ASTNode> {
     return result;
   };
   const measure = (node: ASTNode): Measure => {
-    let parts: ASTNode[] = [];
+    const parts = partsOf(node);
+    const computed = node.k === "BinOp" || node.k === "UnaryOp" || node.k === "Ternary" ||
+      (node.k === "Comp" && OPEN_FUNCTIONS.has(node.name));
     switch (node.k) {
-      case "Str": return { nodes: 1, depth: 0, characters: node.v.length };
-      case "Num": case "Bool": case "Null": break;
+      case "Str": return { nodes: 1, depth: 0, characters: node.v.length, text: node.v.length };
+      case "Num": case "Bool": case "Null": case "Arr": case "BinOp": case "UnaryOp": case "Ternary": break;
+      case "StateRef": {
+        const characters = longest.get(node.n) ?? NUMBER_CHARACTERS;
+        return { nodes: 1, depth: 0, characters, text: characters };
+      }
       case "Ref": {
         const expression = expressions.get(node.n);
-        return expression ? measureName(node.n, expression) : { nodes: 1, depth: 0, characters: 0 };
+        return expression ? measureName(node.n, expression) : { nodes: 1, depth: 0, characters: 0, text: NUMBER_CHARACTERS };
       }
       case "Comp":
-        if (ACTING_CALLS.has(node.name)) throw new Refused();
-        parts = node.args;
+        if (ACTING_CALLS.has(node.name) || node.fn) throw new Refused();
         break;
-      case "Arr": parts = node.els; break;
       case "Obj":
         if (node.entries.some(([key]) => RUNTIME_KEY.test(key))) throw new Refused();
-        parts = node.entries.map(([, value]) => value);
         break;
-      default: throw new Refused();
+      // A field or an index of a name, and an assignment.
+      default: throw new Unfinished();
     }
     let nodes = 1;
     let depth = 0;
     let characters = 0;
+    // Each entry of a list and its comma.
+    let text = 0;
     for (const part of parts) {
       const result = measure(part);
       nodes += result.nodes;
       depth = Math.max(depth, result.depth);
-      characters += result.characters;
+      // Both sides of a condition count, and each part as at least one number. This counts a little too much.
+      // A part of a condition can be a component, which holds more than its size as a text.
+      characters += computed ? Math.max(result.text, result.characters) : result.characters;
+      text += result.text + 1;
       if (nodes > MAX_NODES || characters > MAX_CHARACTERS) throw new Refused();
     }
     // A chart writes its unit, its third argument, beside each value.
     if (node.k === "Comp" && node.name === "BarChart" && node.args[2]) {
-      characters += measure(node.args[2]).characters * measure(node.args[0]).nodes;
+      characters += measure(node.args[2]).text * measure(node.args[0]).nodes;
       if (characters > MAX_CHARACTERS) throw new Refused();
     }
     if (node.k === "Comp") depth++;
     if (depth > MAX_DEPTH) throw new Refused();
-    return { nodes, depth, characters };
+    const size = node.k === "Arr" ? text : computed ? characters : NUMBER_CHARACTERS;
+    return { nodes, depth, characters, text: size };
   };
   let nodes = 0;
   let characters = 0;
@@ -157,12 +282,7 @@ function withoutCutStatement(program: string, unterminated: boolean): { program:
 function keepPlaces(expressions: Map<string, ASTNode>): boolean {
   const seen = [new Set<ASTNode>(), new Set<ASTNode>()];
   let lost = false;
-  /** The node that a name stands for, through other names. Nothing for a name without a statement. */
-  const target = (node: ASTNode): ASTNode | undefined => node.k === "Ref" ? namedBy(node.n) : node;
-  const namedBy = (name: string): ASTNode | undefined => {
-    const expression = expressions.get(name);
-    return expression && target(expression);
-  };
+  const known = new Map<string, ASTNode | undefined>();
   const walk = (node: ASTNode, data: boolean) => {
     if (seen[Number(data)].has(node)) return;
     seen[Number(data)].add(node);
@@ -171,16 +291,14 @@ function keepPlaces(expressions: Map<string, ASTNode>): boolean {
       if (expression) walk(expression, data);
     } else if (node.k === "Comp") {
       for (const part of node.args) walk(part, data || DATA_COMPONENTS.has(node.name));
-    } else if (node.k === "Obj") {
-      for (const [, value] of node.entries) walk(value, data);
     } else if (node.k === "Arr") {
       node.els.forEach((element, index) => {
-        const value = target(element);
-        if (!value || (data && value.k === "Comp")) lost = true;
+        const value = named(expressions, element, known);
+        if (!value || (data && value.k === "Comp" && !OPEN_FUNCTIONS.has(value.name))) lost = true;
         else if (element.k !== "Ref" || value.k !== "Null") return walk(element, data);
         node.els[index] = { k: "Null" };
       });
-    }
+    } else partsOf(node).forEach((part) => walk(part, data));
   };
   // The parser reads only what the root uses.
   const root = expressions.get("root") ??
@@ -210,8 +328,17 @@ export function drawableProgram(source: string, block: { live: boolean; closed: 
     const unterminated = !block.closed && !source.endsWith("\n");
     const whole = withoutComments(source);
     const stripped = block.live || unterminated ? withoutHalfToken(whole) : whole;
-    check(stripped);
-    const kept = block.live ? { program: stripped, cut: false } : withoutCutStatement(stripped, unterminated);
+    let kept: { program: string; cut: boolean };
+    try {
+      check(stripped);
+      kept = block.live ? { program: stripped, cut: false } : withoutCutStatement(stripped, unterminated);
+    } catch (error) {
+      // While the reply is written, a half statement at the end waits and is not judged.
+      const half = block.live && error instanceof Unfinished && (!stripped.endsWith("\n") || autoClose(stripped).wasIncomplete);
+      if (!half) throw error;
+      kept = withoutCutStatement(stripped, true);
+      if (kept.program === stripped) throw error;
+    }
     const expressions = check(kept.program);
     const lost = keepPlaces(expressions);
     return { program: rewritten(kept.program, expressions), lost: kept.cut || lost };

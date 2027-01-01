@@ -144,9 +144,15 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 
 A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, and on the page of a job run. Rooms, user messages, subagent reports and compaction summaries keep it as a code block.
 
-The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline and Details. A block uses only plain values and names. A block shows **This visual could not be drawn.** in these cases:
+The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline and Details, and the controls Tabs, Choice, Select, Toggle, Slider and Input.
 
-- It uses a `$` variable, an `@` function, a query, a mutation, an action, an operator, a condition, or a field or index of a name.
+A control writes a variable such as `$trash`. A statement gives its start value, which is a plain text, number, boolean or `null`. Other parts can compute with it: `+ - * / %`, comparisons, `&& || !`, `? :`, brackets, and `@Count`, `@Sum`, `@Avg`, `@Min`, `@Max`, `@Round`, `@Abs`, `@Floor` and `@Ceil`. A computed value is a name without `$`.
+
+The controls work in a private Durable chat: Main, private threads and project chats. They are off while the block is written, during impersonation and in all other places. A new message keeps the values. A reload gives the start values again.
+
+A block shows **This visual could not be drawn.** in these cases:
+
+- It uses another `@` function, a query, a mutation, an action, a field or index of a name, a computed start value or a computed option value.
 - It is over 50 KB, over 20 components deep or over 20,000 nodes or over 200,000 characters of text, with each use of a name counted.
 - A name refers to itself or is defined twice, or an object uses the key `k`, `type`, `steps` or a key that starts with `__`.
 - The renderer does not load, or no part of the block can be drawn.

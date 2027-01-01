@@ -2,6 +2,7 @@ import type { Component, JSX } from "solid-js";
 import type { UiComponentName } from "@mage/shared/ui-catalog";
 import { BarChart } from "./bar-chart";
 import { Compare } from "./compare";
+import { Choice, Input, Select, Slider, Tabs, Toggle } from "./controls";
 import { Badge, Code, Divider, Heading, List, Stat, Text } from "./content";
 import { Details, Grid, Panel, Stack } from "./layout";
 import { Meter } from "./meter";
@@ -9,6 +10,7 @@ import { Table } from "./table";
 import { Timeline } from "./timeline";
 
 export type DrawnProps = {
+  typeName: string;
   props: Record<string, unknown>;
   live: boolean;
   /** The place of the component in its block. */
@@ -20,6 +22,7 @@ export type DrawnProps = {
 
 const components: Record<UiComponentName, Component<DrawnProps>> = {
   Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details,
+  Tabs, Choice, Select, Toggle, Slider, Input,
 };
 
 export const drawnComponents: Record<string, Component<DrawnProps>> = components;

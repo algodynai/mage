@@ -1278,3 +1278,47 @@ it("keeps a subagent report as code beside a drawn reply of a private chat", asy
   await waitFor(() => expect(getByText(root, 'root = Heading("From a worker")').closest("pre")).toBeTruthy());
   expect(queryByRole(root, "heading", { name: "From a worker" })).toBeNull();
 });
+
+const toggleReply = 'Before.\n\n```openui-lang\nroot = Stack([c, t, d])\n$on = true\nc = Toggle("Trash", $on)\nt = Text($on ? "emptied" : "kept")\nd = Details([why], "Why")\nwhy = Text("Frost.")\n```\n\nAfter.';
+const toggle = () => getByRole<HTMLInputElement>(root, "checkbox", { name: "Trash" });
+
+it("turns the controls on only when the caller asks for it", async () => {
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true });
+  frame([reply(toggleReply)]);
+  await waitFor(() => expect(toggle().disabled).toBe(true));
+  expect(toggle().checked).toBe(true);
+  fireEvent.click(getByText(root, "Why"));
+  await waitFor(() => expect(root.querySelector("details")!.open).toBe(true));
+});
+
+it("keeps the values when the run ends, when the detail loads and when a typed message goes", async () => {
+  // A later text part follows the block, so the block is complete and works before the run ends.
+  const done = { type: "text", text: "Done.", timestamp: finished } as const;
+  const parts: FeedPart[] = [{ type: "text", text: toggleReply, timestamp: later }, { type: "tool", call: scan }, done];
+  const running = { ...scan, status: "running" as const };
+  const detail: FeedDetail = { id: "m_1", timestamp: finished, text: `${toggleReply}\nDone.`, reasoning: [], toolCalls: [scan],
+    // The stored reply starts with a thought, so the text moves down one row and mounts again.
+    parts: [{ type: "thinking", thinking: "Where to start?" }, ...parts] };
+  let load!: () => void;
+  const { frame, addPendingSend } = mount(() => new Promise<FeedDetail>((resolve) => { load = () => resolve(detail); }),
+    "simple", false, { drawBlocks: true, controls: true });
+  frame([], { runId: "turn", text: "Done.", reasoning: [], toolCalls: [running],
+    parts: [parts[0]!, { type: "tool", call: running }, done] });
+  await waitFor(() => expect(toggle().disabled).toBe(false));
+  fireEvent.click(toggle());
+  getByText(root, "kept");
+  expect(root.querySelector(".message.streaming")).toBeTruthy();
+  frame([reply(detail.text, { toolCallCount: 1 })]);
+  await waitFor(() => expect(root.querySelector(".message.streaming")).toBeNull());
+  expect(toggle().checked).toBe(false);
+  getByText(root, "kept");
+  await waitFor(() => expect(load).toBeDefined());
+  const before = toggle();
+  load();
+  await waitFor(() => expect(before.isConnected).toBe(false));
+  await waitFor(() => expect(toggle().checked).toBe(false));
+  getByText(root, "kept");
+  addPendingSend("Go on.", "interrupt");
+  await waitFor(() => getByText(root, "Go on."));
+  expect(toggle().checked).toBe(false);
+});

@@ -64,6 +64,25 @@ describe("layoutFlow", () => {
     expect(long.path).toContain("Q");
   });
 
+  it("gives the side lane more air when the width has room for it, with the parts still centred", () => {
+    const tight = layoutFlow(route, 0);
+    const roomy = layoutFlow(route, 900);
+    expectClear(roomy);
+    // From the label on the lane to the nearest other part or label.
+    const clear = ({ nodes, links }: FlowLayout) => {
+      const lane = links[5].label!;
+      const others = [...nodes, ...links.slice(0, 5).flatMap((entry) => entry.label ?? [])];
+      return Math.min(...others.map((box) => box.x)) - (lane.x + lane.width);
+    };
+    expect(Math.round(clear(tight))).toBe(8);
+    expect(Math.round(clear(roomy))).toBe(28);
+    // The same air on the right, so the column does not move in its block.
+    expect(roomy.width).toBe(tight.width + 40);
+    expect(centers(roomy, "x")[0]).toBe(centers(tight, "x")[0] + 20);
+    // With less room, it takes only what there is.
+    expect(layoutFlow(route, tight.width + 10).width).toBe(tight.width + 10);
+  });
+
   it("draws a path for circles, for a link from a part to itself and for links of one pair", () => {
     const circle = {
       nodes: [part("a"), part("b"), part("c")],

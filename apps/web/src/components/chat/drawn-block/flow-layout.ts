@@ -22,6 +22,8 @@ type Route = { commands: Command[]; label?: FlowBox };
 
 /** The round corner of a link that runs down the side. */
 const CORNER = 12;
+/** The most air that the lanes at the side get, on top of the least distance. */
+const AIR = 20;
 /** How far a link from a part to itself stands out. */
 const LOOP = 24;
 
@@ -39,7 +41,7 @@ function curve(points: Point[]): Command[] {
   return commands;
 }
 
-function lay(input: FlowInput, direction: "LR" | "TB") {
+function lay(input: FlowInput, direction: "LR" | "TB", air = 0) {
   const across = direction === "LR";
   const labelled = input.links.some((entry) => entry.label);
   const graph = new dagre.graphlib.Graph({ multigraph: true });
@@ -173,7 +175,7 @@ function lay(input: FlowInput, direction: "LR" | "TB") {
   far.forEach(([[from, to], at], lane) => {
     const a = nodes[from];
     const b = nodes[to];
-    const x = edge - 8 - Math.max(side, CORNER) - lane * (2 * side + 14);
+    const x = edge - 8 - air - Math.max(side, CORNER) - lane * (2 * side + 14);
     const turn = Math.sign(b.y - a.y) * CORNER;
     const size = input.links[at].label;
     routes[at] = {
@@ -187,11 +189,11 @@ function lay(input: FlowInput, direction: "LR" | "TB") {
     const size = input.links[at].label;
     return { commands: curve(edges[at].points), label: size && centered(edges[at], size) };
   });
-  return { nodes: nodes.map((node) => centered(node, node)), links };
+  return { nodes: nodes.map((node) => centered(node, node)), links, lanes: far.length > 0 };
 }
 
 /** Moves the drawing so that all of it starts at 0, and gives its size. */
-function framed({ nodes, links }: ReturnType<typeof lay>, direction: "LR" | "TB"): FlowLayout {
+function framed({ nodes, links }: ReturnType<typeof lay>, direction: "LR" | "TB", right = 0): FlowLayout {
   const points = [
     ...[...nodes, ...links.flatMap((link) => link.label ?? [])].flatMap((box) => [box, { x: box.x + box.width, y: box.y + box.height }]),
     ...links.flatMap((link) => link.commands.flatMap(([, ...at]) => at)),
@@ -202,7 +204,7 @@ function framed({ nodes, links }: ReturnType<typeof lay>, direction: "LR" | "TB"
   const move = <T extends Point>(at: T): T => ({ ...at, x: round(at.x - left), y: round(at.y - top) });
   return {
     direction,
-    width: Math.ceil(Math.max(...points.map((point) => point.x)) - left + 1),
+    width: Math.ceil(Math.max(...points.map((point) => point.x)) - left + 1) + right,
     height: Math.ceil(Math.max(...points.map((point) => point.y)) - top + 1),
     nodes: nodes.map(move),
     links: links.map(({ commands, label }) => ({
@@ -241,5 +243,9 @@ export function layoutFlow(input: FlowInput, width: number): FlowLayout {
     const across = framed(lay(input, "LR"), "LR");
     if (across.width <= width) return across;
   }
-  return framed(lay(input, "TB"), "TB");
+  const column = lay(input, "TB");
+  const tight = framed(column, "TB");
+  // Room to spare goes to both sides: the lanes move out, and the parts stay centred.
+  const air = column.lanes ? Math.min(AIR, Math.floor((width - tight.width) / 2)) : 0;
+  return air > 0 ? framed(lay(input, "TB", air), "TB", air) : tight;
 }

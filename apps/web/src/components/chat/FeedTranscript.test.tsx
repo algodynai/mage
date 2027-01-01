@@ -1453,7 +1453,7 @@ it("sends the label without an action, and never the hidden data of the action",
 
 it("keeps the button of an earlier text part off while the reply still runs", async () => {
   const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer: async () => {} });
-  const call = { id: "t1", name: "bash", label: "Count trays", status: "running" as const, startedAt: finished };
+  const call = { id: "t1", name: "bash", label: "Count trays", status: "running" as const, startedAt: finished, isError: false };
   frame([], { runId: "turn", text: "", reasoning: [], toolCalls: [call],
     parts: [{ type: "text", text: orderReply, timestamp: finished }, { type: "tool", call }, { type: "text", text: "Done.", timestamp: later }] });
   await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("true"));

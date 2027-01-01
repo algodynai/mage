@@ -523,3 +523,73 @@ it("stores nothing when a job or webhook becomes Team while its script runs", as
     await gateway.close();
   }
 }, 90_000);
+
+it("keeps a repeated schedule across a restart, and wakes its project one time for each of two ticks", async () => {
+  // The run history gives the scheduled time of each tick.
+  const gateway = await start({ extraConfig: { enableCronMonitoring: true } });
+  try {
+    const project = await newProject(gateway);
+    const other = await newProject(gateway, "Second orchard");
+    // No tick is due before the restart ends.
+    await trigger(gateway, project, {
+      action: "add", kind: "schedule", label: "Often", instruction: "Look again.",
+      cron: "*/10 * * * * *", tz: "UTC", startAt: new Date(Date.now() + 15_000).toISOString(),
+    });
+    gateway.script("First tick.", "Second tick.");
+    await gateway.restart();
+    expect(await woken(gateway, project)).toEqual([]);
+
+    const tick = async (answer: string) => {
+      await vi.waitFor(async () => expect((await messages(gateway, project)).at(-1)?.text).toBe(answer), { timeout: 30_000, interval: 200 });
+    };
+    await tick("First tick.");
+    expect(await woken(gateway, project)).toHaveLength(1);
+    await tick("Second tick.");
+    expect(await woken(gateway, project)).toHaveLength(2);
+    const [job] = await jobsFile(gateway);
+    const { runs } = await (await gateway.request("local", `/api/schedules/pilot/${job!.id}/runs`)).json() as { runs: { firedAt: string }[] };
+    const [first, second] = runs.map(({ firedAt }) => Date.parse(firedAt)).sort((a, b) => a - b);
+    // Two ticks in a row: no tick between them was lost.
+    expect(second! - first!).toBe(10_000);
+    expect(await woken(gateway, other)).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);
+
+it("runs no filter script for a webhook call while its trigger is paused or its project is archived", async () => {
+  const gateway = await start();
+  try {
+    const project = await newProject(gateway);
+    await script(gateway, "filter.sh", `echo ran >> "${gateway.home}/filtered"`);
+    await fs.writeFile(path.join(gateway.home, "agents", "pilot", "bugs.md"), "---\nscript: scripts/filter.sh\n---\nHandle it.\n");
+    const added = await addWebhook(gateway, project, "bugs.md");
+    await approve(gateway, added.trigger.webhook!);
+    const runs = async () => (await fs.readFile(path.join(gateway.home, "filtered"), "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+    // The webhook route answers after the script and the handoff, so no wait is necessary.
+    const deliver = async (number: number) => expect((await post(added.url!, bug(number))).status).toBe(200);
+    const quiet = async (number: number, count: number) => {
+      await deliver(number);
+      expect(await runs()).toBe(count);
+      expect(await woken(gateway, project)).toHaveLength(count);
+    };
+    const wakes = async (number: number, count: number) => {
+      gateway.script("Noted.");
+      await deliver(number);
+      expect(await runs()).toBe(count);
+      await vi.waitFor(async () => expect(await woken(gateway, project)).toHaveLength(count), { timeout: 30_000 });
+      await gateway.waitForIdle("local", project.sessionId);
+    };
+
+    await trigger(gateway, project, { action: "pause", trigger: added.trigger.id });
+    await quiet(1, 0);
+    await trigger(gateway, project, { action: "resume", trigger: added.trigger.id });
+    await wakes(2, 1);
+    await call(gateway, "project_archive", { project: project.id });
+    await quiet(3, 1);
+    await call(gateway, "project_archive", { project: project.id, archived: false });
+    await wakes(4, 2);
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);

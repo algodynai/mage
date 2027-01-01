@@ -2,7 +2,8 @@ import type { AgentConfig } from "@mage/shared";
 import { shorten } from "../durable/memory.js";
 import { getAgent } from "../config/index.js";
 import { oneLine } from "../history/condense.js";
-import { previewText } from "@mage/shared/plain-text";
+import { plainText, previewText } from "@mage/shared/plain-text";
+import { hasPage } from "@mage/shared/ui-page";
 import { activityExcerpt } from "../durable/feed.js";
 import type { LoopMemory, LoopThread } from "../durable/host.js";
 import type { DurableWeb } from "../durable/web.js";
@@ -43,6 +44,8 @@ export type OpenLoop = {
   key?: string;
   /** Only on a waiting item. */
   read?: boolean;
+  /** Only on a waiting question whose text has a drawn block with a button, in a place that can draw it. */
+  page?: true;
 };
 
 /** An item that an agent or the memory keeper closed, under the ID that it has when it is open. */
@@ -53,7 +56,8 @@ export type ClosedLoop = Pick<OpenLoop, "id" | "agent" | "place" | "text" | "hre
 
 export type OpenLoopExchange = {
   request?: { author: string; self: boolean; text: string; at: number };
-  reply?: { text: string; at: number };
+  /** `message`: the ID of the reply in the chat feed, only for a reply of a private chat. */
+  reply?: { text: string; at: number; message?: string };
   mark?: number;
 };
 
@@ -165,6 +169,39 @@ function roomLoops(rooms: RoomStore, room: RoomSummary, userId: string, asked: A
   });
 }
 
+/** Clients read the list every few seconds, so each text is parsed once. */
+const pages = new Map<string, boolean>();
+const pageTexts = 500;
+
+function textHasPage(text: string): boolean {
+  // Most texts have no block: they stay out of the cache.
+  if (!text.includes("openui-lang")) return false;
+  let page = pages.get(text);
+  if (page === undefined) {
+    page = hasPage(text);
+    if (pages.size >= pageTexts) pages.delete(pages.keys().next().value!);
+    pages.set(text, page);
+  }
+  return page;
+}
+
+/** The places that can draw a page: not a room, a hidden thread of a project or a memory loop. */
+const drawsPages = ({ kind, thread }: OpenLoop["place"]) => kind === "main" || kind === "none" || (kind === "thread" && !thread!.hidden);
+
+/** The exchange of a place that cannot draw a page: no block in it. */
+const asPlainText = ({ request, reply, ...rest }: OpenLoopExchange): OpenLoopExchange => ({
+  ...rest,
+  ...(request && { request: { ...request, text: plainText(request.text) } }),
+  ...(reply && { reply: { ...reply, text: plainText(reply.text) } }),
+});
+
+/** Whether a client can show the page of a question and send an answer to it. */
+function pageMark({ waiting, key, context, exchange }: Question): { page?: true } {
+  // A question of a chat needs the ID of its reply: without it no client can answer the page.
+  const text = key !== undefined ? context : exchange?.reply?.message && exchange.reply.text;
+  return waiting !== false && text && textHasPage(text) ? { page: true } : {};
+}
+
 /** The place of one question, or nothing when it is closed to the user now. */
 async function questionLoops(input: OpenLoopsInput, questions: Question[]): Promise<OpenLoop[]> {
   const { agents, web, rooms } = input;
@@ -179,7 +216,7 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
   const found = await Promise.all(questions.map(async (question): Promise<OpenLoop | undefined> => {
     if (!question.where) {
       const agent = agents.find(({ id }) => id === question.agentId);
-      return agent && { ...item(question), agent: localAgent(agent), place: { kind: "none" }, href: href("/chat/" + encodeURIComponent(agent.id)) };
+      return agent && { ...item(question), ...pageMark(question), agent: localAgent(agent), place: { kind: "none" }, href: href("/chat/" + encodeURIComponent(agent.id)) };
     }
     const [kind, agentId, threadId] = question.where;
     const agent = kind === "a" && agents.find(({ id }) => id === agentId);
@@ -191,7 +228,7 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
       if (!thread) return;
       place = { kind: "thread", thread };
     }
-    return { ...item(question), agent: localAgent(agent), place, href: href("/chat/" + encodeURIComponent(agentId), threadId ?? undefined) };
+    return { ...item(question), ...(drawsPages(place) && pageMark(question)), agent: localAgent(agent), place, href: href("/chat/" + encodeURIComponent(agentId), threadId ?? undefined) };
   }));
   // The private reads take time: the access checks of the rooms follow them, without a gap before the room reads.
   const accessible = questions.some(({ where }) => where?.[0] === "r") ? await rooms?.listAccessibleRooms(user) ?? [] : [];
@@ -466,14 +503,18 @@ async function privateExchange(
   const unread = unreadReply({ finishedReply }, conversationSeenAt(read, agentId, threadId));
   const reply = unread || latest?.role !== "user" ? finishedReply : undefined;
   const request = reply ? conversation.request : lastRequest;
-  return {
+  const exchange: OpenLoopExchange = {
     ...(request && { request: {
       author: request.sender || roomPerson(user).name,
       self: !request.senderId || request.senderId === user,
       text: request.text, at: request.timestamp,
     } }),
-    ...(reply && { reply: { text: reply.text, at: reply.at }, mark: reply.at }),
+    ...(reply && { reply: { text: reply.text, at: reply.at, message: reply.id }, mark: reply.at }),
   };
+  if (threadId === null) return exchange;
+  // A thread that is gone or closed to the user now counts as hidden: no block leaves without that check.
+  const thread = (await web.loopThreadTitles(agent, user)).get(threadId);
+  return thread && !thread.hidden ? exchange : asPlainText(exchange);
 }
 
 async function roomExchange(
@@ -493,14 +534,14 @@ async function roomExchange(
   const request: RoomMessage | undefined = !reply ? (asked ? last : undefined)
     : (answered ? rooms.message(room.id, answered, threadId) : undefined) ??
       rooms.newestMessage(room.id, threadId, "person", reply.seq);
-  return {
+  return asPlainText({
     ...(request && { request: {
       author: request.authorName,
       self: !request.agentId && request.authorId === user,
       text: request.text, at: request.timestamp,
     } }),
     ...(reply && { reply: { text: reply.text, at: reply.timestamp }, mark: reply.seq }),
-  };
+  });
 }
 
 /** The last exchange of a reply or thread item, or the stored one of a question. Undefined for an unknown ID and for a forbidden one. */
@@ -509,16 +550,18 @@ export async function openLoopExchange(
 ): Promise<OpenLoopExchange | { reply: { text: string; at?: number } } | undefined> {
   if (id.startsWith("q_")) {
     const question = (await listedQuestions(input)).find((question) => question.id === id);
-    if (!question || !(await questionLoops(input, [question])).length) return;
-    if (question.key === undefined) return question.exchange;
-    const suggested = question.suggestedAnswer && "**Suggested answer:** " + question.suggestedAnswer;
-    return { reply: { text: [question.context, suggested].filter(Boolean).join("\n\n"), at: question.at } };
+    const [loop] = question ? await questionLoops(input, [question]) : [];
+    if (!loop) return;
+    const suggested = question!.suggestedAnswer && "**Suggested answer:** " + question!.suggestedAnswer;
+    const found = question!.key === undefined ? question!.exchange
+      : { reply: { text: [question!.context, suggested].filter(Boolean).join("\n\n"), at: question!.at } };
+    return found && (drawsPages(loop.place) ? found : asPlainText(found));
   }
   const memory = memoryId(id);
   if (memory) {
     const document = await memoryDocument(input, memory.agentId, memory.key);
     const topic = document?.topics.find((topic) => topic.id === memory.topicId);
-    return topic && { reply: { text: topic.fullNote ?? topic.note, ...(topic.updatedAt !== undefined && { at: topic.updatedAt }) } };
+    return topic && { reply: { text: plainText(topic.fullNote ?? topic.note), ...(topic.updatedAt !== undefined && { at: topic.updatedAt }) } };
   }
   const parts = decodeId(id);
   if (parts?.length !== 3) return;

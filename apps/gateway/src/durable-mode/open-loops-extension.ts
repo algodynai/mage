@@ -2,7 +2,7 @@ import type { DeliverySink, Extension, ExtensionAgentToolContext } from "@mage/s
 import { z } from "zod";
 import { readOpenLoops } from "./open-loops-read.js";
 import { startOpenLoopsTidy, stopOpenLoopsTidy } from "./open-loops-tidy.js";
-import { openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, tagOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
+import { contextLimit, openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, tagOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { durableAgentEligible } from "./resolve.js";
 
 const postDescription =
@@ -31,7 +31,7 @@ function parameters(required: string[], properties: Record<string, unknown>, mul
 const postFields = {
   key,
   question: text(240, "One sentence. The text of the list row."),
-  context: text(8_000, "What the person needs to decide."),
+  context: text(contextLimit, "What the person needs to decide."),
   suggestedAnswer: text(1_000),
   due: { type: "string", description: "YYYY-MM-DD" },
   source: {

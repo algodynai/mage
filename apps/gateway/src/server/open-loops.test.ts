@@ -61,7 +61,7 @@ it("lists Main and private thread replies, and a read clears only that conversat
     expect(items[0]).toMatchObject({ type: "reply", agent: { id: "pilot" } });
     expect(await (await exchange(gateway, items[2]!.id)).json()).toEqual({
       request: { author: "Local user", self: true, text: "Count the beds.", at: expect.any(Number) },
-      reply: { text: "**Three** beds.", at: items[2]!.at },
+      reply: { text: "**Three** beds.", at: items[2]!.at, message: expect.any(String) },
       mark: items[2]!.at,
     });
 

@@ -190,6 +190,8 @@ export type DurableHostOptions = {
   onActivity?: (owner: string) => void;
   /** A reply of Main or of a private thread settled. */
   onPrivateReply?: (reply: { userId: string; threadId: string | null; replyKey: string; read(): Promise<PrivateTurn | undefined> }) => void;
+  /** A person answered the block of a reply of Main or of a private thread. It does not throw. */
+  onAnswer?: (answer: { userId: string; threadId: string | null; reply: { message: string; at: number } }) => Promise<void>;
   /** The questions that this agent already asks in the chats of a memory audience. */
   openQuestions?: ReadOpenQuestions;
   deliveryFixture?: DeliveryFixture;
@@ -710,9 +712,14 @@ export class DurableHost {
   }
 
   async admitWeb(sender: WebSender, input: DurableWebInput & { threadId?: string }, deviceTurnToken?: string) {
-    const { conversation, submission, inTurn } = await this.acceptWebInput(sender, input, deviceTurnToken);
+    const { conversation, submission, inTurn, repliedAt } = await this.acceptWebInput(sender, input, deviceTurnToken);
     // Read after admission, so that a retry gets the saved record too.
     const answered = input.answer && await this.answeredFor(conversation, input.answer.to.message, input.clientSendId);
+    // Also on a retry, which changes nothing more. A refused send does not come here.
+    if (repliedAt !== undefined) {
+      await this.options.onAnswer?.({ userId: sender.id, threadId: input.threadId ?? null,
+        reply: { message: input.answer!.to.message, at: repliedAt } });
+    }
     return { status: "accepted" as const, submissionId: submission.id, ...(inTurn && { inTurn }), ...(answered && { answered }) };
   }
 
@@ -823,14 +830,14 @@ export class DurableHost {
   }
 
   private async acceptWebInput(sender: WebSender, input: WebSubmission, deviceTurnToken?: string) {
-    const { conversation, submission, duplicate, inTurn } = await this.admitWebInput(sender, input, deviceTurnToken);
+    const { conversation, submission, duplicate, inTurn, repliedAt } = await this.admitWebInput(sender, input, deviceTurnToken);
     void this.attachSubmission(conversation, submission, sender.id, !duplicate)
       .then((wait) => wait())
       .finally(() => this.clearDeviceTurnToken(conversation.id, duplicate, deviceTurnToken))
       .catch((error: unknown) => {
         logError("Could not complete Durable web submission", error, { agentId: this.agent.id, submissionId: submission.id });
       });
-    return { conversation, submission, duplicate, inTurn };
+    return { conversation, submission, duplicate, inTurn, repliedAt };
   }
 
   /** The record that this send made. Admission also takes a send ID that another message used as a retry. */
@@ -875,11 +882,13 @@ export class DurableHost {
       await checkScope();
       return true;
     };
+    let repliedAt: number | undefined;
     if (answer) {
       const reply = await this.feed.forkPoint(conversation, answer.to.message);
       if (reply?.role !== "assistant" || !hasDrawnBlock(reply.text)) {
         throw new ThreadError(404, "This message has no block to answer");
       }
+      repliedAt = reply.completedAt;
     }
     const admitted = await this.admit(conversation, {
       surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, answer, deviceTurnToken, subagent, extension, agent, trigger,
@@ -894,7 +903,7 @@ export class DurableHost {
       await checkScope();
       throw error;
     });
-    return { conversation, ...admitted };
+    return { conversation, repliedAt, ...admitted };
   }
 
   submitChannel(input: DmChannelInput, eligible: () => Promise<boolean>, onCommitted?: () => void | Promise<void>): Promise<ChannelAdmission> {

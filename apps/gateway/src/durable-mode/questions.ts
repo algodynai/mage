@@ -13,14 +13,15 @@ import { serializeByKey } from "../util/serialize.js";
 import type { OpenLoopExchange } from "./open-loops.js";
 import { checkQuestions } from "./question-check.js";
 import {
-  applyQuestionCheck, dropQuestions, isUserId, openQuestionsAt, openQuestionsFor, readQuestions, setHandledQuestions, type Question, type QuestionPlace, type QuestionReply,
+  applyQuestionCheck, conversationId, dropQuestions, isUserId, openQuestionsAt, openQuestionsFor, readQuestions, setHandledQuestions, setHandledReply, type Question, type QuestionPlace, type QuestionReply,
 } from "./question-store.js";
 
 /** What a settled reply answered, and the reply itself. */
 export type PrivateTurn = {
   /** The messages of the person that the run answered, oldest first. */
   requests: { sender?: string; senderId?: string; text: string; timestamp: number }[];
-  reply: { text: string; at: number };
+  /** `message`: the ID of the reply in the chat feed. */
+  reply: { text: string; at: number; message: string };
 };
 
 type Judgement = {
@@ -239,6 +240,22 @@ export class Questions {
   async deleteThread(userId: string, where: QuestionPlace) {
     const { at, matches } = this.thread(userId, where);
     await this.drop(userId, at, matches);
+  }
+
+  /**
+   * A person answered the block of a reply in the chat: its questions are done. The reply is handled too, so that
+   * a check of it that ends later asks nothing. The message counts more than this mark, so it does not throw.
+   */
+  async answered(agentId: string, userId: string, { threadId, reply }: { threadId: string | null; reply: { message: string; at: number } }) {
+    const where: QuestionPlace = ["a", agentId, threadId];
+    try {
+      // First the mark: a check between the two steps then asks nothing.
+      await setHandledReply(this.dataDir, account(userId), conversationId(where), reply.at);
+      await this.setHandled(userId, (question) => !!question.where && question.where.every((part, index) => part === where[index]) &&
+        question.exchange?.reply?.message === reply.message, true);
+    } catch (error) {
+      logError("Could not handle the question of an answered reply", error, { agentId });
+    }
   }
 
   /** Handles the matching questions of a person, or clears that. */

@@ -38,15 +38,15 @@ export type DeliveryRun = {
  * What a resolved run pushes to its targets, or `undefined` when it stays
  * silent. A failure ALWAYS delivers: a watchdog must not fail quietly.
  */
-export function deliveryText(run: DeliveryRun, written = (text: string) => text): string | undefined {
+export function deliveryText(run: DeliveryRun, written = (text: string) => text, cut = truncate): string | undefined {
   if (run.status === "error") {
     const error = run.errorMessage?.trim() || "Scheduler job failed";
-    return truncate(written(`Cron job "${run.jobName}" failed:\n${error}`));
+    return cut(written(`Cron job "${run.jobName}" failed:\n${error}`));
   }
   if (run.silentTick) return undefined;
   const response = run.response?.trim();
   if (!response || isNoReply(response)) return undefined;
-  return truncate(written(response));
+  return cut(written(response));
 }
 
 /**
@@ -64,7 +64,8 @@ export async function deliverRunResult(input: {
 }): Promise<DeliveryOutcome[]> {
   const targets = input.targets ?? [];
   if (targets.length === 0) return [];
-  const source = deliveryText(input.run);
+  // The whole source: Open loops draws a block, and its sink has its own limit.
+  const source = deliveryText(input.run, undefined, (text) => text);
   if (source === undefined) {
     await settleSinks(input, targets);
     return [];
@@ -86,7 +87,6 @@ export async function deliverRunResult(input: {
         sink({
           agent: input.agent,
           destination: { channel: target.channel, user: target.user },
-          // Open loops draws a block.
           text: target.target === "openLoops" ? source : readable,
           job: input.job,
         })

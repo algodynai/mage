@@ -287,7 +287,7 @@ describe("a job result with a drawn block", () => {
     expect(text.endsWith("[truncated]")).toBe(true);
   });
 
-  it("keeps its source for Open loops, which draws it", async () => {
-    expect(await run("openLoops", response)).toBe(`${response.slice(0, 3_988)}\n[truncated]`);
+  it("keeps its whole source for Open loops, which draws it and has its own limit", async () => {
+    expect(await run("openLoops", response)).toBe(response.trim());
   });
 });

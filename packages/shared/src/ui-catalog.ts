@@ -49,7 +49,8 @@ const components = {
     columns: z.array(text), rows: z.array(z.array(z.union([text, number]))), highlightRow: number.optional(),
   })],
   Compare: ["2-4 options side by side, one row per point, one value per option in the same order. pick = the one you recommend. Start a value with \"good: \" when it speaks for the option and with \"bad: \" when it speaks against it, e.g. \"good: 23 s\"", z.object({
-    options: z.array(z.object({ name: text, note: text.optional(), pick: z.boolean().optional() })),
+    // A missing name must not drop the option: the values would move below another one.
+    options: z.array(z.object({ name: text.default("–"), note: text.optional(), pick: z.boolean().optional() })),
     rows: z.array(z.object({ point: text, values: z.array(text) })),
   })],
   BarChart: ["Horizontal bars on one scale and one unit. unit is \"$\", \"%\" or one word. A value is a number, or [low, high] for a range. highlight = 0-based bar, limit = marked threshold", z.object({

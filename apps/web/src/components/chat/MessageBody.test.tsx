@@ -207,6 +207,26 @@ it("shows a dash for an option that is null", async () => {
   expect(rowTexts(table)[0]).toEqual(["", "Kale", "–"]);
 });
 
+it.each([
+  ["has no name", "{}", false],
+  ["has a null name", "{name: null}", false],
+  ["has a number as its name", "{name: 5}", true],
+])("keeps the column of an option that %s and shows a dash for its name", async (_case, option, partial) => {
+  const { element } = mount(around(`root = Compare([${option}, {name: "Leek"}], [{point: "Days", values: ["55", "120"]}])`));
+  const table = await waitFor(() => getByRole(element, "table"));
+  expect(getAllByRole(table, "columnheader").map((head) => head.textContent)).toEqual(["", "–", "Leek"]);
+  expect(getAllByRole(table, "cell").map((cell) => cell.textContent)).toEqual(["55", "120"]);
+  expect(queryByText(element, PARTIAL) !== null).toBe(partial);
+});
+
+it.each([true, false])("never moves a value when a long Compare row loses a wrong one (live: %s)", async (live) => {
+  const source = 'root = Stack([h, c])\nh = Heading("Seed order")\nc = Compare([{name: "Kale"}, {name: "Leek"}], [{point: "Days", values: [7, "120", "extra"]}])';
+  const { element } = mount(around(source), live);
+  await waitFor(() => getByRole(element, "heading", { name: "Seed order" }));
+  expect(queryAllByRole(element, "cell")).toEqual([]);
+  expect(queryByText(element, PARTIAL) !== null).toBe(!live);
+});
+
 it("never shows a value below the wrong option while a row is written", async () => {
   const source = around(compare('[{point: "Days", values: ["55", "120"]}, {point: "Lost", values: [7, "shade"]}]'));
   const { element, setText, setRunning } = mount("", true);
@@ -508,9 +528,9 @@ it("keeps each cell below its column when a column and a cell are an undefined n
 });
 
 it.each([
-  ["a Compare that loses an option and a value", 'root = Stack([h, c])\nh = Heading("Seed order")\nc = Compare([{name: "X"}, {name: "Y"}, {}], [{point: "Days", values: [7, "y", "z"]}])'],
+  ["a Compare that loses an option and a value", 'root = Stack([h, c])\nh = Heading("Seed order")\nc = Compare([{name: "X"}, {name: "Y"}, 5], [{point: "Days", values: [7, "y", "z"]}])'],
   ["a Table that loses a column and a cell", beside('bad = Table(["A", 5, "C"], [["x", "y"]])')],
-  ["a Compare in a Panel that loses an option and a value", 'root = Stack([h, Panel([Compare([{name: "X"}, {}], [{point: "Days", values: [7, "y"]}])])])\nh = Heading("Seed order")'],
+  ["a Compare in a Panel that loses an option and a value", 'root = Stack([h, Panel([Compare([{name: "X"}, 5], [{point: "Days", values: [7, "y"]}])])])\nh = Heading("Seed order")'],
   ["a BarChart that loses a label and has a value too many", beside('bad = BarChart(["A", 5], [1, 2])')],
 ])("never shows a value at the wrong place for %s", async (_name, source) => {
   const { element, setRunning } = mount(around(source), true);

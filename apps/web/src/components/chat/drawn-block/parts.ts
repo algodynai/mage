@@ -51,8 +51,8 @@ export function lostParts(meta: ParseResult["meta"] | undefined): boolean {
   return !!meta && (meta.unresolved.length > 0 || meta.errors.some((error) => !isOptionalProp(error)));
 }
 
-/** The list that gives the values of a component their places, when the parser left out one of its entries. */
-const LOST_PLACE = /^\/(options\/\d+(\/name)?|columns\/\d+|labels\/\d+)$/;
+/** An entry that the parser left out moves values: one of the list that gives them their places, or a value of a row. */
+const LOST_PLACE = /^\/(options\/\d+|columns\/\d+|labels\/\d+|rows\/\d+\/values\/\d+)$/;
 
 /** The statement of a component. An inline one has only its component ID, which starts with the statement. */
 const statementOf = (element: ElementNode) => element.componentId?.split(".")[0] ?? element.statementId;

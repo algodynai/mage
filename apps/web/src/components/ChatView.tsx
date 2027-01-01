@@ -10,7 +10,7 @@ import { Icon, iconName } from "./ui/Icon";
 import { ItemTitle } from "./ItemTitle";
 import { FrameView } from "./chat/FrameView";
 import { documentTitle, setChatItemTitle } from "../lib/document-title";
-import { extensionAnswers, extensionMissedRead, extensionReadFailed, findThreadItem, itemExtension, watchExtensionItems } from "../lib/extension-items";
+import { extensionAnswers, extensionItemHref, extensionLists, extensionMissedRead, extensionReadFailed, findThreadItem, itemExtension, watchExtensionItems } from "../lib/extension-items";
 import { createPanelHost, PanelButtons, PanelSurface, type PanelDefinition } from "./ui/PanelHost";
 import { createFileDrop } from "./chat/file-drop";
 import { ComposerAttachmentNotices } from "./chat/PendingAttachments";
@@ -2138,6 +2138,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const found = itemPage()!;
     return iconName(found.extension.types.find(({ id }) => id === found.item.type)?.icon);
   };
+  /** The back arrow of the chat of an item opens the list of its type, when there is one. */
+  const backFromItem = () => {
+    const { extension, item } = itemPage()!;
+    const list = extensionLists().find((other) => other.extension === extension.id && other.item.list === item.type);
+    return list ? extensionItemHref(list.extension, list.item) : "/";
+  };
   const panelButtons = () => <Show when={!isPhone()}>
     <div class="chat-toolbar-tools">
       <PanelButtons host={panels} leading />
@@ -2147,7 +2153,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const itemToolbar = () => (
     <div class="chat-toolbar">
       <Show when={isPhone()}>
-        <A href="/" class="chat-toolbar-button" aria-label="Back"><Icon name="arrow-left" /></A>
+        <A href={backFromItem()} class="chat-toolbar-button" aria-label="Back"><Icon name="arrow-left" /></A>
       </Show>
       <div class="item-toolbar">
         <ItemTitle icon={itemIcon()} title={itemPage()!.item.title} gateway={itemPage()!.extension.gateway} />

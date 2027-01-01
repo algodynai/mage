@@ -461,7 +461,7 @@ gateway. During impersonation it is the viewed person.
 | `newProject` | Only `projects` sets it. With `true` on one gateway or more, New and Add have **New project**. An older gateway drops the field. |
 | `items[].type`, `id` | The type and the ID. They name the item and give its key. |
 | `items[].title` | The text of the row. |
-| `items[].path` or `thread` | What a click opens: a page, or a chat. An item has exactly one of them. |
+| `items[].path`, `thread` or `list` | What a click opens: a page, a chat, or [the list of a type](#a-list-item). An item has exactly one of them. |
 | `items[].lastMessage`, `activityAt`, `unread`, `working` | Optional. `activityAt` is in epoch milliseconds. |
 | `items[].question` | Optional. The text of [a question that waits](#a-question-that-waits). |
 | `items[].tasks` | Optional `{ done, total }`: the number of tasks of the item, and of those that are done. |
@@ -475,6 +475,20 @@ gateway. During impersonation it is the viewed person.
 warning. It also drops an item of a type that `types` does not declare, and the
 second of two items with the same type and ID. It removes all other fields, so an
 extension gives no HTML, CSS, pin or place.
+
+#### A list item
+
+`list` is a type ID of the same answer. The item opens a page of Mage, not of the
+extension. The page shows all items of that type from this extension, on this
+gateway and on linked ones. Items with a `question` come first, then the newest
+`activityAt`. A row shows the title, the question or the last message, the agent
+of the thread, `tasks` and `workers`. Projects gives one such item, **Projects**.
+
+- The item is one entry for all gateways: its key has no gateway. The local one
+  names it. Keep its `type` and `id`, because each saved order has them.
+- Its dot shows while an item of the list has a `question`. It has no other dot.
+- The gateway drops a list item that names a type that `types` does not declare.
+  An older local gateway drops the list item of a newer linked gateway.
 
 **Limits.** These are starting values.
 

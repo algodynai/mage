@@ -11,10 +11,11 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { iconName, type IconName } from "../components/ui/Icon";
 import { capabilities } from "../lib/capabilities";
 import { buildTitle } from "../lib/document-title";
-import { answeredExtensions, extensionAnswers, extensionItemHref, extensionMissedRead, extensionReadFailed, readExtensionItems, watchExtensionItems, type AnsweredExtension } from "../lib/extension-items";
+import { answeredExtensions, extensionAnswers, extensionItemHref, extensionLists, extensionMissedRead, extensionReadFailed, readExtensionItems, watchExtensionItems, type AnsweredExtension } from "../lib/extension-items";
 import { decodeRouteParam } from "../lib/path";
 import { putAtTopOfGroup, sidebarArrangement } from "../lib/sidebar-arrangement";
 import { showToast } from "../lib/toast";
+import { ExtensionList } from "./ExtensionList";
 import "./ExtensionItem.css";
 
 /** The 2 messages of a page. All other shapes and fields are ignored. */
@@ -76,6 +77,22 @@ function ItemPage() {
       }
     }
   };
+  /**
+   * The list of the open address. Its address has no gateway, and the local one comes first. It stays while a gateway
+   * or extension that has it misses a read.
+   */
+  const list = () => {
+    if (gateway() !== undefined || entryPath() !== undefined) return;
+    const [extension, type, id] = [params.extension, params.type, params.id].map((part) => decodeRouteParam(part!));
+    // A local item with a page keeps its address, as its sidebar row does, also over a missed read.
+    if (page()) return;
+    const holders = extensionLists().filter((other) => other.extension === extension && other.item.type === type && other.item.id === id);
+    const first = holders[0];
+    if (!first) return;
+    const icon = iconName(first.types.find((other) => other.id === type)?.icon);
+    const away = holders.filter((other) => extensionMissedRead({ gateway: other.gateway, id: extension! }));
+    return { extension: extension!, type: first.item.list!, title: first.item.title, icon, away: away.map((other) => other.gateway) };
+  };
   // An open page stays while its gateway or its extension misses a read, so the person keeps what they typed.
   const page = createMemo((previous: Page | undefined): Page | undefined => {
     const next = answered();
@@ -84,7 +101,7 @@ function ItemPage() {
   });
 
   createEffect(() => {
-    const title = page()?.title;
+    const title = list()?.title ?? page()?.title;
     if (title) document.title = buildTitle([title], capabilities.branding?.name);
   });
 
@@ -142,6 +159,8 @@ function ItemPage() {
   return (
     <div class="item-page">
       <Switch>
+        {/* Not keyed: a new read keeps the page, its scroll and its focus. */}
+        <Match when={list()}>{(shown) => <ExtensionList {...shown()} />}</Match>
         <Match when={page()}>
           {/* Each address gets a new frame, so that one press on Back leaves the item. */}
           <Show when={JSON.stringify([page()!.address, page()!.url])} keyed>

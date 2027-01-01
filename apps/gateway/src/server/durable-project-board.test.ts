@@ -215,7 +215,8 @@ it("gives no other person the board, and no token to an admin who views the app 
 async function sidebarItems(gateway: Gateway, user: User = "local") {
   const body = await (await gateway.request(user, "/api/me/sidebar-extensions")).json() as
     { extensions: { id: string; items: { id: string; thread: { panel?: object }; question?: string }[] }[] };
-  return body.extensions.find((extension) => extension.id === "projects")!.items;
+  // Without the Projects entry, which has no thread.
+  return body.extensions.find((extension) => extension.id === "projects")!.items.filter(({ id }) => id !== "all");
 }
 
 it("gives each project its board button and the question that waits, and a broken task list affects one project only", async () => {

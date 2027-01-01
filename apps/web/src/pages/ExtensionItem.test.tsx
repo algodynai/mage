@@ -21,6 +21,7 @@ const broken = { id: "pantry", name: "Pantry", status: "unavailable" };
 const unavailable = "This item is not available";
 
 let answer: () => Response;
+const agents = [{ id: "lead", name: "Project Lead" }, { id: "scout@Mac-Studio", name: "Scout", gateway: "Mac-Studio" }];
 let stored: Arrangement;
 let writes: Arrangement[];
 let durable: boolean;
@@ -46,6 +47,7 @@ beforeEach(() => {
     const url = String(input);
     if (url === "/api/me/durable-mode") return Response.json({ enabled: durable, threadsAsTabs: true });
     if (url === "/api/me/sidebar-extensions") return answer();
+    if (url === "/api/agents") return Response.json(agents);
     if (url === views) {
       const body = JSON.parse(String(init!.body));
       prepared.push(body);
@@ -361,5 +363,167 @@ describe("an item that opens a thread", () => {
     await framed("/x/pantry/jar/plum");
     post({ type, item: { type: "jar", id: "talk" } });
     await vi.waitFor(() => expect(chat()).toBe("/chat/cook?thread=t-1"));
+  });
+});
+
+// ALG-1294: the page of a list. Seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+const entry = { type: "list", id: "all", key: "ext//projects/list/all", title: "Projects", list: "project" };
+const project = (id: string, more: object = {}, agentId = "lead") => ({ type: "project", id, key: "ext//projects/project/" + id,
+  title: id, thread: { agentId, id: "t-" + id, ...(agentId === "lead" && { role: "Lead" }) }, ...more });
+const projects = (...items: object[]) => ({ id: "projects", name: "Projects", status: "ok", entries: [], items,
+  types: [{ id: "list", name: "Project list", icon: "folder-kanban" }, { id: "project", name: "Project", icon: "square-kanban" }] });
+const listPath = "/items/projects/list/all";
+
+/** The sections of the page: each heading with the titles of its rows. */
+const sections = (container: HTMLElement) => [...container.querySelectorAll("section")].map((section) =>
+  [section.querySelector("h2")!.textContent, ...[...section.querySelectorAll("a h3")].map((title) => title.textContent)]);
+
+describe("the page of a list", () => {
+  it("shows the items of all gateways, those with a question first, then the newest", async () => {
+    giveBoth([projects(entry,
+      project("Orchard", { activityAt: 30, lastMessage: "Lead: The gate is done.", tasks: { done: 5, total: 7 }, workers: 1 }),
+      project("Kiln", { activityAt: 10, question: "Which clay do you want for the tiles?", lastMessage: "Lead: Ready.",
+        tasks: { done: 0, total: 0 }, workers: 0 }),
+      project("Cellar", { activityAt: 40, lastMessage: "You: Count them.", tasks: { done: 1, total: 4 }, workers: 2 }),
+      project("Attic", { activityAt: 20, working: true, tasks: { done: 2, total: 2 }, workers: 0 }),
+    )], studio([], { ...projects(entry,
+      project("Barn", { activityAt: 25, working: true, lastMessage: "Scout: Sweeping." }, "scout@Mac-Studio"),
+      project("Shed", { activityAt: 5 }, "scout@Mac-Studio"),
+    ) }));
+    const { view, container, frame } = await mount(listPath);
+    const row = (title: string) => view.getByRole("heading", { level: 3, name: title }).closest("a")!;
+    await vi.waitFor(() => expect(within(row("Barn")).getByText("Scout")).toBeTruthy());
+    expect(frame()).toBeNull();
+    const header = within(container.querySelector("header")!);
+    expect(header.getByRole("heading", { name: "Projects" })).toBeTruthy();
+    expect(header.getByText("1 needs you")).toBeTruthy();
+    expect(document.title).toContain("Projects");
+    expect(sections(container)).toEqual([["Needs you1", "Kiln"], ["Other projects5", "Cellar", "Orchard", "Barn", "Attic", "Shed"]]);
+
+    const said = (title: string) => [...row(title).querySelectorAll("p")].map((line) => line.textContent);
+    expect(said("Kiln")).toEqual(["Which clay do you want for the tiles?", "No tasks yet", "No workers running"]);
+    expect(said("Orchard")).toEqual(["The gate is done.", "1 worker", "5 of 7 tasks done"]);
+    expect(said("Cellar")).toEqual(["You: Count them.", "2 workers", "1 of 4 tasks done"]);
+    expect(said("Attic")).toEqual(["2 of 2 tasks done", "Working"]);
+    // An older gateway gives no numbers.
+    expect(said("Barn")).toEqual(["Sweeping.", "Working"]);
+    expect(said("Shed")).toEqual([]);
+
+    expect(within(row("Orchard")).getByText("Project Lead")).toBeTruthy();
+    expect(within(row("Orchard")).queryByText(/^@/)).toBeNull();
+    expect(within(row("Barn")).getByText("@Mac-Studio")).toBeTruthy();
+    expect(row("Orchard").getAttribute("href")).toBe("/chat/lead?thread=t-Orchard");
+    row("Kiln").click();
+    await vi.waitFor(() => expect(view.getByText("Chat page")).toBeTruthy());
+  });
+});
+
+describe("a list page without its items", () => {
+  const studioAway = { gateway: "Mac-Studio", status: "unavailable" };
+  const theirs = (...items: object[]) => ({ gateway: "Mac-Studio", status: "ok", extensions: [projects(...items)] });
+  const read = async () => { changed(); await settle(); };
+
+  it("says that there is none, and counts all of them without a question", async () => {
+    giveBoth([projects(entry)]);
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(view.getByText("No projects yet")).toBeTruthy());
+    expect(within(container.querySelector("header")!).queryByText(/you$/)).toBeNull();
+    giveBoth([projects(entry, project("Kiln"))]);
+    await read();
+    expect(view.queryByText("No projects yet")).toBeNull();
+    expect(sections(container)).toEqual([["All projects1", "Kiln"]]);
+    giveBoth([projects(entry, project("Kiln", { question: "Which clay?" }), project("Attic", { question: "Which box?" }))]);
+    await read();
+    expect(within(container.querySelector("header")!).getByText("2 need you")).toBeTruthy();
+    expect(sections(container).map(([heading]) => heading)).toEqual(["Needs you2"]);
+  });
+
+  it("stays while the only gateway that has it does not answer, and says so", async () => {
+    giveBoth([], theirs(entry, project("Barn", {}, "scout@Mac-Studio")));
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(sections(container)).toEqual([["All projects1", "Barn"]]));
+    giveBoth([], studioAway);
+    await read();
+    expect(view.getByText("Mac-Studio did not answer.")).toBeTruthy();
+    expect(view.queryByText("No projects yet")).toBeNull();
+    expect(within(container.querySelector("header")!).getByRole("heading", { name: "Projects" })).toBeTruthy();
+    giveBoth([], theirs(entry, project("Barn", {}, "scout@Mac-Studio")));
+    await read();
+    expect(sections(container)).toEqual([["All projects1", "Barn"]]);
+    expect(view.queryByText("Mac-Studio did not answer.")).toBeNull();
+  });
+
+  it("keeps the local items while a linked gateway does not answer, and names it when none is left", async () => {
+    giveBoth([projects(entry, project("Kiln"))], theirs(entry, project("Barn", {}, "scout@Mac-Studio")));
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(sections(container)).toEqual([["All projects2", "Kiln", "Barn"]]));
+    giveBoth([projects(entry, project("Kiln"))], studioAway);
+    await read();
+    expect(sections(container)).toEqual([["All projects1", "Kiln"]]);
+    expect(view.queryByText("Mac-Studio did not answer.")).toBeNull();
+    giveBoth([projects(entry)], studioAway);
+    await read();
+    expect(view.getByText("Mac-Studio did not answer.")).toBeTruthy();
+    expect(view.queryByText("No projects yet")).toBeNull();
+  });
+
+  it("stays while the local extension misses a read, and says so", async () => {
+    giveBoth([projects(entry, project("Kiln"))]);
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(sections(container)).toEqual([["All projects1", "Kiln"]]));
+    giveBoth([{ id: "projects", name: "Projects", status: "unavailable" }]);
+    await read();
+    expect(view.getByText("Projects did not answer.")).toBeTruthy();
+    expect(view.queryByText("This item is not available")).toBeNull();
+  });
+});
+
+describe("the edges of a list page", () => {
+  const theirs = (...items: object[]) => ({ gateway: "Mac-Studio", status: "ok", extensions: [projects(...items)] });
+  const read = async () => { changed(); await settle(); };
+
+  it("names an older linked gateway whose items were the only ones and that does not answer", async () => {
+    giveBoth([projects(entry)], theirs(project("Barn", {}, "scout@Mac-Studio")));
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(sections(container)).toEqual([["All projects1", "Barn"]]));
+    giveBoth([projects(entry)], { gateway: "Mac-Studio", status: "unavailable" });
+    await read();
+    expect(view.getByText("Mac-Studio did not answer.")).toBeTruthy();
+    expect(view.queryByText("No projects yet")).toBeNull();
+    giveBoth([projects(entry)], theirs());
+    await read();
+    expect(view.getByText("No projects yet")).toBeTruthy();
+  });
+
+  it("keeps the local page of an item when a linked list has its address", async () => {
+    const paged = { type: "list", id: "all", key: "ext//projects/list/all", title: "Local page", path: "/x/projects/all" };
+    giveBoth([projects(paged)], theirs(entry));
+    const { frame, framed } = await mount(listPath);
+    await framed("/x/projects/all");
+    const first = frame();
+    giveBoth([{ id: "projects", name: "Projects", status: "unavailable" }], theirs(entry));
+    await read();
+    expect(frame()).toBe(first);
+  });
+
+  it("shows no empty line for tasks that are not known", async () => {
+    giveBoth([projects(entry, project("Kiln", { workers: 2 }))]);
+    const { view } = await mount(listPath);
+    const row = await vi.waitFor(() => view.getByRole("link", { name: /Kiln/ }));
+    expect([...row.querySelectorAll("p")].map((line) => line.textContent)).toEqual(["2 workers"]);
+  });
+
+  it("opens the page of an item with a path, without an agent, and goes when its list is gone", async () => {
+    giveBoth([projects(entry, { type: "project", id: "map", key: "ext//projects/project/map", title: "Map", path: "/x/projects/map" })]);
+    const { view } = await mount(listPath);
+    const row = await vi.waitFor(() => view.getByRole("link", { name: /Map/ }));
+    expect(row.textContent).toBe("Map");
+    expect(row.getAttribute("href")).toBe("/items/projects/project/map");
+    giveBoth([projects()]);
+    await read();
+    expect(view.getByText("This item is not available")).toBeTruthy();
+    giveBoth([projects(entry)]);
+    await read();
+    expect(view.getByText("No projects yet")).toBeTruthy();
   });
 });

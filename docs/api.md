@@ -601,6 +601,10 @@ passes it on, also from a linked gateway. An item can also have
 `reply: { startedAt, finishedAt }` (both in epoch milliseconds, absent before the
 first finished reply). Mark it read with `PUT /api/me/agent-read` and `thread`.
 
+An item with `list`, a type ID, is a [list item](extensions.md#a-list-item). It
+has no `path` and no `thread`. Its `key` has an empty gateway part, also in the
+answer of a linked gateway, for example `ext//projects/list/all`.
+
 An extension that is off, removed or without sidebar items is not in the list.
 `extensions` has the extensions of this gateway only.
 

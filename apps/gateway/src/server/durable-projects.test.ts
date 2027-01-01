@@ -257,7 +257,9 @@ type Item = {
 /** The project items of one person, as the sidebar reads them. */
 async function sidebar(gateway: Gateway, user: User = "local") {
   const body = await (await gateway.request(user, "/api/me/sidebar-extensions")).json() as { extensions: { id: string; types: unknown[]; items: Item[] }[] };
-  return body.extensions.find((extension) => extension.id === "projects")!;
+  const answer = body.extensions.find((extension) => extension.id === "projects")!;
+  // The Projects entry has its own test.
+  return { ...answer, items: answer.items.filter(({ id }) => id !== "all") };
 }
 
 const json = (body: unknown, method = "POST"): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -267,7 +269,7 @@ it("gives each active project as one sidebar item with its thread, and the gatew
   try {
     const project = (await call(gateway, "project_create", { title: "Orchard" })).json();
     const created = await sidebar(gateway);
-    expect(created.types).toEqual([{ id: "project", name: "Project", icon: "square-kanban" }]);
+    expect(created.types).toContainEqual({ id: "project", name: "Project", icon: "square-kanban" });
     expect(created.items).toEqual([{
       type: "project", id: project.id, title: "Orchard", key: "ext//projects/project/" + project.id,
       thread: {
@@ -443,6 +445,26 @@ it("renames, pins, groups and archives a project from the sidebar, and keeps tha
     await gateway.close();
   }
 }, 90_000);
+
+// ALG-1294: the Projects entry. Seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+it("gives the Projects entry to each person who can use Projects, also without a project, and to no other", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+    getMultiUserRuntime()!.db.prepare("UPDATE user SET role = ? WHERE id = ?").run("admin", gateway.accountId("alice"));
+    await gateway.setDurableMode("carol", true);
+    const entries = async (user: User) => {
+      const body = await (await gateway.request(user, "/api/me/sidebar-extensions")).json() as { extensions: { id: string; types: unknown[]; items: unknown[] }[] };
+      return body.extensions.find((extension) => extension.id === "projects")!;
+    };
+    const alice = await entries("alice");
+    expect(alice.types).toContainEqual({ id: "list", name: "Project list", icon: "folder-kanban" });
+    expect(alice.items).toEqual([{ type: "list", id: "all", key: "ext//projects/list/all", title: "Projects", list: "project" }]);
+    expect((await entries("carol")).items).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
 
 it("gives no other person the sidebar item of a project, and a member gets none", async () => {
   const gateway = await startGateway({ multiUser: true });

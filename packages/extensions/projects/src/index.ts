@@ -557,8 +557,9 @@ export const projectsExtension: Extension = {
     const tasksOf = sidebarTasks(taskHost(), store, !!owner && await canChooseFolder(context.getConfig(), owner));
     return {
       newProject: await canCreateProject(context.getConfig(), userId),
-      types: [{ id: "project", name: "Project", icon: "square-kanban" }],
-      items: await Promise.all(projects.map(async (project) => ({
+      types: [{ id: "project", name: "Project", icon: "square-kanban" }, { id: "list", name: "Project list", icon: "folder-kanban" }],
+      // The saved sidebar order of each person has the IDs of the list item, so they must not change.
+      items: [...owner ? [{ type: "list", id: "all", title: "Projects", list: "project" }] : [], ...await Promise.all(projects.map(async (project) => ({
         type: "project",
         id: project.id,
         title: project.title,
@@ -571,7 +572,7 @@ export const projectsExtension: Extension = {
         ...await tasksOf(project),
         canRename: true,
         actions: [{ id: "archive", name: "Archive", icon: "archive", confirm: `Archive “${project.title}”? You can ask an agent to bring it back.` }],
-      }))),
+      })))],
     };
   },
   async runSidebarAction({ userId }, action) {

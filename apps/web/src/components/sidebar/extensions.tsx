@@ -2,7 +2,7 @@
 import { createMemo, createSignal, lazy, Show, Suspense } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { Portal } from "solid-js/web";
-import { answeredExtensions, awayGateways, extensionAnswers, extensionItemHref, findThreadItem, readExtensionItems, runExtensionAction, watchExtensionItems, type AnsweredExtension, type ExtensionItem } from "../../lib/extension-items";
+import { answeredExtensions, awayGateways, extensionAnswers, extensionItemHref, findThreadItem, listedItems, readExtensionItems, runExtensionAction, watchExtensionItems, type AnsweredExtension, type ExtensionItem } from "../../lib/extension-items";
 import { putAtTopOfGroup } from "../../lib/sidebar-arrangement";
 import { showToast } from "../../lib/toast";
 import type { Screen } from "../../lib/unread";
@@ -27,8 +27,14 @@ export function extensionSource(props: {
   return (host) => {
     const navigate = useNavigate();
     watchExtensionItems(() => props.visible);
-    const listed = createMemo(() => new Map(answeredExtensions().flatMap((extension) =>
-      extension.items.map((item) => [item.key, { extension, item }] as const))));
+    // A list of two gateways has one key. The local one comes first, so it stays.
+    const listed = createMemo(() => {
+      const byKey = new Map<string, Found>();
+      for (const extension of answeredExtensions()) {
+        for (const item of extension.items) if (!byKey.has(item.key)) byKey.set(item.key, { extension, item });
+      }
+      return byKey;
+    });
 
     /** The server refuses a change while a person is viewed as another one. */
     const readOnly = () => !!impersonationStatus()?.active;
@@ -88,6 +94,12 @@ export function extensionSource(props: {
       };
       /** An open chat shows its reply and its question, so its row holds back the dot. */
       const onScreen = () => !!item().thread && selected();
+      /** A list waits while one of its items does, also while its page is open. */
+      const waits = () => {
+        const { list } = item();
+        return list === undefined ? !!item().question && !onScreen()
+          : listedItems(found().extension.id, list).some((other) => !!other.item.question);
+      };
       return {
         key,
         get face() { return { icon: iconName(type()?.icon) }; },
@@ -95,14 +107,14 @@ export function extensionSource(props: {
         get about() { return type()?.name; },
         get preview() { return item().lastMessage; },
         // As a thread row does, an item with a thread names its gateway in the tooltip only.
-        get gateway() { return item().thread ? undefined : found().extension.gateway; },
+        get gateway() { return item().thread || item().list !== undefined ? undefined : found().extension.gateway; },
         get tooltip() {
           return item().thread
             ? [type()?.name, found().extension.gateway, item().lastMessage].filter(Boolean).join(" · ") : undefined;
         },
         get href() { return href(); },
-        get unread() { return (item().unread === true || !!item().question) && !onScreen(); },
-        get needsYou() { return !!item().question && !onScreen(); },
+        get unread() { return waits() || (item().list === undefined && item().unread === true && !onScreen()); },
+        get needsYou() { return waits(); },
         get working() { return item().working === true; },
         get status() { return item().working ? ", working" : undefined; },
         get time() {

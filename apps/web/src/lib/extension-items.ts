@@ -15,9 +15,11 @@ export type ExtensionItem = {
   id: string;
   key: string;
   title: string;
-  /** An item has exactly one of `path`, a page of the extension, and `thread`, a chat. */
+  /** An item has exactly one of `path`, a page of the extension, `thread`, a chat, and `list`. */
   path?: string;
   thread?: { agentId: string; id: string; role?: string; panel?: { name: string; icon: string; path: string } };
+  /** A type ID: the item opens the list of all items of this type, on all gateways. */
+  list?: string;
   lastMessage?: string;
   activityAt?: number;
   unread?: boolean;
@@ -44,8 +46,11 @@ export type ExtensionAnswer = { id: string; name: string; gateway?: string } & (
 export type AnsweredExtension = Extract<ExtensionAnswer, { status: "ok" }>;
 type LinkedAnswer = { gateway: string } & ({ status: "unavailable" } | { status: "ok"; extensions: ExtensionAnswer[] });
 
-/** `away` has the linked gateways that did not answer. */
-type State = { owner: string; extensions?: ExtensionAnswer[]; away: string[]; failed: boolean };
+/** A list item of one gateway, with the types of its extension. */
+export type ExtensionList = { gateway?: string; extension: string; item: ExtensionItem; types: AnsweredExtension["types"] };
+
+/** `away` has the linked gateways that did not answer. `lists` also keeps the lists that the last read missed. */
+type State = { owner: string; extensions?: ExtensionAnswer[]; lists?: ExtensionList[]; away: string[]; failed: boolean };
 
 const owner = () => capabilities.multiUser ? capabilities.user?.id : "local";
 const [state, setState] = createSignal<State>();
@@ -58,6 +63,8 @@ const current = () => {
 export const extensionAnswers = () => current()?.extensions;
 export const extensionReadFailed = () => current()?.failed === true;
 export const awayGateways = () => current()?.away ?? [];
+/** The lists of all gateways, the local ones first. */
+export const extensionLists = () => current()?.lists ?? [];
 export const answeredExtensions = () => (extensionAnswers() ?? []).filter((entry) => entry.status === "ok");
 
 /** The item that is this thread of the agent, for example the project of a chat. */
@@ -73,13 +80,30 @@ export const itemExtension = (item: ExtensionItem) => answeredExtensions().find(
  * stays then, so the person keeps what they see and typed.
  */
 export const extensionMissedRead = (extension: { gateway?: string; id: string }) =>
-  (extension.gateway !== undefined && awayGateways().includes(extension.gateway)) ||
-  !!extensionAnswers()?.some((entry) => entry.gateway === extension.gateway && entry.id === extension.id && entry.status === "unavailable");
+  missed(extension, awayGateways(), extensionAnswers() ?? []);
 
-/** The address of an item: its chat, or else its page next to the sidebar. */
-export const extensionItemHref = (extension: string, { type, id, thread }: Pick<ExtensionItem, "type" | "id" | "thread">, gateway?: string) =>
+const missed = ({ gateway, id }: { gateway?: string; id: string }, away: string[], answers: ExtensionAnswer[]) =>
+  (gateway !== undefined && away.includes(gateway)) ||
+  answers.some((entry) => entry.gateway === gateway && entry.id === id && entry.status === "unavailable");
+
+function listsOf(extensions: ExtensionAnswer[], away: string[], previous: ExtensionList[]): ExtensionList[] {
+  const answered = extensions.flatMap((entry) => entry.status !== "ok" ? [] : entry.items
+    .filter((item) => item.list !== undefined)
+    .map((item) => ({ gateway: entry.gateway, extension: entry.id, item, types: entry.types })));
+  const kept = previous.filter((list) => missed({ gateway: list.gateway, id: list.extension }, away, extensions));
+  return [...answered, ...kept].sort((a, b) => Number(a.gateway !== undefined) - Number(b.gateway !== undefined));
+}
+
+/** The items that the list of this type has: those of the extension on all gateways. */
+export const listedItems = (extension: string, type: string) => answeredExtensions()
+  .filter((entry) => entry.id === extension)
+  .flatMap((entry) => entry.items.filter((item) => item.type === type && item.list === undefined)
+    .map((item) => ({ extension: entry, item })));
+
+/** The address of an item: its chat, or else its page next to the sidebar. A list has one address for all gateways. */
+export const extensionItemHref = (extension: string, { type, id, thread, list }: Pick<ExtensionItem, "type" | "id" | "thread" | "list">, gateway?: string) =>
   thread ? `/chat/${encodeURIComponent(thread.agentId)}?thread=${encodeURIComponent(thread.id)}`
-    : `/items/${[...(gateway === undefined ? [] : [gateway]), extension, type, id].map(encodeURIComponent).join("/")}`;
+    : `/items/${[...(gateway === undefined || list !== undefined ? [] : [gateway]), extension, type, id].map(encodeURIComponent).join("/")}`;
 
 /** A key without a place would show at the top, then jump. So the order is read again before such a key shows. */
 async function placeNewKeys(extensions: ExtensionAnswer[]) {
@@ -102,12 +126,16 @@ async function readOnce(account: string) {
       ? answer.extensions.map((extension) => ({ ...extension, gateway: answer.gateway })) : [])];
     await placeNewKeys(extensions);
     const away = linked.flatMap((answer) => answer.status === "ok" ? [] : [answer.gateway]);
-    const next = { owner: account, extensions, away, failed: false };
     // An equal answer keeps the last one, so an open menu keeps its focus.
-    if (owner() === account) setState((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+    if (owner() === account) setState((previous) => {
+      const lists = listsOf(extensions, away, previous?.owner === account ? previous.lists ?? [] : []);
+      const next = { owner: account, extensions, lists, away, failed: false };
+      return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+    });
   } catch {
     if (owner() === account) setState((previous) => ({
       owner: account, extensions: previous?.owner === account ? previous.extensions : undefined,
+      lists: previous?.owner === account ? previous.lists : undefined,
       away: previous?.owner === account ? previous.away : [], failed: true,
     }));
   }

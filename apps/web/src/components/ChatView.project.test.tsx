@@ -597,3 +597,30 @@ it("opens a project of a linked gateway from its line, and shows the sender of a
     .querySelector("img")!.getAttribute("src")).toBe("/api/agents/grug%40Mac-Studio/avatar"));
   expect(view.getByText("Do invoice webhooks first.")).toBeTruthy();
 });
+
+// ALG-1294: the back arrow. Seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+const entry = { type: "list", id: "all", key: "ext//projects/list/all", title: "Projects", list: "project" };
+const withList = (...items: object[]) => ({ ...projects(...items),
+  types: [{ id: "list", name: "Project list", icon: "folder-kanban" }, { id: "project", name: "Project", icon: "square-kanban" }] });
+
+it("goes back on a phone to the list of the item, also when only a linked gateway has it", async () => {
+  give(withList(entry, project()));
+  const local = await mount({ phone: true });
+  await local.shown();
+  expect(local.header().getByRole("link", { name: "Back" }).getAttribute("href")).toBe("/items/projects/list/all");
+  dispose!();
+  dispose = undefined;
+  resetExtensionItemsForTests();
+  clearCached();
+  items = () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok",
+    extensions: [withList(entry, project("Invoices", {}, "lead@Mac-Studio"))] }] });
+  const linked = await mount({ phone: true, agentId: "lead@Mac-Studio" });
+  await linked.shown("Invoices");
+  expect(linked.header().getByRole("link", { name: "Back" }).getAttribute("href")).toBe("/items/projects/list/all");
+});
+
+it("goes back on a phone to the chats when no list has the type of the item", async () => {
+  const { header, shown } = await mount({ phone: true });
+  await shown();
+  expect(header().getByRole("link", { name: "Back" }).getAttribute("href")).toBe("/");
+});

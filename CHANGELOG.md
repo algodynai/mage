@@ -14,6 +14,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - Agents that talk to one person are told how to ask with a page: Main, private threads, project chats and scheduled jobs of an agent with Open loops. A question with something to compare, try or set comes with a drawn page. A plain yes or no stays text. Rooms, shared channels, webhook runs and runs for another agent are not told. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
+- Projects: the **Settings → Features** switch applies without a restart, also on a linked gateway. Mage shows missing requirements and asks before you turn Projects off if there are active projects.
 - Open loops: the API says which waiting item has a drawn page with a button (`page`), and gives the ID of the reply that holds it (`reply.message`). See [Open loops](docs/api.md#open-loops). The page in Open loops comes later.
 - Open loops: a press on the button of a page in the chat takes its question out of Open loops at once. A posted `context` can hold 16,000 characters, and a long job alert is no longer cut at 4,000. A question of a room or a project shows drawn blocks as text.
 - Web chat: a drawn block can hold a **Mockup**: a clickable prototype in HTML, as a desktop or a phone screen, in a locked frame that sends no HTTP request and has no storage. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
@@ -24,8 +25,6 @@ Breaking changes are marked **⚠ BREAKING**.
 - A drawn block in a reply can hold six controls: tabs, choice cards, a menu, a toggle, a slider and a text field. A change updates texts, numbers, charts and visible parts at once, and nothing leaves the browser.
 - A place that cannot draw an `openui-lang` block now gets readable text: Slack, Discord, Telegram, Mattermost, IRC, `mage notify`, job results, previews and Open loops rows. The question check reads that text too.
 - Web chat: a reply in a private chat, a project chat, a shared chat or a job run can draw a fenced `openui-lang` block with 16 Mage components. Rooms keep the block as code. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
-- Web chat: a reply in a private chat, a project chat, a shared chat or a job run can draw a fenced `openui-lang` block with 16 Mage components. No agent is told about it yet. Rooms keep the block as code. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
-- Projects: the **Settings → Features** switch applies without a restart, also on a linked gateway. Mage shows missing requirements and asks before you turn Projects off if there are active projects.
 - Projects: the chat of a project shows what woke it as one line, `<label> woke this project`, with the time. A click opens the full text that the Lead got. The sidebar says the same, in place of `You: …`. See [What woke a project](docs/web-ui.md#what-woke-a-project).
 - Extensions can mark an input as sent by a trigger (`fromTrigger`).
 - Open loops: a loop in **Waiting for you** can be read. It stays open, and its rail dot goes off when no loop is unread. Opening a loop reads it, and its dot, **U** or **Mark as unread** switch it by hand. Unread loops are first, and no row moves during a visit. See [Open loops](docs/web-ui.md#open-loops).
@@ -40,6 +39,7 @@ Breaking changes are marked **⚠ BREAKING**.
 - Projects: the **Board** shows what a project listens for, in a pill beside the tabs and in the groups **Listening** and **Not listening**. A webhook that waits for approval has the button **Open Webhooks**. A job or webhook that became Team now reads as off. See [Triggers on the board](packages/extensions/projects/README.md#triggers-on-the-board).
 - Webhooks: Mage checks Linear signatures (`linear-signature`) and uses `linear-delivery` as the delivery ID. An example wakes on new Linear bugs.
 - Extensions can take the ticks and calls of their own jobs and webhooks (`handoff`).
+- Projects: the chat of a project has a **Board**. It shows the tasks by state and updates while workers run, opens the log of a worker, and on a phone takes you from a question to the message box. **Files** shows the rules and notes of the project. It works for linked projects too. See [Project board](docs/web-ui.md#project-board).
 - Projects: an empty chat shows the project name and the Lead. **Board** opens on a wide desktop and starts on **Files** if there are no tasks. Copy the folder path or edit rules and notes in the panel, also on linked gateways. Mage keeps drafts if the project becomes unavailable. Use **Save mine** to replace a change from the Lead. The panel shortcut also remembers a Board close. See [Project board](docs/web-ui.md#project-board).
 - Projects: each of your agents can read the recent messages of your projects (`project_history`) and pass an instruction on to one (`project_send`). The message shows in the project's chat under the name of the sending agent, and its Lead acts on it. A room turn that your message started can also send to your projects. The sender's chat shows a **Sent to** line with **Open project**, which a room leaves out. ([Web UI](docs/web-ui.md#instructions-passed-on-to-a-project))
 - Extensions can mark an input as passed on by an agent (`fromAgent`), and refuse the fallback to Main (`mainFallback: false`).
@@ -72,8 +72,6 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - Open loops: a question that its agent asks again with other words now stays one row, not two. The question check also no longer stores a due date with the wrong year. It drops a date before today.
-- An ordinary thread keeps its message box and focus while the feed loads. A read-only project chat still offers Stop for an active run.
-- The Projects switch checks for active projects before it turns off. The Features page still loads if it cannot read the Natural conversations setting.
 - Open loops on a phone: the reply box keeps the focus while you type. It lost it after the first letter, and the next letters could act as shortcuts and close the item.
 
 ## v0.35.0 — Unified sidebar and improved Open Loops

@@ -1159,14 +1159,14 @@ it("leaves a message of the person on the right, without a picture or a name", (
 // ALG-1296: the line of a trigger. Web seam of the issue's "Testing Decisions" (Pom: "spec accepted as groomed").
 const wake: Extract<FeedItem, { role: "user" }> = { id: "m_wake", role: "user", sender: "PR check failed", surface: "web", timestamp: started,
   text: "Handle it.\n\n(Mage: woke)\n\n<b>bold</b> [link](https://example.test) <img src=x>\n  indented",
-  trigger: { kind: "webhook", about: "<b>#215</b> [x](y)" } };
+  trigger: { kind: "webhook", about: "<b>#215</b> [x](y) <img src=x>" } };
 const wakeLine = () => getByRole(root, "button", { name: /woke this project/ });
 
 it("shows a wake-up as one closed line with the icon of its kind, in place of a bubble", () => {
   mount(noLoad, "simple", false, { showUserActions: true, onStartThread: () => {} }).frame([{ ...wake, inTurn: "steer" }, { ...wake, id: "m_tick", sender: "Daily 08:00", trigger: { kind: "schedule" } }]);
   const [called, ticked] = getAllByRole(root, "button", { name: /woke this project/ }) as [HTMLElement, HTMLElement];
   // The signs of the short text show as they are, and nothing of the stored text shows.
-  expect(called.textContent).toContain("PR check failed woke this project · <b>#215</b> [x](y)");
+  expect(called.textContent).toContain("PR check failed woke this project · <b>#215</b> [x](y) <img src=x>");
   expect(called.querySelector("b")!.textContent).toBe("PR check failed");
   expect(called.querySelectorAll("b, a, img")).toHaveLength(1);
   expect(called.querySelector("time")!.getAttribute("datetime")).toBe("2026-10-01T10:00:00.000Z");

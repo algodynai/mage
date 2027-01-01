@@ -6,8 +6,8 @@ import { childElements, countParts, drawableProgram, lostParts, movedPlaces } fr
 import { uiLibrary, type UiComponentName } from "./ui-catalog.js";
 import { visualSource, withoutCutFence, type VisualSource } from "./ui-fence.js";
 import {
-  boundVariable, chartBars, chartLines, chartNumber, controlOptions, controlValue, flowParts, fullRows, isRecord, keptPlaces,
-  lineNumber, list, shown, sliderRange, verdict, withUnit,
+  boundVariable, buttonSentence, chartBars, chartLines, chartNumber, controlOptions, controlValue, flowParts, fullRows, isRecord,
+  keptPlaces, lineNumber, list, shown, sliderRange, verdict, withUnit,
 } from "./ui-values.js";
 
 /** The two lines that the drawing shows for a block that it cannot draw in full. */
@@ -77,6 +77,10 @@ const texts: Record<UiComponentName, (props: Props, write: Write, moved: boolean
   Details: (props, write) => titled(props.title ? write.line(props.title) : "", write.children()),
   Heading: (props, write) => `**${write.line(props.text)}**`,
   Text: plain,
+  Button: (props, write) => {
+    buttonSentence(props);
+    return `[${write.line(props.label)}]`;
+  },
   Badge: plain,
   List: (props, write) => list(props.items).filter((item) => item !== null).map((item, index) => {
     const mark = props.kind === "number" ? `${index + 1}. ` : LIST_MARKS[String(props.kind)] ?? "- ";

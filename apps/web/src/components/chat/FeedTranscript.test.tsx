@@ -1322,3 +1322,140 @@ it("keeps the values when the run ends, when the detail loads and when a typed m
   await waitFor(() => getByText(root, "Go on."));
   expect(toggle().checked).toBe(false);
 });
+
+const orderReply = 'Before.\n\n```openui-lang\nroot = Stack([t, send])\n$count = 3\n$gift = false\nt = Slider("Trays", 1, 9, $count)\ng = Toggle("Gift", $gift)\nsend = Button("Order", @ToAssistant("Order " + $count + " trays."))\n```\n\nAfter.';
+const orderButton = () => getByRole<HTMLButtonElement>(root, "button", { name: "Order" });
+const trays = () => getByRole<HTMLInputElement>(root, "slider", { name: "Trays" });
+const slide = (value: string) => fireEvent.input(trays(), { target: { value } });
+
+it("keeps the button off until the reply is complete, and where controls are off", async () => {
+  const onAnswer = vi.fn(async () => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer });
+  frame([], { runId: "turn", text: orderReply, reasoning: [], toolCalls: [] });
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("true"));
+  fireEvent.click(orderButton());
+  expect(onAnswer).not.toHaveBeenCalled();
+  frame([reply(orderReply, { stopped: true })]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("false"));
+});
+
+it("sends the sentence and every variable one time, waits, and keeps the send ID for a retry", async () => {
+  let fail!: (error: Error) => void;
+  const onAnswer = vi.fn((..._sent: unknown[]) => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer });
+  document.body.appendChild(root);
+  frame([reply(orderReply)]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("false"));
+  slide("5");
+  orderButton().focus();
+  fireEvent.click(orderButton());
+  fireEvent.click(orderButton());
+  expect(onAnswer).toHaveBeenCalledTimes(1);
+  expect(onAnswer.mock.calls[0]!.slice(0, 2)).toEqual([{ to: { message: "m_1" }, values: { $count: 5, $gift: false } }, "Order 5 trays."]);
+  expect(orderButton().getAttribute("aria-disabled")).toBe("true");
+  expect(trays().disabled).toBe(true);
+  expect(document.activeElement).toBe(orderButton());
+  fail(new Error("The gateway is busy."));
+  await waitFor(() => expect(getByRole(root, "alert").textContent).toBe("The gateway is busy."));
+  expect(trays().value).toBe("5");
+  fireEvent.click(orderButton());
+  expect(queryByRole(root, "alert")).toBeNull();
+  expect(onAnswer.mock.calls[1]![2]).toBe(onAnswer.mock.calls[0]![2]);
+  fail(new Error(""));
+  await waitFor(() => expect(getByRole(root, "alert").textContent).toBe("Could not send the message."));
+  slide("6");
+  fireEvent.click(orderButton());
+  expect(onAnswer.mock.calls[2]![2]).not.toBe(onAnswer.mock.calls[0]![2]);
+});
+
+const record = { by: { id: "u_1", name: "Avery" }, at: finished, values: { $count: 7, $gift: false } };
+const answeredLine = () => getByRole(root, "button", { name: /You answered/ });
+
+it("folds an answered page to one line, and shows the saved choices with the button and controls off", async () => {
+  // Another person answered first: the send gives the saved answer and no focus moves here.
+  const onAnswer = vi.fn(async () => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer });
+  document.body.appendChild(root);
+  const two = `${orderReply}\n\n\`\`\`openui-lang\nroot = Button("Skip")\n\`\`\`\n\n\`\`\`openui-lang\nroot = Toggle("Notes", $n)\n\`\`\``;
+  frame([reply(two)]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("false"));
+  slide("5");
+  frame([reply(two, { answered: record })]);
+  await waitFor(() => expect(getAllByRole(root, "button", { name: /You answered/ })).toHaveLength(2));
+  expect(queryByRole(root, "button", { name: "Order" })).toBeNull();
+  expect(queryByRole(root, "slider")).toBeNull();
+  expect(getByRole<HTMLInputElement>(root, "checkbox", { name: "Notes" }).disabled).toBe(false);
+  expect(document.activeElement).toBe(document.body);
+  getByText(root, "Before.");
+  const line = getAllByRole(root, "button", { name: /You answered/ })[0]!;
+  expect(line.getAttribute("aria-expanded")).toBe("false");
+  expect(line.textContent).toContain("Show the page");
+  fireEvent.click(line);
+  expect(line.getAttribute("aria-expanded")).toBe("true");
+  expect(line.textContent).toContain("Hide the page");
+  await waitFor(() => expect(trays().value).toBe("7"));
+  expect(trays().disabled).toBe(true);
+  expect(orderButton().getAttribute("aria-disabled")).toBe("true");
+});
+
+it("puts the focus on the line where the person pressed", async () => {
+  let update: () => void = () => {};
+  const { frame } = mount(noDetail, "simple", false,
+    { drawBlocks: true, controls: true, onAnswer: async () => { update(); } });
+  document.body.appendChild(root);
+  update = () => frame([reply(orderReply, { answered: record })]);
+  frame([reply(orderReply)]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("false"));
+  fireEvent.click(orderButton());
+  await waitFor(() => expect(document.activeElement).toBe(answeredLine()));
+});
+
+it("folds a page whose button shows only with the sent choices", async () => {
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true });
+  const hidden = '```openui-lang\nroot = Stack([t, send])\n$gift = false\nt = Toggle("Gift", $gift)\nsend = $gift ? Button("Order") : null\n```';
+  frame([reply(hidden, { answered: { ...record, values: { $gift: true } } })]);
+  await waitFor(() => expect(answeredLine()).toBeTruthy());
+});
+
+it("keeps the button off in a place where the controls are off", async () => {
+  const onAnswer = vi.fn(async () => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: false, onAnswer });
+  frame([reply(orderReply)]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("true"));
+  fireEvent.click(orderButton());
+  expect(onAnswer).not.toHaveBeenCalled();
+});
+
+it("leaves the page open after a typed message, with its values and a button that works", async () => {
+  const onAnswer = vi.fn(async () => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer });
+  frame([reply(orderReply)]);
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("false"));
+  slide("5");
+  frame([reply(orderReply), { id: "u_2", role: "user", timestamp: finished + 1, sender: "Avery", text: "Make it nine." }]);
+  await waitFor(() => getByText(root, "Make it nine."));
+  expect(trays().value).toBe("5");
+  expect(orderButton().getAttribute("aria-disabled")).toBe("false");
+  expect(queryByRole(root, "button", { name: /You answered/ })).toBeNull();
+});
+
+it("sends the label without an action, and never the hidden data of the action", async () => {
+  const onAnswer = vi.fn(async (..._sent: unknown[]) => {});
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer });
+  const button = (name: string) => getByRole<HTMLButtonElement>(root, "button", { name });
+  frame([reply('```openui-lang\nroot = Stack([a, b])\na = Button("Yes")\nb = Button("Order", @ToAssistant("Order kale.", "hidden note"))\n```')]);
+  await waitFor(() => expect(button("Yes").getAttribute("aria-disabled")).toBe("false"));
+  fireEvent.click(button("Yes"));
+  await waitFor(() => expect(button("Order").getAttribute("aria-disabled")).toBe("false"));
+  fireEvent.click(button("Order"));
+  expect(onAnswer.mock.calls.map((call) => call[1])).toEqual(["Yes", "Order kale."]);
+});
+
+it("keeps the button of an earlier text part off while the reply still runs", async () => {
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true, controls: true, onAnswer: async () => {} });
+  const call = { id: "t1", name: "bash", label: "Count trays", status: "running" as const, startedAt: finished, isError: false };
+  frame([], { runId: "turn", text: "", reasoning: [], toolCalls: [call],
+    parts: [{ type: "text", text: orderReply, timestamp: finished }, { type: "tool", call }, { type: "text", text: "Done.", timestamp: later }] });
+  await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("true"));
+  expect(trays().disabled).toBe(false);
+});

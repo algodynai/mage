@@ -10,6 +10,12 @@ export type Values = {
   /** A change by the person. */
   change: (variable: string, value: unknown) => void;
   enabled: () => boolean;
+  /** What a `Button` of this block needs. */
+  button: {
+    off: () => boolean;
+    error: (path: string) => string | undefined;
+    press: (path: string, sentence: string) => void;
+  };
   /** The count of changes by the person, and that count at the last correction of each control. */
   changes: number;
   corrected: Map<string, number>;

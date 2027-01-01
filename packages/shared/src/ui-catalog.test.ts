@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { uiLibrary } from "./ui-catalog.js";
 
-it("keeps the order of the arguments of all 25 components", () => {
+it("keeps the order of the arguments of all 26 components", () => {
   const order = Object.fromEntries(Object.entries(uiLibrary.toJSONSchema().$defs ?? {})
-    .filter(([name]) => name !== "Component[]")
+    .filter(([name, definition]) => name !== "Component[]" && "properties" in (definition as object))
     .map(([name, definition]) => [name, Object.keys((definition as { properties: object }).properties)]));
   expect(order).toEqual({
     Stack: ["children", "direction", "gap", "align", "justify", "wrap"],
@@ -21,6 +21,7 @@ it("keeps the order of the arguments of all 25 components", () => {
     BarChart: ["labels", "values", "unit", "highlight", "limit"],
     Meter: ["label", "value", "max", "unit", "tone"],
     Timeline: ["items"],
+    Button: ["label", "action", "kind"],
     Details: ["children", "title"],
     Tabs: ["items", "value"],
     Choice: ["options", "value"],

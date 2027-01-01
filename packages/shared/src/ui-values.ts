@@ -169,3 +169,16 @@ export function controlValue(typeName: string, props: Record<string, unknown>, v
   }
   return typeof value === "string" ? value.slice(0, INPUT_CHARACTERS) : value;
 }
+
+/**
+ * The sentence that a press of a `Button` sends: the trimmed message of its action, and without an action its label.
+ * Throws for an action that is not one `@ToAssistant`, so the component is left out.
+ */
+export function buttonSentence(props: Record<string, unknown>): string {
+  const { action, label } = props;
+  if (action === undefined || action === null) return shown(label).trim();
+  const steps = isRecord(action) ? list(action.steps) : [];
+  const [step] = steps;
+  if (steps.length !== 1 || !isRecord(step) || step.type !== "continue_conversation") throw new Error("not one @ToAssistant");
+  return shown(step.message ?? "").trim();
+}

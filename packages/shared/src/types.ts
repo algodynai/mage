@@ -3083,9 +3083,16 @@ export type TurnPlan = {
   explanation?: string;
 };
 
+/** The values of the variables of a drawn block, by their name with "$". */
+export type AnswerValues = Record<string, string | number | boolean | null>;
+/** The field of a send that answers a page. `message` is the `id` of the feed item of the reply. */
+export type ChatAnswer = { to: { message: string }; values: AnswerValues };
+/** The saved answer of a reply. */
+export type Answered = { by: { id: string; name: string }; at: number; values: AnswerValues };
+
 export type FeedItem = FeedMessage & (
   | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[]; /** The agent that passed this message on, and the name of the person that it did this for. */ agent?: { id: string; for?: string }; /** Set when a trigger sent this message. `sender` is its label. */ trigger?: FeedTrigger }
-  | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; /** The agent of a room message. */ agentId?: string; mentions?: RoomMention[]; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[] }
+  | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; /** The agent of a room message. */ agentId?: string; mentions?: RoomMention[]; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[]; answered?: Answered }
   | { role: "failure"; kind: RunFailureKind }
   | { role: "seam"; reason: "manual" | "threshold" | "overflow"; carried: { firstKept: string; indexed: number } }
   // In Main, `text` contains only the outcome. `threadId` means the caller can reopen the thread.

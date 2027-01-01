@@ -3,11 +3,12 @@ import { ProjectSendRows } from "./ProjectSendRows";
 import { AgentMessage } from "./AgentMessage";
 import { AgentReportRows, AskedRows, handedOffRuns } from "./AgentHandoff";
 import { Icon, type IconName } from "../ui/Icon";
+import type { Answering } from "./drawn-block/open-state";
 import { UserImageThumbnails, createUserImages, type UserAttachmentUrl } from "./UserImageThumbnails";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { A } from "@solidjs/router";
 import { isNoReply } from "@mage/shared/no-reply";
-import type { FeedDetail, FeedItem, FeedLive, FeedPart, FeedToolCall, InTurnMode, TurnPlan } from "@mage/shared/types";
+import type { FeedDetail, ChatAnswer, FeedItem, FeedLive, FeedPart, FeedToolCall, InTurnMode, TurnPlan } from "@mage/shared/types";
 import type { FullToolResultMessage, HistoryViewMode } from "../../api/types";
 import { writeReplyClipboard } from "../../lib/clipboard";
 import { formatReplyClipboard } from "../../lib/reply-clipboard";
@@ -877,6 +878,8 @@ export function FeedTranscript(props: TranscriptProps & {
   drawBlocks?: boolean;
   /** The person can change the controls of a drawn block. Off shows them with their start values. */
   controls?: boolean;
+  /** Sends the answer of a `Button`. It rejects with the text to show below the button. */
+  onAnswer?: (answer: ChatAnswer, sentence: string, clientSendId: string) => Promise<void>;
   /** Room feeds: draws the text of a reply that mentions agents. */
   assistantContent?: (item: Extract<FeedItem, { role: "assistant" }>, text: string) => JSX.Element;
   isViewer?: (item: Extract<FeedItem, { role: "user" }>) => boolean;
@@ -996,6 +999,10 @@ export function FeedTranscript(props: TranscriptProps & {
       const [near, setNear] = createSignal(false);
       const disclosures = new Map<string, boolean>();
       const values = new Map<string, unknown>();
+      // Beside the values, so a press keeps its state and send ID when the row mounts again.
+      const [press, setPress] = createSignal<{ button: string; pending: boolean; error?: string }>();
+      let attempt: { key: string; id: string } | undefined;
+      let focusPressed = false;
       const observe = (row: HTMLElement) => {
         visible.set(row, setNear);
         rowElements.set(key, row);
@@ -1029,6 +1036,31 @@ export function FeedTranscript(props: TranscriptProps & {
       };
       const interrupted = () => transcript().interrupted?.key === key ? transcript().interrupted : undefined;
       const settled = () => !isRunning() && !interrupted();
+      const answering: Answering = {
+        record: () => assistant()?.answered,
+        open: () => !!props.onAnswer && settled() && !!assistant() && !assistant()!.answered,
+        pending: () => !!press()?.pending,
+        error: (button) => press()?.button === button ? press()!.error : undefined,
+        press: (button, sentence, pressed) => {
+          const message = assistant();
+          if (!message || !props.onAnswer || press()?.pending) return;
+          const key = JSON.stringify([sentence, pressed]);
+          if (attempt?.key !== key) attempt = { key, id: crypto.randomUUID() };
+          focusPressed = true;
+          setPress({ button, pending: true });
+          props.onAnswer({ to: { message: message.id }, values: pressed }, sentence, attempt.id).then(
+            () => setPress({ button, pending: false }),
+            (error) => {
+              focusPressed = false;
+              setPress({ button, pending: false, error: (error instanceof Error && error.message) || "Could not send the message." });
+            });
+        },
+        takeFocus: (block) => {
+          if (!focusPressed || !press()?.button.startsWith(block)) return false;
+          focusPressed = false;
+          return true;
+        },
+      };
       const plan = () => {
         const current = transcript().active ?? transcript().interrupted;
         if (current?.plan && current.previousSegment === key) return undefined;
@@ -1135,7 +1167,7 @@ export function FeedTranscript(props: TranscriptProps & {
               <Show when={assistant()?.mentions?.length ? props.assistantContent : undefined} fallback={
                 <AssistantText class="content markdown-content" text={content()} options={{ copyCode: true }}
                   drawing={props.drawBlocks
-                    ? { live: !!bubble.streaming, controls: props.controls, disclosures, values, textPart: bubble.textPart } : undefined} />
+                    ? { live: !!bubble.streaming, controls: props.controls, answer: answering, disclosures, values, textPart: bubble.textPart } : undefined} />
               }>
                 {(draw) => <div class="content markdown-content">{draw()(assistant()!, content())}</div>}
               </Show>

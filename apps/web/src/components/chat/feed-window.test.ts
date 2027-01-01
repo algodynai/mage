@@ -200,3 +200,15 @@ it("shows the tail of an earlier visit at once and keeps its unchanged rows", as
   expect(feed.items()[1]).not.toBe(before[1]);
   expect(ids(feed.tail()!.items)).toEqual(["m_8", "m_9", "m_10"]);
 });
+
+describe("the record of an answer", () => {
+  const record = { by: { id: "u_1", name: "Avery" }, at: 30, values: { $count: 7 } };
+
+  it("goes on its item in the shown page and in the tail", async () => {
+    const feed = createFeedWindow(vi.fn().mockResolvedValue(windowOf([user("m_7"), answer])));
+    await feed.openTail();
+    feed.recordAnswer("m_9", record);
+    expect(feed.items()).toEqual([user("m_7"), { ...answer, answered: record }]);
+    expect(feed.tail()!.items).toEqual([user("m_7"), { ...answer, answered: record }]);
+  });
+});

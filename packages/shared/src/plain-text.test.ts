@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { livePlainText, plainText, plainTextComponents, previewText } from "./plain-text.js";
 import { uiLibrary } from "./ui-catalog.js";
 import { allComponentsMessage } from "./testing/all-components.fixture.js";
+import { buttonMessage } from "./testing/button.fixture.js";
 import { controlsMessage } from "./testing/controls.fixture.js";
 
 const block = (source: string) => `\`\`\`openui-lang\n${source}\n\`\`\``;
@@ -308,5 +309,29 @@ describe("plain text of the controls", () => {
 
   it("says that a block with a computed start value cannot be drawn", () => {
     expect(plainText(block('root = Text("x")\n$a = 1 + 2'))).toBe("This visual could not be drawn.");
+  });
+});
+
+describe("plain text of a button", () => {
+  const block = (source: string) => plainText("```openui-lang\n" + source + "\n```");
+
+  it("shows each label in brackets and not the sentence or its hidden data", () => {
+    expect(plainText(buttonMessage)).toBe(
+      "Here is the order.\n\n**Trays:** 3 (1 to 9)\n\n[Order the seeds]\n\n[Wait a week]\n\n[Not now]\n\nPress one when you are ready.");
+  });
+
+  it("leaves out a button without a label or with an action that is not one sentence", () => {
+    expect(block('root = Stack([a, b])\na = Button("Yes", "primary")\nb = Button("No")'))
+      .toBe("[No]\n\nA part of this visual could not be drawn.");
+    expect(block('root = Stack([a, b])\na = Button()\nb = Button("No")'))
+      .toBe("[No]\n\nA part of this visual could not be drawn.");
+  });
+
+  it.each([
+    ["an action around the sentence", 'root = Button("Go", Action([@ToAssistant("go")]))'],
+    ["another function", 'root = Button("Go", @Set($a, 1))'],
+    ["a sentence over the text limit", `root = Button("Go", @ToAssistant(s + s + s + s + s))\ns = "${"x".repeat(45_000)}"`],
+  ])("does not draw %s", (_name, source) => {
+    expect(block(source)).toBe("This visual could not be drawn.");
   });
 });

@@ -20,7 +20,10 @@ import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentContextDetails, type AgentMemory, type FeedItem, type FeedTrigger, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
   type InTurnMode, type ExtensionInput, type ExtensionInputResult, type PrivateThreadOptions, type PrivateThreadHistory, type PrivateThreadHistoryOptions, type SubagentReportInput, type SubagentReportResult, type FeedHit,
+  type ChatAnswer,
 } from "@mage/shared";
+import { visualSource } from "@mage/shared/ui-fence";
+import { marked } from "marked";
 import { getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { isSafeModelAccessError } from "../desktop/model-auth.js";
@@ -65,7 +68,7 @@ import { durableHistoryIds, durableSessionHistory, type ReadableConversation } f
 import type { ContainerExecutionEnv } from "./sandbox/container-env.js";
 import { createDurableTools, DurableAccessDenied, ThreadScopeRefused } from "./tools.js";
 import { inputsFromRequester, isHumanInput, requesterOwner } from "./requester.js";
-import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, closeRequested, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type ThreadSummary, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
+import { ChildDigestEntry, ChildInputEntry, ChildSeedEntry, closeRequested, type BackgroundChild, type MainIdentityMap, FailureNoteEntry, type FailureNoteData, InputEntry, AbortedRuns, AnsweredDoc, RuntimeStoppedEntry, isPrivateThread, MainMap, ReviewDoc, ThreadMap, ThreadNoteEntry, ThreadSeedEntry, type ThreadRecord, type ThreadSummary, type SharedParent, type SharedParentRef, type GroupDigestLink, type ThreadNoteData, type StoredSubagentReport } from "./state.js";
 import { describeThread, digestLine, firstLine, SURFACE_THREAD_IDLE_MS, summarizeInput, summarizeThread, threadMessages, threadOrder, threadPreview, threadRef, updateSummary } from "./threads.js";
 import { ignoreDurableStore, prepareDurableStore } from "./store-path.js";
 import { DeliveryQueue, type DeliveryFixture } from "./outbox.js";
@@ -213,6 +216,7 @@ type Admission = {
   text: string;
   requestId: string;
   attachments?: FileAttachment[];
+  answer?: ChatAnswer;
   deviceTurnToken?: string;
   subagent?: StoredSubagentReport;
   extension?: true;
@@ -706,8 +710,10 @@ export class DurableHost {
   }
 
   async admitWeb(sender: WebSender, input: DurableWebInput & { threadId?: string }, deviceTurnToken?: string) {
-    const { submission, inTurn } = await this.acceptWebInput(sender, input, deviceTurnToken);
-    return { status: "accepted" as const, submissionId: submission.id, ...(inTurn && { inTurn }) };
+    const { conversation, submission, inTurn } = await this.acceptWebInput(sender, input, deviceTurnToken);
+    // Read after admission, so that a retry gets the saved record too.
+    const answered = input.answer && await this.answeredFor(conversation, input.answer.to.message, input.clientSendId);
+    return { status: "accepted" as const, submissionId: submission.id, ...(inTurn && { inTurn }), ...(answered && { answered }) };
   }
 
   submitSubagentReport(input: SubagentReportInput): Promise<SubagentReportResult> {
@@ -824,7 +830,17 @@ export class DurableHost {
       .catch((error: unknown) => {
         logError("Could not complete Durable web submission", error, { agentId: this.agent.id, submissionId: submission.id });
       });
-    return { submission, duplicate, inTurn };
+    return { conversation, submission, duplicate, inTurn };
+  }
+
+  /** The record that this send made. Admission also takes a send ID that another message used as a retry. */
+  private async answeredFor(conversation: Conversation, reply: string, clientSendId: string) {
+    const doc = await this.harness.snapshot(AnsweredDoc, conversation.id, context);
+    const saved = doc?.byReply[reply];
+    if (doc?.sends[reply] !== "web:" + clientSendId) {
+      throw new ThreadError(409, "This send ID was used for another message", saved);
+    }
+    return saved;
   }
 
   private clearDeviceTurnToken(id: ConversationId, duplicate: boolean, token?: string) {
@@ -833,7 +849,7 @@ export class DurableHost {
 
   private async admitWebInput(
     sender: WebSender,
-    { message, clientSendId, attachments, threadId, subagent, extension, agent, trigger }: WebSubmission,
+    { message, clientSendId, attachments, answer, threadId, subagent, extension, agent, trigger }: WebSubmission,
     deviceTurnToken?: string,
   ) {
     // New personal input is refused before it is queued, joined or steered into a live run.
@@ -859,8 +875,14 @@ export class DurableHost {
       await checkScope();
       return true;
     };
+    if (answer) {
+      const reply = await this.feed.forkPoint(conversation, answer.to.message);
+      if (reply?.role !== "assistant" || !hasDrawnBlock(reply.text)) {
+        throw new ThreadError(404, "This message has no block to answer");
+      }
+    }
     const admitted = await this.admit(conversation, {
-      surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, deviceTurnToken, subagent, extension, agent, trigger,
+      surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, answer, deviceTurnToken, subagent, extension, agent, trigger,
     }, eligible, undefined, threadId === undefined ? undefined : () => {
       checkThread();
       return true;
@@ -2640,6 +2662,16 @@ export class DurableHost {
                 ...(source.trigger && { trigger: source.trigger }),
                 ...((inTurn === "steer" || inTurn === "interrupt") && { inTurn }) }
             : { timestamp, text, surface, ...(source.owner !== undefined && { owner: source.owner }), actor: source.actor, route: source.route, ...(files?.length && { attachments: files }) };
+          if (source.surface === "web" && source.answer) {
+            const { to, values } = source.answer;
+            const { id: senderId, name } = source.sender;
+            const { byReply, sends } = await tx.doc(AnsweredDoc, id);
+            const saved = byReply[to.message];
+            // A doc draft cannot leave its commit, so the error takes a copy.
+            if (saved) throw new ThreadError(409, "This block already has an answer", structuredClone({ ...saved, by: { ...saved.by }, values: { ...saved.values } }));
+            byReply[to.message] = { by: { id: senderId, name }, at: timestamp, values };
+            sends[to.message] = requestId;
+          }
           const submissionId = await conversation.admit(tx, {
             type: "input",
             requestId,
@@ -4289,6 +4321,11 @@ export async function accountName(userId: string) {
   const { getMultiUserRuntime, getUser } = await import("@mage/extension-multi-user");
   const runtime = getMultiUserRuntime();
   return runtime && getUser(runtime.db, userId)?.name.trim();
+}
+
+/** The web app draws a fence of the top level only, so a quoted or listed one is an example. */
+function hasDrawnBlock(text: string) {
+  return marked.lexer(text).some((token) => visualSource(token) !== undefined);
 }
 
 /** An addition must not wait in the inbox and join a later request. */

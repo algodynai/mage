@@ -1916,7 +1916,7 @@ api.post("/agents/:id/messages", async (c) => {
       const durable = await durableModeFor(authContext?.session.userId, agent);
       if (threadId !== undefined && !durable) return c.json({ error: "Agent not found" }, 404);
       if (threadId !== undefined || targetsDurableMain(durable, body.sessionId)) {
-        const parsed = parseDurableWebSend(body);
+        const parsed = parseDurableWebSend(body, { allowAnswer: true });
         if (!parsed.ok) return c.json({ error: parsed.error }, 400);
         const host = await (c.env as { durableWeb: DurableWeb }).durableWeb.host(agent);
         if ("stop" in parsed) return await stopDurable(c, host, authContext?.session.userId ?? "local", undefined, threadId);
@@ -1925,6 +1925,8 @@ api.post("/agents/:id/messages", async (c) => {
         return c.json(await host.admitWeb(durableWebSender(authContext), { ...parsed.input, threadId }, deviceTurnToken), 202);
       }
     }
+    // The old runner saves no record, so it must not take the sentence of an answer.
+    if (body?.answer !== undefined) return c.json({ error: "This chat does not support answers." }, 400);
     const normalized = await normalizeRunRequest({
       agent,
       input: { agentId, ...body, deviceTurnToken: undefined },
@@ -1944,7 +1946,7 @@ api.post("/agents/:id/messages", async (c) => {
     const result = await runAgent(normalized.params);
     return c.json(result);
   } catch (err) {
-    if (err instanceof ThreadError) return c.json({ error: err.message }, err.status);
+    if (err instanceof ThreadError) return c.json({ error: err.message, ...(err.answered && { answered: err.answered }) }, err.status);
     if (err instanceof DurableAttachmentError) return c.json({ error: err.message }, 400);
     return c.json(
       { error: err instanceof Error ? err.message : String(err) },

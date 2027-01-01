@@ -1308,6 +1308,34 @@ agent that owns the run. A missing or foreign key returns 404. Do not combine
 `run: { name, surface, startedAt, status? }`. The status is absent until the
 run settles.
 
+`POST /api/agents/:id/messages` also takes an optional `answer`. Use it to answer
+a drawn block in a reply of the agent:
+
+```json
+{
+  "message": "I pick celadon.",
+  "clientSendId": "pick-1",
+  "answer": { "to": { "message": "m_12" }, "values": { "glaze": "celadon" } }
+}
+```
+
+Only a send to Durable Main or to a thread takes `answer`. `message` is the text
+that the agent gets. `values` is an object with string, number, boolean or
+`null` values. Its JSON form has a limit of 32 KB.
+
+The gateway returns `400` for a wrong form and for the text `/stop` or `/abort`.
+It also returns `400` for an answer in a legacy chat, a Room or a new thread. A
+WebSocket send to Durable Main with an answer gets `send_rejected`. The gateway returns `404` when `to.message` is not a reply of the agent
+with a drawn block. It returns `409` while the run of that reply is live. A
+reply that a person stopped takes an answer.
+
+The `202` body of an answer has the saved record in `answered`:
+`{ by: { id, name }, at, values }`. A retry with the same `clientSendId` returns
+the same record. Each reply takes one answer. Another `clientSendId` returns
+`409` with `{ error, answered }`, and the gateway saves no message. A
+`clientSendId` of another message also returns `409`. That body has no `answered`
+when the reply is still open.
+
 A subagent event starts a new answer group. Its `text` contains the report
 output with a trailing standalone `DONE` line removed. Its `run` is the
 subagent run ID used by `mage subagents status` and `mage subagents logs`.
@@ -1316,6 +1344,11 @@ Assistant items with channel delivery include `deliveries`, an array of
 `{ surface, state }` entries. A delivery is `pending` while queued or sending,
 `sent` after a channel receipt, or `uncertain` when the post could not be
 confirmed. Delivery changes appear in live feed frames.
+
+An assistant item with an answered block includes `answered`:
+`{ by: { id, name }, at, values }`. Live feed frames send the changed item. A
+thread has the record when it starts at the answer message or after it. An
+answer in a thread does not change Main.
 
 Assistant items and the current `live` state can include a `plan` object
 with `steps` (1–20 entries with `id`, `text`, `status`, and an optional

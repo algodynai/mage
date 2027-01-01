@@ -23,7 +23,7 @@ import { createFirstChat } from "../desktop-setup/first-chat";
 import { setupRepairHref } from "../desktop-setup/repair";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
 import { MissingItems, MissingItemsView, useMissingSetup } from "../desktop-setup/MissingItems";
-import type { AgentRun, FileAttachment, McpAppViewReference, SubagentRun } from "@mage/shared/types";
+import type { AgentRun, FileAttachment, McpAppViewReference, SubagentRun, Answered, ChatAnswer } from "@mage/shared/types";
 import { decodeRouteParam } from "../lib/path";
 import { createChatSession } from "./chat/createChatSession";
 import { RemoteAgentMark } from "./RemoteAgentMark";
@@ -32,7 +32,7 @@ import { Tooltip } from "./ui/Tooltip";
 import { ContextUsageRing } from "./chat/ContextUsageRing";
 import { durableModePending, durableModeSettled, durableModeVersion, getDurableMode, pendingDurableModeSave, useDurableMode } from "../api/durable-mode";
 import { saveAgentFocus } from "../api/agent-focus";
-import { dropMemoryTopic, fetchMemory, sendThreadMessage } from "../api/durable";
+import { dropMemoryTopic, fetchMemory, sendAnswer, sendThreadMessage } from "../api/durable";
 import { AgentGatewayUnavailableError, fetchAgentDashboards, type AgentDashboard } from "../api/agents";
 import type { AgentArtifact } from "../api/artifacts";
 import { ArtifactsHome, type ArtifactsView } from "./chat/ArtifactsHome";
@@ -1783,6 +1783,31 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
   }
 
+  const sentAnswers = new Set<string>();
+  async function postAnswer(answer: ChatAnswer, sentence: string, clientSendId: string) {
+    const chat = feedChat()!;
+    const thread = threadId();
+    const retrying = sentAnswers.has(clientSendId);
+    sentAnswers.add(clientSendId);
+    const clearPending = chat.feed.addPendingSend(sentence, agent()?.queueMode);
+    try {
+      const { answered } = await sendAnswer(params.agentId, thread ? `thread:${thread}` : DURABLE_MAIN_SESSION_ID,
+        sentence, clientSendId, answer);
+      // The original submission may have reached the feed before its HTTP response was lost.
+      if (retrying) clearPending();
+      chat.feed.recordAnswer(answer.to.message, answered);
+      chat.watch?.refresh(true);
+    } catch (error) {
+      const { status, answered, refusal } = error as { status?: number; answered?: Answered; refusal?: string };
+      // A refused send has no echo, so it must not keep the pending message of an equal send.
+      clearPending(status !== undefined && status < 500);
+      // Another send answered this page first. Its answer shows, and this is no failure.
+      // Without a text of the gateway, the block shows its own.
+      if (status !== 409 || !answered) throw new Error(refusal ?? "");
+      chat.feed.recordAnswer(answer.to.message, answered);
+    }
+  }
+
   async function uploadPending(
     currentPendingFiles: readonly PendingFile[],
     { agentId, scope } = { agentId: params.agentId, scope: currentSession() },
@@ -2341,7 +2366,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             </Show>
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
-              tailFirst drawBlocks controls={!impersonationStatus()?.active} scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
+              tailFirst drawBlocks controls={!impersonationStatus()?.active} onAnswer={postAnswer} scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} agentRuns={showsConversations() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               head={replyHead()} workers={!!itemPage()}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}

@@ -317,3 +317,45 @@
     & .g-cmp.g-cmp [role="row"] > .pick { border-radius: var(--r-sm); border-color: transparent; }
   }
 }
+
+/* The button that answers, and the line that an answered block folds to. */
+:is(#drawn-block-weight, .drawn-block) {
+  & .g-btn {
+    max-width: 100%; min-height: 36px; align-self: flex-start; justify-self: start; padding: 7px 14px;
+    border: 1px solid transparent; border-radius: 7px; background: var(--primary); color: var(--on-ink);
+    font: 550 14px / 20px var(--font); overflow-wrap: anywhere; cursor: pointer;
+  }
+  & .g-btn:hover { opacity: .88; }
+  & .g-btn[data-kind="secondary"] { border-color: var(--line-control); background: var(--raised); color: var(--ink); }
+  & .g-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+  & .g-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  & .g-btn-error { color: var(--danger); }
+}
+
+:is(#drawn-block-weight, .message-visual) > .g-answered {
+  display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0; border: 0; background: none;
+  color: var(--ink); font: 400 14px / 20px var(--font); cursor: pointer;
+  & > svg:first-child { color: var(--success); }
+  & > b { font-weight: 500; }
+  & > span { margin-left: 8px; color: var(--ink-muted); }
+  & > svg:last-child { color: var(--ink-muted); }
+  &[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+  &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+}
+
+:is(#drawn-block-weight, .message-visual) > .g-locked { margin-top: 12px; opacity: .6; }
+/* The page already fades, so its button does not fade two times. */
+:is(#drawn-block-weight, .message-visual) > .g-locked .g-btn[aria-disabled="true"] { opacity: 1; }
+/* The ticked boxes show what the person chose, so a disabled box here keeps a strong tick. */
+:is(#drawn-block-weight, .message-visual) > .g-locked {
+  & .g-toggle input:disabled { appearance: none; box-sizing: border-box; border: 1px solid var(--line-control); border-radius: 3px; }
+  & .g-toggle input:disabled:checked { border-color: var(--ink); background: var(--ink); }
+  & .g-toggle input:disabled:checked::before {
+    content: ""; display: block; width: 4px; height: 8px; margin: 0 auto;
+    border: solid var(--on-ink); border-width: 0 2px 2px 0; transform: translateY(1px) rotate(45deg);
+  }
+}
+
+@media (max-width: 560px), (pointer: coarse) {
+  :is(#drawn-block-weight, .message-visual) :is(.g-btn, .g-answered) { min-height: 44px; }
+}

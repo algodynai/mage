@@ -3433,9 +3433,10 @@ export type FeedWindow = {
   live: FeedLive | null;
   roomRuns?: RoomRunStatus[];
   roomQueued?: { agentId: string; messageId: string }[];
+  threadExtensionOff?: { id: string; name?: string };
 };
 
-type FeedFrame = Pick<FeedWindow, "hasBefore" | "live" | "roomRuns" | "roomQueued"> & { seq: number; revokedCloseKeys?: string[] };
+type FeedFrame = Pick<FeedWindow, "hasBefore" | "live" | "roomRuns" | "roomQueued" | "threadExtensionOff"> & { seq: number; revokedCloseKeys?: string[] };
 export type WsFeedMessage<Scope = { agentId: string }> = Scope & (
   | (FeedFrame & { type: "feed_snapshot"; items: FeedItem[] })
   | (FeedFrame & { type: "feed_delta"; upsert: FeedItem[]; dropBefore?: string })

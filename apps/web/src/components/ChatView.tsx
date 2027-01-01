@@ -3,7 +3,7 @@ import { JobsPanel } from "./chat/JobsPanel";
 import { createAgentExtensions } from "./chat/agent-extensions";
 import { ExtensionsPanel } from "./chat/ExtensionsPanel";
 import { createExtensionsView, type ExtensionsTab, type SettingsKind } from "./chat/extensions-view";
-import { useRequester, agentConversationsOff } from "../lib/requester";
+import { useRequester, agentConversationsOff, isSingleUser } from "../lib/requester";
 import { adminHref } from "../lib/settings-nav";
 import { registerDraftSource, restoredDraftRevision, takeRestoredDraftsWithPrefix } from "../lib/desktop-update";
 import { Icon, iconName } from "./ui/Icon";
@@ -1057,7 +1057,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       const newest = Object.keys(selector).length === 0;
       const opening = first && newest;
       first = false;
-      const page = opening ? loadCached(cacheKey, () => readNow(), PREFETCH_AGE) : readNow(selector);
+      // A thread can share a pending read, but a cached answer must not unlock its composer.
+      const page = opening ? loadCached(cacheKey, () => readNow(), thread ? 0 : PREFETCH_AGE) : readNow(selector);
       if (!newest) return page;
       return page.then((found) => {
         confirmed = true;
@@ -1118,6 +1119,16 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     return { feed, details, watch, subagents, agentRuns };
   }));
   const feed = () => feedChat()?.feed;
+  const threadExtensionOff = () => threadId() ? feed()?.threadExtensionOff() : undefined;
+  const composerBlocked = () => !threads.draftActive() && (unresolved() ||
+    (!!threadId() && threadExtensionOff() !== null));
+  const projectsFeaturesHref = () => {
+    if (threadExtensionOff()?.id !== "projects" || !extensionsAgent()) return;
+    const requester = extensionsRequester();
+    if (!requester.ready || requester.unknown) return;
+    if (isSingleUser(requester) && requester.gateway === undefined) return "/settings/features";
+    if (requester.isSuperadmin) return adminHref("features", requester.gateway);
+  };
 
   const session = createChatSession({
     durableMainEnabled: durableMain,
@@ -1276,7 +1287,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const repair = useMissingSetup();
   const firstChat = createFirstChat({
     agentId: () => params.agentId, sessionId: explicitSessionId, chat: session,
-    ready: () => !!agent() && historyLoaded()?.scope === currentSession() && !loading(),
+    ready: () => !composerBlocked() && !!agent() && historyLoaded()?.scope === currentSession() && !loading(),
   });
   const [subagentModels] = createResource(() => {
     const chat = feedChat()?.subagents;
@@ -1374,6 +1385,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const viewMessageTimes = new Map<string, number[]>();
   createEffect(on(() => `${params.agentId}\n${session.appSessionId() ?? currentSession()}`, () => viewMessageTimes.clear()));
   const handleViewMessage = async (viewKey: string, text: string): Promise<void> => {
+    if (composerBlocked()) throw new Error("You cannot send a message in this chat now.");
     if (threads.draftActive()) throw new Error("Send the first message from the draft tab.");
     const trimmed = text.trim();
     if (!trimmed) throw new Error("Message is empty");
@@ -1408,7 +1420,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // centered position to the docked one.
   const heroEmpty = createMemo(
     () =>
-      threads.draftActive() || (!unresolved() && !loading() &&
+      threads.draftActive() || (!composerBlocked() && !loading() &&
       !isStreaming() &&
       (!linked() || historyLoaded()?.scope === currentSession()) &&
       (feed() ? historyLoaded()?.empty === true : simpleMessages().length === 0 && fullMessages().length === 0) &&
@@ -1676,6 +1688,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   });
 
   const canAttachFiles = () =>
+    !composerBlocked() &&
     !loading() &&
     !uploadingFiles() &&
     !isStreaming() &&
@@ -1702,6 +1715,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   createEffect(on(composer, () => queueMicrotask(resizeTextarea), { defer: true }));
 
   const prefillSuggestion = (prompt: string) => {
+    if (composerBlocked()) return;
     setInput(prompt);
     requestAnimationFrame(() => {
       resizeTextarea();
@@ -1750,6 +1764,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     text: string,
     files?: { attachments: FileAttachment[]; key: string },
   ) {
+    if (currentSession() === scope && threadExtensionOff()) throw new Error("You cannot send a message in this chat now.");
     if (threadPosting().has(scope)) return;
     const retry = threadSendRetries.get(scope);
     const retrying = retry?.text === text && retry.fileKey === files?.key;
@@ -1839,7 +1854,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const draft = threads.draftActive();
     session.flushFinished();
 
-    if (impersonationStatus()?.active) return;
+    if (composerBlocked() || impersonationStatus()?.active) return;
     const draftText = input();
     const text = draftText.trim();
     if (draft && (draftSending() || threads.busy() || text === "/stop" || text === "/compact")) return;
@@ -1971,6 +1986,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   };
 
   const handlePaste = (e: ClipboardEvent) => {
+    if (composerBlocked()) return;
     const images = Array.from(e.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
     if (images.length === 0) return;
     e.preventDefault();
@@ -2084,7 +2100,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     agentId: createMemo(() => shell() && !conversationsOff() ? params.agentId : undefined),
     gateway: chatGateway, agentName, chat: currentSession,
     text: input, setText: setInput, textarea: () => textareaRef,
-    locked: () => !!impersonationStatus()?.active || uploadingFiles(),
+    locked: () => composerBlocked() || !!impersonationStatus()?.active || uploadingFiles(),
     onPlaced: () => resizeTextarea(),
   });
   /** The name over each reply of an item page. */
@@ -2435,7 +2451,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </ul>
       </Show>
 
-      <Show when={firstChat.failed()}>
+      <Show when={!composerBlocked() && firstChat.failed()}>
         <WarningBox class="desktop-chat-repair" icon="circle-alert" role="alert" actions={
           <div class="desktop-chat-repair-actions">
             <Button size="sm" icon="rotate-cw" onClick={() => void firstChat.retry()}>Try again</Button>
@@ -2458,8 +2474,16 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         </WarningBox>
       </Show>
 
-      <ComposerAttachmentNotices drop={drop.isFileDragActive()} error={composer().files.uploadError() || durableSendError()} />
-      <div class="input-area">
+      <Show when={threadExtensionOff()}>{(extension) =>
+        <div class="chat-readonly-notice" role="status">
+          <span><Icon name="lock" aria-hidden="true" /> {extension().name ?? (extension().id.charAt(0).toUpperCase() + extension().id.slice(1))} is off, so this chat is read-only.</span>
+          <Show when={projectsFeaturesHref()}>{(href) => <A href={href()}>Turn it on in Features</A>}</Show>
+        </div>
+      }</Show>
+      <Show when={!composerBlocked()}>
+        <ComposerAttachmentNotices drop={drop.isFileDragActive()} error={composer().files.uploadError() || durableSendError()} />
+      </Show>
+      <div class="input-area" style={{ display: composerBlocked() ? "none" : undefined }}>
         <input
           ref={fileInputRef}
           class="file-input"
@@ -2467,7 +2491,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           accept={FILE_INPUT_ACCEPT}
           multiple
           onChange={(e) => {
-            if (isStreaming() || impersonationStatus()?.active) return;
+            if (composerBlocked() || isStreaming() || impersonationStatus()?.active) return;
             const files = e.currentTarget.files;
             if (!files || files.length === 0) return;
             addPendingFiles(files);
@@ -2537,7 +2561,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
                     : `Message ${spokenName()}…`
             }
             value={input()}
-            disabled={impersonationStatus()?.active}
+            disabled={composerBlocked() || impersonationStatus()?.active}
             readOnly={uploadingFiles()}
             onInput={(e) => {
               setInput(e.currentTarget.value);
@@ -2561,6 +2585,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
 
         <div
           class="suggestion-slot"
+          style={{ display: composerBlocked() ? "none" : undefined }}
         >
           <Show when={shownSuggestions().length > 0}>
             <SuggestionCards

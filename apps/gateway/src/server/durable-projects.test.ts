@@ -755,18 +755,32 @@ it("makes a project thread read-only while the Projects extension is off", async
     const project = (await call(gateway, "project_create", { title: "Kiln", lead: "pilot" })).json();
     const sessionId = "thread:" + project.threadId;
     await request(gateway, sessionId);
-    const config = path.join(gateway.home, "mage.json");
-    const stored = JSON.parse(await fs.readFile(config, "utf8")) as { extensions: { projects: { enabled: boolean } } };
-    stored.extensions.projects.enabled = false;
-    await fs.writeFile(config, JSON.stringify(stored));
-    (await import("../config/index.js")).reloadConfig();
+    const ordinary = await gateway.request("local", "/api/agents/pilot/threads", { method: "POST" });
+    expect(ordinary.status).toBe(201);
+    const ordinaryId = (await ordinary.json() as { id: string }).id;
+    const feed = async (id: string) => {
+      const answer = await gateway.request("local", `/api/agents/pilot/feed?thread=${id}`);
+      expect(answer.status).toBe(200);
+      return answer.json();
+    };
+    const toggle = async (enabled: boolean) => {
+      const answer = await gateway.request("local", "/api/admin/features/projects", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+      });
+      expect(answer.status).toBe(200);
+    };
+    expect(await feed(project.threadId)).not.toHaveProperty("threadExtensionOff");
+    await toggle(false);
+    expect(await feed(project.threadId)).toMatchObject({ threadExtensionOff: { id: "projects", name: "Projects" } });
+    expect(await feed(ordinaryId)).not.toHaveProperty("threadExtensionOff");
 
     const refused = await gateway.send("local", "Fire the pots.", { sessionId, clientSendId: "off" });
     expect(refused.status).toBe(403);
     expect(await refused.json()).toEqual({ error: 'This thread belongs to the extension "projects", which is off.' });
     expect(await threadFeed(gateway, "local", project.threadId)).toContain("Noted.");
-    // Main and the other threads of the agent work as before.
     expect(await request(gateway)).toContain("Status?");
+    await toggle(true);
+    expect(await feed(project.threadId)).not.toHaveProperty("threadExtensionOff");
   } finally {
     await gateway.close();
   }

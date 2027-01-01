@@ -215,7 +215,7 @@ function RoomView(props: { room: RoomRef }) {
     : threads.draftActive() ? "New thread" : threadParam() ? activeThread()?.title ?? "Thread" : undefined;
   const roomName = () => detail()?.name ?? roomRow()?.name ?? "Room";
   const archivedNotice = (context: NonNullable<ReturnType<typeof detail>>) =>
-    <div class="room-archived" role="status">
+    <div class="chat-readonly-notice" role="status">
       <span><Icon name="archive" aria-hidden="true" /> This room is archived.</span>
       <Show when={context.role === "owner"}>
         <Button onClick={() => void restore()} disabled={restoring()}>Restore</Button>

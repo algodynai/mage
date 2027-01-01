@@ -29,7 +29,7 @@ The project's thread follows the same rule. A person who loses the right cannot 
 
 The project works again when the right comes back. No restart is necessary.
 
-A thread without a project record, or with an unreadable registry, is refused. When you turn the `projects` extension off, its threads are read-only until it is on again. The opt-out of one agent does not make a thread read-only.
+A thread without a project record, or with an unreadable registry, is refused. When Projects is off, its chats show a read-only notice instead of the message box. Open chats update without a reload, even on a linked gateway. Mage keeps unsent drafts until Projects is on again. If you can change the switch, the notice links to the Features page of that gateway. The opt-out of one agent does not make a thread read-only.
 
 | Place | `project_history` | `project_send` |
 | --- | --- | --- |

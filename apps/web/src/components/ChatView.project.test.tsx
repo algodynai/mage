@@ -21,7 +21,10 @@ vi.mock("../api", async (original) => ({
     return Object.assign(() => {}, { send() {} });
   },
 }));
-vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false, data: null }) }));
+const session = vi.hoisted(() => ({ role: undefined as string | undefined }));
+vi.mock("../auth/client", () => ({ useSession: () => () => ({ isPending: false,
+  data: session.role ? { user: { id: "reader", role: session.role } } : null,
+}) }));
 
 type Options = { agentId?: string; phone?: boolean; threadsAsTabs?: boolean; path?: string; respond?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined };
 
@@ -50,6 +53,7 @@ let dispose: (() => void) | undefined;
 const give = (...extensions: object[]) => { items = () => Response.json({ extensions }); };
 
 beforeEach(() => {
+  session.role = undefined;
   setCapabilitiesForTests({ multiUser: false });
   give(projects(project()));
   threads = [];
@@ -174,6 +178,92 @@ it("opens the thread page when the items cannot be read, and the project page af
 });
 
 const changed = () => window.dispatchEvent(new Event("sidebar-changed"));
+const readOnlyText = "Projects is off, so this chat is read-only.";
+const featuresLink = "Turn it on in Features";
+const projectFeed = { items: [reply], hasBefore: false, hasAfter: false, live: null };
+const projectsOff = { threadExtensionOff: { id: "projects", name: "Projects" } };
+
+it.each([
+  ["single-user owner", "lead", undefined, "/settings/features"],
+  ["local superadmin", "lead", "superadmin", "/settings/admin/features"],
+  ["linked superadmin", "lead@Mac-Studio", "superadmin", "/settings/admin/features?gateway=Mac-Studio"],
+  ["admin", "lead", "admin", undefined],
+  ["member", "lead@Mac-Studio", "user", undefined],
+] as const)("shows the read-only chat for this role: %s", async (_label, agentId, role, href) => {
+  give();
+  const linked = agentId.includes("@");
+  if (!linked && role) {
+    session.role = role;
+    setCapabilitiesForTests({ multiUser: true, user: { id: "reader", role } });
+  }
+  const { view } = await mount({ agentId, respond: (url) => {
+    if (url.includes("/feed?")) return Response.json({ ...projectFeed, ...projectsOff });
+    if (linked && url === "/api/relay/gateways/Mac-Studio/api/capabilities") {
+      return Response.json({ multiUser: true, extensions: {}, user: { id: "reader", role } });
+    }
+  } });
+  expect(await view.findByText(readOnlyText)).toBeTruthy();
+  expect(view.getByText(reply.text)).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
+  expect(view.queryByRole("button", { name: "Send message" })).toBeNull();
+  if (href) expect((await view.findByRole("link", { name: featuresLink })).getAttribute("href")).toBe(href);
+  else expect(view.queryByRole("link", { name: featuresLink })).toBeNull();
+});
+
+it("waits for the first feed and uses the name of the extension that owns the thread", async () => {
+  give();
+  const held = Promise.withResolvers<Response>();
+  const read = vi.fn(() => held.promise);
+  const { view } = await mount({ respond: (url) => url.includes("/feed?") ? read() : undefined });
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
+  expect(view.queryByRole("button", { name: "Send message" })).toBeNull();
+  held.resolve(Response.json({ ...projectFeed, threadExtensionOff: { id: "field-notes", name: "Field Notes" } }));
+  expect(await view.findByText("Field Notes is off, so this chat is read-only.")).toBeTruthy();
+  expect(view.queryByRole("link", { name: featuresLink })).toBeNull();
+});
+
+it.each(["lead", "lead@Mac-Studio"])("keeps the draft when the sidebar signal locks and unlocks %s", async (agentId) => {
+  const extension = projects(project("Billing tests", {}, agentId));
+  const sidebar = () => {
+    if (agentId.includes("@")) {
+      items = () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok", extensions: off ? [] : [extension] }] });
+    } else give(...off ? [] : [extension]);
+  };
+  let off = false;
+  sidebar();
+  const send = vi.fn(() => Response.json({}));
+  const { view } = await mount({ agentId, respond: (url, init) => {
+    if (url.includes("/feed?")) return Response.json({ ...projectFeed, ...(off ? projectsOff : {}) });
+    if (init?.method === "POST" && (url.includes("/threads/") || url.includes("/upload"))) return send();
+  } });
+  await view.findByRole("button", { name: "Send message" });
+  const draft = await view.findByPlaceholderText("Message the Lead…") as HTMLTextAreaElement;
+  fireEvent.input(draft, { target: { value: "Keep the next draft" } });
+  off = true;
+  sidebar();
+  changed();
+  const notice = await view.findByText(readOnlyText);
+  expect(view.queryByRole("button", { name: "Send message" })).toBeNull();
+  fireEvent.keyDown(notice, { key: "Enter" });
+  const files = [new File(["draft"], "notes.txt", { type: "text/plain" })];
+  fireEvent.drop(notice, { dataTransfer: { types: ["Files"], files } });
+  expect(send).not.toHaveBeenCalled();
+  off = false;
+  sidebar();
+  changed();
+  await view.findByRole("button", { name: "Send message" });
+  const restored = await view.findByPlaceholderText("Message the Lead…") as HTMLTextAreaElement;
+  expect(restored.value).toBe("Keep the next draft");
+  expect(view.queryByText(readOnlyText)).toBeNull();
+  expect(view.queryByText("notes.txt")).toBeNull();
+});
+
+it("keeps the composer available if an older linked gateway omits the field", async () => {
+  give();
+  const { view } = await mount({ agentId: "lead@Mac-Studio" });
+  expect(await view.findByRole("button", { name: "Send message" })).toBeTruthy();
+  expect(view.queryByText(readOnlyText)).toBeNull();
+});
 
 it("takes the new name after a rename, and keeps the page while its gateway misses a read", async () => {
   const studio = (title: string) => () => Response.json({ extensions: [], linked: [{ gateway: "Mac-Studio", status: "ok",

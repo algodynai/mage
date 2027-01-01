@@ -7,6 +7,9 @@
   background: var(--surface); color: var(--ink-muted); font-size: 14px;
 }
 
+.chat-readonly-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.chat-readonly-actions a { color: var(--accent-ink); }
+
         .composer-zone,
         .room-comp-wrap {
           position: relative;

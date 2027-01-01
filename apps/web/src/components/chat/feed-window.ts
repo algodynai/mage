@@ -44,8 +44,7 @@ export function createFeedWindow(
 ) {
   const [view, setView] = createSignal(empty);
   const [roomStatus, setRoomStatus] = createSignal<Pick<FeedWindow, "roomRuns" | "roomQueued">>({});
-  // Undefined before the first read, null after a read that does not report a lock.
-  const [threadExtensionOff, setThreadExtensionOff] = createSignal<FeedWindow["threadExtensionOff"] | null>();
+  const [threadExtensionOff, setThreadExtensionOff] = createSignal(seed?.threadExtensionOff);
   const [live, setLive] = createSignal<FeedWindow["live"]>(null);
   const [status, setStatus] = createSignal<"loading" | "ready" | "error" | "not-found">("loading");
   const [flash, setFlash] = createSignal<{ id: string }>();
@@ -188,7 +187,7 @@ export function createFeedWindow(
       batch(() => {
         followNextTail = false;
         setTail(page);
-        setThreadExtensionOff(page.threadExtensionOff ?? null);
+        setThreadExtensionOff(page.threadExtensionOff);
         tailCurrent = true;
         show(page);
         setLive(page.live);
@@ -217,7 +216,7 @@ export function createFeedWindow(
         const merged = page.hasAfter ? page : reconcileTail(page, page.live);
         show(merged.items.some((item) => item.id === id) ? merged : page);
         if (!receivedSnapshot) {
-          setThreadExtensionOff(page.threadExtensionOff ?? null);
+          setThreadExtensionOff(page.threadExtensionOff);
           if (page.hasAfter) setLive(page.live);
         }
         setFlash({ id });
@@ -300,7 +299,7 @@ export function createFeedWindow(
         items: items.map(clearReopen), hasBefore: frame.hasBefore, hasAfter: false, live: frame.live,
         roomRuns: frame.roomRuns, roomQueued: frame.roomQueued, threadExtensionOff: frame.threadExtensionOff,
       });
-      if (frame.type === "feed_snapshot") setThreadExtensionOff(frame.threadExtensionOff ?? null);
+      if (frame.type === "feed_snapshot") setThreadExtensionOff(frame.threadExtensionOff);
       setLive(frame.live);
       if (followNextTail) {
         followNextTail = false;

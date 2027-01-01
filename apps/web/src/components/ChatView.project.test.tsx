@@ -5,7 +5,8 @@ import { render } from "solid-js/web";
 import { A, Route, Router } from "@solidjs/router";
 import { ChatView } from "./ChatView";
 import { ToolbarOnlyShell } from "./ChatView.test-shell";
-import { clearCached } from "../api/cache";
+import { clearCached, putCached } from "../api/cache";
+import { chatFeedKey } from "../lib/chat-prefetch";
 import { saveDurableMode } from "../api/durable-mode";
 import { PageNavigationContext } from "../api/core";
 import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
@@ -210,16 +211,50 @@ it.each([
   else expect(view.queryByRole("link", { name: featuresLink })).toBeNull();
 });
 
-it("waits for the first feed and uses the name of the extension that owns the thread", async () => {
+it("keeps the message box until the first feed reports that the extension is off", async () => {
   give();
   const held = Promise.withResolvers<Response>();
   const read = vi.fn(() => held.promise);
   const { view } = await mount({ respond: (url) => url.includes("/feed?") ? read() : undefined });
   await vi.waitFor(() => expect(read).toHaveBeenCalled());
-  expect(view.queryByRole("button", { name: "Send message" })).toBeNull();
+  expect((view.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false);
   held.resolve(Response.json({ ...projectFeed, threadExtensionOff: { id: "field-notes", name: "Field Notes" } }));
   expect(await view.findByText("Field Notes is off, so this chat is read-only.")).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
   expect(view.queryByRole("link", { name: featuresLink })).toBeNull();
+});
+
+it("shows a known lock from the cached feed while a new read is pending", async () => {
+  give();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now - 60_000);
+  putCached(chatFeedKey("lead", "t-1"), { ...projectFeed, ...projectsOff });
+  clock.mockRestore();
+  const held = Promise.withResolvers<Response>();
+  const read = vi.fn(() => held.promise);
+  const { view } = await mount({ respond: (url) => url.includes("/feed?") ? read() : undefined });
+  await vi.waitFor(() => expect(read).toHaveBeenCalled());
+  expect(view.getByText(readOnlyText)).toBeTruthy();
+  expect(view.queryByRole("textbox")).toBeNull();
+  held.resolve(Response.json(projectFeed));
+  expect(await view.findByRole("textbox")).toBeTruthy();
+});
+
+it("keeps Stop available when a running chat locks", async () => {
+  let off = false;
+  const live = { runId: "kiln", text: "Checking the kiln.", reasoning: [], toolCalls: [] };
+  const stop = vi.fn<(body: unknown) => Response>(() => Response.json({ status: "stopped" }));
+  const { view } = await mount({ respond: (url, init) => {
+    if (url.includes("/feed?")) return Response.json({ ...projectFeed, live, ...(off ? projectsOff : {}) });
+    if (url === "/api/agents/lead/stop" && init?.method === "POST") return stop(JSON.parse(String(init.body)));
+  } });
+  await view.findByRole("button", { name: "Stop agent" });
+  off = true;
+  changed();
+  await view.findByText(readOnlyText);
+  expect(view.queryByRole("textbox")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Stop agent" }));
+  await vi.waitFor(() => expect(stop).toHaveBeenCalledWith({ threadId: "t-1", runId: "kiln" }));
 });
 
 it.each(["lead", "lead@Mac-Studio"])("keeps the draft when the sidebar signal locks and unlocks %s", async (agentId) => {
@@ -238,22 +273,26 @@ it.each(["lead", "lead@Mac-Studio"])("keeps the draft when the sidebar signal lo
   } });
   await view.findByRole("button", { name: "Send message" });
   const draft = await view.findByPlaceholderText("Message the Lead…") as HTMLTextAreaElement;
-  fireEvent.input(draft, { target: { value: "Keep the next draft" } });
+  const text = "Keep the next draft\nLine two\nLine three\nLine four";
+  const textareaHeight = () => draft.disabled ? 0 : 80;
+  Object.defineProperty(draft, "scrollHeight", { get: textareaHeight });
+  fireEvent.input(draft, { target: { value: text } });
   off = true;
   sidebar();
   changed();
   const notice = await view.findByText(readOnlyText);
   expect(view.queryByRole("button", { name: "Send message" })).toBeNull();
-  fireEvent.keyDown(notice, { key: "Enter" });
   const files = [new File(["draft"], "notes.txt", { type: "text/plain" })];
   fireEvent.drop(notice, { dataTransfer: { types: ["Files"], files } });
   expect(send).not.toHaveBeenCalled();
+  draft.style.height = "0px";
   off = false;
   sidebar();
   changed();
   await view.findByRole("button", { name: "Send message" });
   const restored = await view.findByPlaceholderText("Message the Lead…") as HTMLTextAreaElement;
-  expect(restored.value).toBe("Keep the next draft");
+  expect(restored.value).toBe(text);
+  await vi.waitFor(() => expect(restored.style.height).toBe("80px"));
   expect(view.queryByText(readOnlyText)).toBeNull();
   expect(view.queryByText("notes.txt")).toBeNull();
 });

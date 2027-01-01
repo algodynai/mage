@@ -1057,8 +1057,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       const newest = Object.keys(selector).length === 0;
       const opening = first && newest;
       first = false;
-      // A thread can share a pending read, but a cached answer must not unlock its composer.
-      const page = opening ? loadCached(cacheKey, () => readNow(), thread ? 0 : PREFETCH_AGE) : readNow(selector);
+      const page = opening ? loadCached(cacheKey, () => readNow(), PREFETCH_AGE) : readNow(selector);
       if (!newest) return page;
       return page.then((found) => {
         confirmed = true;
@@ -1120,8 +1119,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   }));
   const feed = () => feedChat()?.feed;
   const threadExtensionOff = () => threadId() ? feed()?.threadExtensionOff() : undefined;
-  const composerBlocked = () => !threads.draftActive() && (unresolved() ||
-    (!!threadId() && threadExtensionOff() !== null));
+  const composerBlocked = () => !!threadExtensionOff();
   const projectsFeaturesHref = () => {
     if (threadExtensionOff()?.id !== "projects" || !extensionsAgent()) return;
     const requester = extensionsRequester();
@@ -1420,7 +1418,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   // centered position to the docked one.
   const heroEmpty = createMemo(
     () =>
-      threads.draftActive() || (!composerBlocked() && !loading() &&
+      threads.draftActive() || (!unresolved() && !composerBlocked() && !loading() &&
       !isStreaming() &&
       (!linked() || historyLoaded()?.scope === currentSession()) &&
       (feed() ? historyLoaded()?.empty === true : simpleMessages().length === 0 && fullMessages().length === 0) &&
@@ -1708,14 +1706,13 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   };
 
   const resizeTextarea = () => {
-    if (!textareaRef) return;
+    if (!textareaRef || composerBlocked()) return;
     textareaRef.style.height = "auto";
     textareaRef.style.height = `${textareaRef.scrollHeight}px`;
   };
-  createEffect(on(composer, () => queueMicrotask(resizeTextarea), { defer: true }));
+  createEffect(on([composer, composerBlocked], () => queueMicrotask(resizeTextarea), { defer: true }));
 
   const prefillSuggestion = (prompt: string) => {
-    if (composerBlocked()) return;
     setInput(prompt);
     requestAnimationFrame(() => {
       resizeTextarea();
@@ -1764,7 +1761,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     text: string,
     files?: { attachments: FileAttachment[]; key: string },
   ) {
-    if (currentSession() === scope && threadExtensionOff()) throw new Error("You cannot send a message in this chat now.");
     if (threadPosting().has(scope)) return;
     const retry = threadSendRetries.get(scope);
     const retrying = retry?.text === text && retry.fileKey === files?.key;
@@ -1854,7 +1850,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     const draft = threads.draftActive();
     session.flushFinished();
 
-    if (composerBlocked() || impersonationStatus()?.active) return;
+    if (impersonationStatus()?.active) return;
     const draftText = input();
     const text = draftText.trim();
     if (draft && (draftSending() || threads.busy() || text === "/stop" || text === "/compact")) return;
@@ -1891,15 +1887,18 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       const agentId = params.agentId;
       const prefix = sessionPrefix();
       const scope = currentSession();
+      const sourceFeed = selectedThread ? feed() : undefined;
       const sendingComposer = composer();
       if (threadPosting().has(scope)) return;
       if (draft) setSendingDraft(sendingComposer);
       try {
-        const uploaded = hasFiles ? await uploadPending(currentPendingFiles, { agentId, scope }, draft) : undefined;
+        const uploaded = hasFiles ? await uploadPending(currentPendingFiles, { agentId, scope }, true) : undefined;
         if (uploaded === "failed") {
           if (!draft && scope !== currentSession()) currentPendingFiles.forEach(({ id }) => sendingComposer.files.removeFile(id));
           return;
         }
+        if (sourceFeed?.threadExtensionOff()) return;
+        if (!draft) currentPendingFiles.forEach(({ id }) => sendingComposer.files.removeFile(id));
         const files = uploaded && {
           attachments: uploaded.attachments,
           key: JSON.stringify(currentPendingFiles.map(({ file }) => [file.name, file.size, file.lastModified])),
@@ -1986,7 +1985,6 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   };
 
   const handlePaste = (e: ClipboardEvent) => {
-    if (composerBlocked()) return;
     const images = Array.from(e.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
     if (images.length === 0) return;
     e.preventDefault();
@@ -2087,7 +2085,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   let draftMessageUsed = false;
   createEffect(() => {
     const message = location.state?.draftMessage;
-    if (!message || draftMessageUsed || loading() || !agent()) return;
+    if (!message || draftMessageUsed || composerBlocked() || loading() || !agent()) return;
     draftMessageUsed = true;
     navigate(`${location.pathname}${location.search}`, { replace: true, state: { mainAgentHome: location.state?.mainAgentHome } });
     if (simpleMessages().length || fullMessages().length) return;
@@ -2477,7 +2475,14 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       <Show when={threadExtensionOff()}>{(extension) =>
         <div class="chat-readonly-notice" role="status">
           <span><Icon name="lock" aria-hidden="true" /> {extension().name ?? (extension().id.charAt(0).toUpperCase() + extension().id.slice(1))} is off, so this chat is read-only.</span>
-          <Show when={projectsFeaturesHref()}>{(href) => <A href={href()}>Turn it on in Features</A>}</Show>
+          <div class="chat-readonly-actions">
+            <Show when={projectsFeaturesHref()}>{(href) => <A href={href()}>Turn it on in Features</A>}</Show>
+            <Show when={isStreaming()}>
+              <Button size="sm" onClick={() => void handleStop()} disabled={stopping()} aria-label="Stop agent" aria-busy={stopping()}>
+                {stopping() ? "Stopping…" : "Stop"}
+              </Button>
+            </Show>
+          </div>
         </div>
       }</Show>
       <Show when={!composerBlocked()}>

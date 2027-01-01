@@ -17,7 +17,7 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type AgentConversationSource, type RoomRunTrace, type Schedule,
-  DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedWindow, type FileAttachment, type FullHistoryMessage,
+  DEFAULT_RETRY_BASE_DELAY_SECONDS, DEFAULT_RETRY_MAX_ATTEMPTS, DURABLE_MAIN_SESSION_ID, channelWorkspace, isPiSdk, resolveQueueMode, runFailureMessage, type AgentConfig, type AgentMemory, type FeedItem, type FeedTrigger, type FeedWindow, type FileAttachment, type FullHistoryMessage,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
   type InTurnMode, type ExtensionInput, type ExtensionInputResult, type PrivateThreadOptions, type PrivateThreadHistory, type PrivateThreadHistoryOptions, type SubagentReportInput, type SubagentReportResult, type FeedHit,
 } from "@mage/shared";
@@ -108,9 +108,11 @@ function openThread({ id, thread, activity }: {
     lastActivityAt: thread.lastActivityAt ?? activity.lastMessageAt ?? thread.createdAt,
     running: activity.running,
     finishedReply: activity.finishedReply,
-    lastMessage: activity.excerpt
-      ? { excerpt: activity.excerpt, ...(activity.ownExcerpt && { ownExcerpt: true as const }) }
-      : {},
+    lastMessage: {
+      ...(activity.excerpt && { excerpt: activity.excerpt }),
+      ...(activity.excerpt && activity.ownExcerpt && { ownExcerpt: true as const }),
+      ...(activity.wholeExcerpt && { wholeExcerpt: true as const }),
+    },
   };
 }
 
@@ -203,7 +205,7 @@ export type ReadOnlyChat = {
   messageCount: number;
   firstUserMessage: string;
 };
-type WebSubmission = DurableWebInput & { threadId?: string; subagent?: StoredSubagentReport; extension?: true; agent?: { id: string; for?: string } };
+type WebSubmission = DurableWebInput & { threadId?: string; subagent?: StoredSubagentReport; extension?: true; agent?: { id: string; for?: string }; trigger?: FeedTrigger };
 type Admission = {
   surface: "web";
   sender: WebSender;
@@ -214,6 +216,7 @@ type Admission = {
   subagent?: StoredSubagentReport;
   extension?: true;
   agent?: { id: string; for?: string };
+  trigger?: FeedTrigger;
 } | DmChannelInput | RoomThreadAdmission | SharedChannelAdmission;
 type ReadSharedHistory = (notBefore: number, after?: ChannelMessage) => Promise<ChannelHistoryResult | undefined>;
 type SharedChannelAdmission = ChannelMessageInput & {
@@ -783,7 +786,7 @@ export class DurableHost {
   }
 
   private async submitTargetedWebInput(
-    { owner, label, target, text, requestId, mainFallback, fromAgent }: ExtensionInput,
+    { owner, label, target, text, requestId, mainFallback, fromAgent, fromTrigger: trigger }: ExtensionInput,
     subagent?: StoredSubagentReport,
   ): Promise<ExtensionInputResult> {
     const sender = { id: owner, name: label };
@@ -797,7 +800,7 @@ export class DurableHost {
       // A broken record can name no thread, and input without a thread goes to Main.
       if (mainFallback === false && !threadId) throw new ThreadError(404, "Thread not found");
       try {
-        const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, threadId, subagent, extension: true, agent });
+        const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, threadId, subagent, extension: true, agent, trigger });
         return { status: "admitted", duplicate };
       } catch (error) {
         if (mainFallback === false || !(error instanceof ThreadError) || (error.status !== 404 && error.status !== 409)) throw error;
@@ -805,7 +808,7 @@ export class DurableHost {
       message = `Thread ${threadId}:\n${text}`;
       clientSendId += ":main";
     }
-    const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, subagent, extension: true, agent });
+    const { duplicate } = await this.acceptWebInput(sender, { message, clientSendId, subagent, extension: true, agent, trigger });
     return { status: "admitted", duplicate };
   }
 
@@ -826,7 +829,7 @@ export class DurableHost {
 
   private async admitWebInput(
     sender: WebSender,
-    { message, clientSendId, attachments, threadId, subagent, extension, agent }: WebSubmission,
+    { message, clientSendId, attachments, threadId, subagent, extension, agent, trigger }: WebSubmission,
     deviceTurnToken?: string,
   ) {
     // New personal input is refused before it is queued, joined or steered into a live run.
@@ -853,7 +856,7 @@ export class DurableHost {
       return true;
     };
     const admitted = await this.admit(conversation, {
-      surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, deviceTurnToken, subagent, extension, agent,
+      surface: "web", sender, text: message, requestId: "web:" + clientSendId, attachments, deviceTurnToken, subagent, extension, agent, trigger,
     }, eligible, undefined, threadId === undefined ? undefined : () => {
       checkThread();
       return true;
@@ -2630,6 +2633,7 @@ export class DurableHost {
                 ...(files?.length && { attachments: files }), ...(source.subagent && { subagent: source.subagent }),
                 ...(source.extension && { extension: true }),
                 ...(source.agent && { agent: source.agent }),
+                ...(source.trigger && { trigger: source.trigger }),
                 ...((inTurn === "steer" || inTurn === "interrupt") && { inTurn }) }
             : { timestamp, text, surface, ...(source.owner !== undefined && { owner: source.owner }), actor: source.actor, route: source.route, ...(files?.length && { attachments: files }) };
           const submissionId = await conversation.admit(tx, {

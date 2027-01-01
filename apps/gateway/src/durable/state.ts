@@ -1,7 +1,7 @@
 import type { AgentReport, AgentReportRequest } from "@mage/shared";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineEntry, type ConversationId, type EntryId, type SubmissionId, type TaskId } from "@earendil-works/pi-durable";
-import type { ChannelActor, ChannelMessage, ChannelPlaceKind, ChannelIngress, ChannelRoute, FileAttachment, McpAppViewReference, RunFailureKind, StoredInTurnMode, SubagentReportInput } from "@mage/shared";
+import type { ChannelActor, ChannelMessage, ChannelPlaceKind, ChannelIngress, ChannelRoute, FileAttachment, McpAppViewReference, RunFailureKind, StoredInTurnMode, SubagentReportInput, FeedTrigger } from "@mage/shared";
 import type { WebSender } from "./contract.js";
 
 export type StoredAgentReports = { conversationId: string; reports: AgentReport[]; request?: AgentReportRequest };
@@ -20,6 +20,8 @@ type WebInput = {
   extension?: true;
   /** The agent that passed an extension input on, and the name of the person. */
   agent?: { id: string; for?: string };
+  /** Set when a trigger sent an extension input. */
+  trigger?: FeedTrigger;
 };
 type ChannelEntry = Pick<WebInput, "timestamp" | "text" | "attachments"> & {
   surface: ChannelActor["surface"];

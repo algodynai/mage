@@ -206,6 +206,10 @@ An agent passes an instruction to a project with `project_send` (see the [Projec
 - **In the chat of the sender**, one line below the activity of the reply says `Sent to <project> · <summary> · Open project`, with the time of the send. A long summary is cut with "…". **Open project** opens the chat of the project, on the same gateway as the chat you are in. A room shows the line without **Open project**, because only the owner can open that chat. A repeated send that stored nothing has no line, and a failed one shows as a failed step.
 - **In the chat of the project**, the message is on the left, with the picture and name of the agent, `for <person>` and the time. An agent that your agent list does not have gets the default picture.
 
+### What woke a project
+
+A schedule or a webhook wakes a project (see [Triggers](../packages/extensions/projects/README.md#triggers)). In the chat of the project, this message is one closed line and not a bubble: the icon of the kind, the label, `woke this project`, the short text of the filter script if there is one, and the time. Click the line to read the full text that the Lead got, as plain text. While it is the newest message, the sidebar and the Projects page say `<label> woke this project`. The line is the same for a project on a linked gateway. An older gateway shows the message as a bubble.
+
 ### Show threads as tabs
 
 **Show threads as tabs** is in Settings > General, under **Natural conversations**. It shows only with Natural conversations on, and it is on by default. The gateway saves it for each person. Another open browser gets a change after a reload.

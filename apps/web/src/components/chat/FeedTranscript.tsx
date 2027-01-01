@@ -676,6 +676,27 @@ function SubagentReportRow(props: { item: Extract<FeedEvent, { kind: "subagent" 
   </div>;
 }
 
+/** The line in place of the bubble of a message that a trigger sent. */
+function TriggerLine(props: { item: Extract<FeedItem, { role: "user" }> & { trigger: object } }) {
+  const [expanded, setExpanded] = createSignal(false);
+  return <div class="feed-subagent feed-trigger">
+    <button class="feed-subagent-toggle" type="button" aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>
+      <Icon name="chevron-right" class="feed-subagent-chevron" aria-hidden="true" />
+      <Icon name={props.item.trigger.kind === "webhook" ? "webhook" : "calendar-clock"} class="feed-subagent-status" aria-hidden="true" />
+      <span class="feed-subagent-summary">
+        <b>{props.item.sender}</b> woke this project<Show when={props.item.trigger.about}>{(about) => <> · {about()}</>}</Show>
+      </span>
+      <FeedTime timestamp={props.item.timestamp} />
+    </button>
+    <Show when={expanded()}>
+      <div class="feed-subagent-details">
+        {/* A part of this text comes from outside: never Markdown or HTML. */}
+        <div class="feed-subagent-body"><p>{props.item.text}</p></div>
+      </div>
+    </Show>
+  </div>;
+}
+
 function FeedEventRow(props: {
   agentId: string; item: FeedEvent; agentRuns?: AgentRunMaps; onReopenThread?: (id: string) => void; reopenable?: (id: string) => boolean; busy?: boolean; workers?: boolean; subagents?: ChatSubagents;
 }) {
@@ -1147,7 +1168,7 @@ export function FeedTranscript(props: TranscriptProps & {
         <div class="feed-day" role="separator" aria-label={day()}>{day()}</div>
       }</Show>;
       const row = <div ref={observe} class="feed-row" data-feed-message={item()?.id} onClick={(event) => toggleActions(key, event)}
-        classList={{ "direct-feed-row": direct(), "feed-user-row": direct() && !!user() && !user()!.agent, "feed-flash": !!item() && props.flashing === item()?.id, "feed-row-actions-open": actionsOpen() === key }}>
+        classList={{ "direct-feed-row": direct(), "feed-user-row": direct() && !!user() && !user()!.agent && !user()!.trigger, "feed-flash": !!item() && props.flashing === item()?.id, "feed-row-actions-open": actionsOpen() === key }}>
         <Show when={direct()}><Day /></Show>
         <Show when={user()}>
           {(message) => {
@@ -1160,7 +1181,12 @@ export function FeedTranscript(props: TranscriptProps & {
               const current = message();
               return direct() && current.agent ? { ...current, agent: current.agent } : undefined;
             };
-            return <>
+            /** Set when a trigger sent the message. A room has none. */
+            const woke = () => {
+              const current = message();
+              return direct() && current.trigger ? { ...current, trigger: current.trigger } : undefined;
+            };
+            return <Show when={woke()} fallback={<>
               <Show when={direct() && channelSurface(message().surface)}>{(source) => <div class="feed-user-source">
                 <SurfaceLogo surface={message().surface} /><span>via {source().name} · DM</span>
               </div>}</Show>
@@ -1210,7 +1236,12 @@ export function FeedTranscript(props: TranscriptProps & {
                 </div>
               </Show>
               {props.threadLink?.(message().id)}
-            </>;
+            </>}>
+              {(current) => <>
+                <TriggerLine item={current()} />
+                {props.threadLink?.(current().id)}
+              </>}
+            </Show>;
           }}
         </Show>
         <Show when={key.startsWith("answer:")}>

@@ -9,5 +9,6 @@ const bug = data?.labels?.find((label) => label.name === "Bug");
 const added = action === "create" || (action === "update" && updatedFrom?.labelIds && !updatedFrom.labelIds.includes(bug?.id));
 
 console.log(JSON.stringify(type === "Issue" && bug && added
-  ? { wakeAgent: true, context: { number: data.identifier, title: data.title, url: url ?? data.url } }
+  // A text: its first line is the short text on the line in the chat of a project.
+  ? { wakeAgent: true, context: `${data.identifier} ${data.title}\n${url ?? data.url}` }
   : { wakeAgent: false }));

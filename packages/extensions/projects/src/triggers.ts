@@ -12,6 +12,7 @@ import { shownText } from "./tasks.js";
 
 const EXTENSION = "projects";
 const MAX_LABEL = 60;
+const MAX_ABOUT = 80;
 
 export const TriggerInputSchema = z.object({
   action: z.enum(["add", "pause", "resume", "remove", "list"]),
@@ -229,6 +230,19 @@ function wakeMessage(trigger: Trigger, { instruction, call, scriptResult }: Hand
   ].join("\n\n");
 }
 
+/** The first line of a text `context` of a script. Nothing else, and never the body of a call. */
+function aboutOf(scriptResult: string | undefined): string | undefined {
+  let context: unknown;
+  try {
+    context = JSON.parse(scriptResult ?? "null");
+  } catch {
+    return undefined;
+  }
+  if (typeof context !== "string") return undefined;
+  const line = context.split(/[\r\n\u2028\u2029]/, 1)[0]!.trim();
+  return [...line].slice(0, MAX_ABOUT).join("").trim() || undefined;
+}
+
 export function triggerHandoff(host: () => TriggerHost): ExtensionHandoff {
   return {
     accepts: async (source) => !!await woken(host(), source),
@@ -237,9 +251,10 @@ export function triggerHandoff(host: () => TriggerHost): ExtensionHandoff {
       if (!found) throw new Error("This trigger cannot wake its project now.");
       const { project, trigger } = found;
       const requestId = "project-trigger:" + createHash("sha256").update(JSON.stringify([trigger.id, input.key])).digest("hex");
+      const about = aboutOf(input.scriptResult);
       const sent = await host().context.submitExtensionInput!({
         agentId: project.leadAgentId, owner: project.owner, target: { threadId: project.threadId }, mainFallback: false,
-        label: trigger.label, requestId, text: wakeMessage(trigger, input),
+        label: trigger.label, requestId, text: wakeMessage(trigger, input), fromTrigger: { kind: trigger.kind, ...(about && { about }) },
       });
       if (sent.status !== "admitted") throw new Error("The lead of this project is not available. Nothing was stored.");
       return { duplicate: sent.duplicate };

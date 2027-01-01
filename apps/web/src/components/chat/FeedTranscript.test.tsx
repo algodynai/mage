@@ -1,7 +1,7 @@
 import { activityDisclosure, activityDisclosures } from "./activity-test-utils";
 import type { ComponentProps } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, getAllByText, getByRole, getByText, queryAllByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
+import { fireEvent, getAllByRole, getAllByText, getByRole, getByText, queryAllByRole, queryByRole, queryByText, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import type { FeedDetail, FeedItem, FeedLive, FeedPart, FeedToolCall } from "@mage/shared/types";
 import type { HistoryViewMode } from "../../api/types";
@@ -1154,4 +1154,45 @@ it("leaves a message of the person on the right, without a picture or a name", (
   expect(root.querySelector(".feed-user-row .message.user")!.textContent).toContain("Do invoice webhooks first.");
   expect(root.querySelector(".feed-agent-face")).toBeNull();
   expect(queryByText(root, "Thinh", { selector: "strong" })).toBeNull();
+});
+
+// ALG-1296: the line of a trigger. Web seam of the issue's "Testing Decisions" (Pom: "spec accepted as groomed").
+const wake: Extract<FeedItem, { role: "user" }> = { id: "m_wake", role: "user", sender: "PR check failed", surface: "web", timestamp: started,
+  text: "Handle it.\n\n(Mage: woke)\n\n<b>bold</b> [link](https://example.test) <img src=x>\n  indented",
+  trigger: { kind: "webhook", about: "<b>#215</b> [x](y)" } };
+const wakeLine = () => getByRole(root, "button", { name: /woke this project/ });
+
+it("shows a wake-up as one closed line with the icon of its kind, in place of a bubble", () => {
+  mount(noLoad, "simple", false, { showUserActions: true, onStartThread: () => {} }).frame([{ ...wake, inTurn: "steer" }, { ...wake, id: "m_tick", sender: "Daily 08:00", trigger: { kind: "schedule" } }]);
+  const [called, ticked] = getAllByRole(root, "button", { name: /woke this project/ }) as [HTMLElement, HTMLElement];
+  // The signs of the short text show as they are, and nothing of the stored text shows.
+  expect(called.textContent).toContain("PR check failed woke this project · <b>#215</b> [x](y)");
+  expect(called.querySelector("b")!.textContent).toBe("PR check failed");
+  expect(called.querySelectorAll("b, a, img")).toHaveLength(1);
+  expect(called.querySelector("time")!.getAttribute("datetime")).toBe("2026-10-01T10:00:00.000Z");
+  expect(called.getAttribute("aria-expanded")).toBe("false");
+  expect(called.querySelector(".lucide-webhook")).not.toBeNull();
+  expect(ticked.querySelector(".lucide-calendar-clock")).not.toBeNull();
+  expect(ticked.textContent).toContain("Daily 08:00 woke this project");
+  expect(ticked.textContent).not.toContain("·");
+  expect(root.textContent).not.toContain("Handle it.");
+  expect(root.querySelector(".message.user")).toBeNull();
+  expect(root.querySelector(".feed-user-row")).toBeNull();
+  expect(queryByRole(root, "button", { name: "Copy message" })).toBeNull();
+  expect(queryByRole(root, "button", { name: "Start a thread from here" })).toBeNull();
+  expect(root.textContent).not.toContain("Steered");
+  // The name that a screen reader says: the label, the words and the time.
+  const time = called.querySelector("time")!.textContent!;
+  expect(getByRole(root, "button", { name: (name) => name.startsWith("PR check failed woke this project") && name.endsWith(time) })).toBe(called);
+});
+
+it("opens a wake-up to its full stored text, as plain text with its line breaks", () => {
+  mount(noLoad, "simple").frame([wake]);
+  fireEvent.click(wakeLine());
+  expect(wakeLine().getAttribute("aria-expanded")).toBe("true");
+  const body = root.querySelector(".feed-trigger .feed-subagent-details p")!;
+  expect(body.textContent).toBe("Handle it.\n\n(Mage: woke)\n\n<b>bold</b> [link](https://example.test) <img src=x>\n  indented");
+  expect(body.children).toHaveLength(0);
+  fireEvent.click(wakeLine());
+  expect(root.querySelector(".feed-trigger .feed-subagent-details")).toBeNull();
 });

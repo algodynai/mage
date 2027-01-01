@@ -355,9 +355,28 @@ it("lets a member use both kinds for their own project, and wakes nothing withou
     expect((await post(added.url!, bug(1))).status).toBe(200);
     await vi.waitFor(async () => expect(await woken(gateway, project, "bob")).toHaveLength(1));
 
+    // A tick, as the timer of the scheduler runs it.
+    const { getScheduler } = await import("@mage/extension-scheduler");
+    const [job] = await getScheduler().list("pilot");
+    const tick = async () => (await getScheduler().runNow("pilot", job!.id)).status;
+
     await setUse("admin");
     expect((await post(added.url!, bug(2))).status).toBe(200);
+    expect(await tick()).toBe("skipped");
     await setUse("anyone");
+
+    // Bob loses the access to the lead, then gets it back.
+    const visibility = async (value: boolean) => expect((await gateway.request("alice", "/api/admin/forks/pilot/visibility", json("PATCH", { public: value }))).status).toBeLessThan(300);
+    await visibility(false);
+    expect((await post(added.url!, bug(2))).status).toBe(200);
+    expect(await tick()).toBe("skipped");
+    await visibility(true);
+
+    // An archived project gets nothing from a call either.
+    await call(gateway, "project_archive", { project: project.id }, { user: "bob" });
+    expect((await post(added.url!, bug(2))).status).toBe(200);
+    expect(await tick()).toBe("skipped");
+    await call(gateway, "project_archive", { project: project.id, archived: false }, { user: "bob" });
     expect(await woken(gateway, project, "bob")).toHaveLength(1);
     gateway.script("Noted again.");
     expect((await post(added.url!, bug(3))).status).toBe(200);

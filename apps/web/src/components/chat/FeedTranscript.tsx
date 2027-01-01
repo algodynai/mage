@@ -456,7 +456,7 @@ function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
   parts: AnswerPart[];
   timestamp: number;
   running: boolean;
-  renderText: (part: Accessor<TextPart>, last: Accessor<boolean>) => JSX.Element;
+  renderText: (part: Accessor<TextPart>, last: Accessor<boolean>, ordinal: Accessor<number>) => JSX.Element;
   renderFooter: () => JSX.Element;
 }) {
   const rows = createMemo(() => feedActivityRows(props.parts, {
@@ -496,7 +496,8 @@ function FeedAnswerParts(props: TranscriptProps & ActivityContext & {
         <Show when={current("text")}>
           {(part) => <>
             <Show when={followsWorkers(index) && props.head}>{(head) => <ReplyHeadRow head={head()} />}</Show>
-            {props.renderText(part, () => lastText() === index)}
+            {props.renderText(part, () => lastText() === index,
+              () => rows().slice(0, index).filter((candidate) => candidate.type === "text").length)}
           </>}
         </Show>
       </>;
@@ -872,6 +873,8 @@ export function FeedTranscript(props: TranscriptProps & {
   userContent?: (item: Accessor<Extract<FeedItem, { role: "user" }>>,
     images: ReturnType<typeof createUserImages> & { resolveUrl?: UserAttachmentUrl }) => JSX.Element;
   roomReplyFiles?: (detail: FeedDetail) => JSX.Element;
+  /** A private chat draws the `openui-lang` blocks of its replies. A room keeps them as code. */
+  drawBlocks?: boolean;
   /** Room feeds: draws the text of a reply that mentions agents. */
   assistantContent?: (item: Extract<FeedItem, { role: "assistant" }>, text: string) => JSX.Element;
   isViewer?: (item: Extract<FeedItem, { role: "user" }>) => boolean;
@@ -1116,7 +1119,9 @@ export function FeedTranscript(props: TranscriptProps & {
         <StartThreadButton id={reply.message.id} />
         {props.assistantActions?.(reply.message)}
       </>;
-      const AnswerMessage = (bubble: { text?: string; timestamp?: number; footer: boolean; streaming?: boolean }) => {
+      const AnswerMessage = (bubble: {
+        text?: string; timestamp?: number; footer: boolean; streaming?: boolean; textPart?: number;
+      }) => {
         const replyTime = () => bubble.timestamp ?? (direct() && bubble.footer ? timedAssistant()?.timestamp : undefined);
         const Time = () => <Show when={!quiet(bubble) && !assistantSender() && replyTime() !== undefined}>
           <FeedTime timestamp={replyTime()!} sender={direct() ? assistant()?.sender || props.agentName : undefined} />
@@ -1125,7 +1130,8 @@ export function FeedTranscript(props: TranscriptProps & {
           <Show when={quiet(bubble)} fallback={
             <Show when={bubble.text}>{(content) =>
               <Show when={assistant()?.mentions?.length ? props.assistantContent : undefined} fallback={
-                <AssistantText class="content markdown-content" text={content()} options={{ copyCode: true }} />
+                <AssistantText class="content markdown-content" text={content()} options={{ copyCode: true }}
+                  drawing={props.drawBlocks ? { live: !!bubble.streaming, disclosures, textPart: bubble.textPart } : undefined} />
               }>
                 {(draw) => <div class="content markdown-content">{draw()(assistant()!, content())}</div>}
               </Show>
@@ -1273,13 +1279,15 @@ export function FeedTranscript(props: TranscriptProps & {
               <ActivityPlaceholder stopped={assistant()?.stopped} />
             </Show>
             <Show when={text() || assistant()?.stopped || assistant()?.deliveries?.length || plan() || asked().length}>
-              <AnswerMessage text={joined().tail} timestamp={timedAssistant()?.timestamp} footer streaming={isRunning()} />
+              <AnswerMessage text={joined().tail} timestamp={timedAssistant()?.timestamp} footer streaming={isRunning()}
+                textPart={joined().head ? 1 : 0} />
             </Show>
           </>}>{(parts) =>
             <FeedAnswerParts {...props} parts={parts()} timestamp={assistant()?.timestamp ?? timestamp} running={isRunning()}
               disclosures={disclosures} pendingLabel={activity()?.activity} stopped={assistant()?.stopped}
               failedWithoutReply={failedWithoutReply()}
-              renderText={(part, last) => <AnswerMessage text={part().text} timestamp={part().timestamp} footer={last()}
+              renderText={(part, last, ordinal) => <AnswerMessage text={part().text} timestamp={part().timestamp} footer={last()}
+                textPart={ordinal()}
                 streaming={isRunning() && last() && (!!activity()?.parts || part().text === activity()?.text) && part().timestamp === undefined} />}
               renderFooter={() => <Show when={assistant()?.stopped || assistant()?.deliveries?.length || plan() || asked().length}><AnswerMessage footer /></Show>} />
           }</Show>

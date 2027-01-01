@@ -1,4 +1,4 @@
-import { marked, type MarkedOptions, type Tokens } from "marked";
+import { marked, type MarkedOptions, type Token, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import { isLoopbackName } from "@mage/shared/browser";
 import { capabilities } from "./capabilities";
@@ -11,6 +11,10 @@ type RenderMarkdownOptions = {
   stripFrontmatter?: boolean;
   stripFirstHeading?: boolean;
   rewriteHref?: (href: string) => string | null;
+  /** `renderMarkdownBlocks` gives a top-level `openui-lang` fence as `visual`, not as markup. */
+  visualFences?: boolean;
+  /** `renderMarkdownBlocks` gives the source text of each block as `raw`. */
+  keepRaw?: boolean;
 };
 
 function normalizeHref(raw: unknown): string | null {
@@ -203,7 +207,22 @@ export function renderMarkdownCached(content: string, options?: Omit<RenderMarkd
   return html;
 }
 
-export type MarkdownBlock = { source: string; html: string };
+/** The source of one drawn block. `closed` says that the closing fence is there. */
+export type VisualSource = { code: string; closed: boolean };
+
+export type MarkdownBlock = { source: string; html: string; visual?: VisualSource; raw?: string };
+
+function visualSource(token: Token): VisualSource | undefined {
+  if (token.type !== "code" || token.lang?.trim().split(/\s+/)[0] !== "openui-lang") return;
+  const opening = token.raw.match(/^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/);
+  if (!opening) return;
+  const body = token.raw.slice(opening[0].length);
+  const fence = opening[1];
+  const closing = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`, "m").exec(body);
+  // A cut closing fence is not source of the block.
+  return closing ? { code: body.slice(0, closing.index), closed: true }
+    : { code: body.replace(/(^|\n) {0,3}[`~]+[ \t]*$/, "$1"), closed: false };
+}
 
 /**
  * One entry per top-level block. The full text is parsed every time, because a later line can change an earlier block
@@ -212,9 +231,13 @@ export type MarkdownBlock = { source: string; html: string };
  */
 export function renderMarkdownBlocks(content: string, options?: RenderMarkdownOptions, previous: MarkdownBlock[] = []): MarkdownBlock[] {
   const settings = markedOptions(options);
-  const blocks = marked.lexer(stripMarkdownMeta(content, options), settings).map((token, index) => {
+  const blocks = marked.lexer(stripMarkdownMeta(content, options), settings).map((token, index): MarkdownBlock => {
+    const visual = options?.visualFences ? visualSource(token) : undefined;
+    if (visual) return { source: "", html: "", visual };
+    const raw = options?.keepRaw ? token.raw : undefined;
     const source = marked.parser([token], settings);
-    return previous[index]?.source === source ? previous[index] : { source, html: "" };
+    const held = previous[index];
+    return held && !held.visual && held.source === source && held.raw === raw ? held : { source, html: "", raw };
   });
   const changed = blocks.filter((block, index) => block !== previous[index] && block.source);
   if (!changed.length) return blocks;

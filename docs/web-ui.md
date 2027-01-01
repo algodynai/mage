@@ -140,6 +140,19 @@ Core chat supports:
 
 Full tool/thinking/model view is restricted in multi-user mode. Canonical transcript lives in gateway history store; Pi runtime session files are not UI source of truth.
 
+### Drawn blocks
+
+A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, and on the page of a job run. Rooms, user messages, subagent reports and compaction summaries keep it as a code block.
+
+The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline and Details. A block uses only plain values and names. A block shows **This visual could not be drawn.** in these cases:
+
+- It uses a `$` variable, an `@` function, a query, a mutation, an action, an operator, a condition, or a field or index of a name.
+- It is over 50 KB, over 20 components deep or over 20,000 nodes or over 200,000 characters of text, with each use of a name counted.
+- A name refers to itself or is defined twice, or an object uses the key `k`, `type`, `steps` or a key that starts with `__`.
+- The renderer does not load, or no part of the block can be drawn.
+
+A finished block with a wrong part draws the other parts, with **A part of this visual could not be drawn.** below them. Agent text is never run as HTML. A block sends no request and no message. The renderer loads with the first drawn block.
+
 ### Durable Main
 
 Press **Stop** to interrupt a reply. Any text already streamed stays in the

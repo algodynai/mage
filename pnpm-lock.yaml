@@ -352,6 +352,9 @@ importers:
       '@mage/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@openuidev/lang-core':
+        specifier: 1.4.3
+        version: 1.4.3(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@3.25.76))(zod@3.25.76)
       '@solidjs/router':
         specifier: ^0.15.4
         version: 0.15.4(solid-js@1.9.10)
@@ -719,11 +722,14 @@ importers:
       '@earendil-works/pi-codemode':
         specifier: 1.12.0
         version: 1.12.0
+      '@openuidev/lang-core':
+        specifier: 1.4.3
+        version: 1.4.3(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@3.25.76))(zod@3.25.76)
       hono:
         specifier: ^4.11.4
         version: 4.11.4
       zod:
-        specifier: ^3.23.8
+        specifier: ^3.25.76
         version: 3.25.76
       zod-to-json-schema:
         specifier: ^3.25.1
@@ -2037,6 +2043,15 @@ packages:
   '@opentelemetry/semantic-conventions@1.43.0':
     resolution: {integrity: sha512-eSYWTm620tTk45EKSedaUL8MFYI8hW164hIXsgIHyxu3VobUB3fFCu5t0hQby6OoWRPsG1KkKUG2M5UadiLiVg==}
     engines: {node: '>=14'}
+
+  '@openuidev/lang-core@1.4.3':
+    resolution: {integrity: sha512-IxGtcidXhKxox5b3Lk5h0qag6rc8Qk/82LPB7th13ISnYu9bo8cD9vcbbVTJGLjndVaamZYE3GRU6ICEX5UzAw==}
+    peerDependencies:
+      '@modelcontextprotocol/sdk': '>=1.0.0'
+      zod: ^3.25.0 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/sdk':
+        optional: true
 
   '@peculiar/asn1-schema@2.11.1':
     resolution: {integrity: sha512-jaU9OaCcbZUdyXx9hMETZB9xoNmxTGjOGFqd3cOwKFkpKnyKd9WxF3uqj4PvX4cyOMP9bSdHg5YyML2qtx/d/g==}
@@ -7025,6 +7040,12 @@ snapshots:
       '@opentelemetry/semantic-conventions': 1.43.0
 
   '@opentelemetry/semantic-conventions@1.43.0': {}
+
+  '@openuidev/lang-core@1.4.3(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@3.25.76))(zod@3.25.76)':
+    dependencies:
+      zod: 3.25.76
+    optionalDependencies:
+      '@modelcontextprotocol/sdk': 1.32.2(supports-color@7.2.0)(zod@3.25.76)
 
   '@peculiar/asn1-schema@2.11.1':
     dependencies:

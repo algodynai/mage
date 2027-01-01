@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Web chat: a reply in a private chat, a project chat, a shared chat or a job run can draw a fenced `openui-lang` block with 16 Mage components. No agent is told about it yet. Rooms keep the block as code. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - Projects: the chat of a project shows what woke it as one line, `<label> woke this project`, with the time. A click opens the full text that the Lead got. The sidebar says the same, in place of `You: …`. See [What woke a project](docs/web-ui.md#what-woke-a-project).
 - Extensions can mark an input as sent by a trigger (`fromTrigger`).
 - Open loops: a loop in **Waiting for you** can be read. It stays open, and its rail dot goes off when no loop is unread. Opening a loop reads it, and its dot, **U** or **Mark as unread** switch it by hand. Unread loops are first, and no row moves during a visit. See [Open loops](docs/web-ui.md#open-loops).

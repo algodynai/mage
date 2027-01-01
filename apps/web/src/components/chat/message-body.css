@@ -1,0 +1,26 @@
+.message-visual .drawn-note {
+  margin: 8px 0 20px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.message-visual:last-child > :last-child {
+  margin-bottom: 0;
+}
+/* The block is a container, so the margin of its last line does not merge with the margin of the block. */
+.message-visual .drawn-block > .drawn-note:last-child {
+  margin-bottom: 0;
+}
+/* A message with a drawing takes the full width, also where a bubble fits its text. The drawing is a size container. */
+.message:has(.message-visual),
+.markdown-content:has(> .message-visual) {
+  width: 100%;
+  min-width: 0;
+}
+.message-visual {
+  min-width: 0;
+  white-space: normal;
+}

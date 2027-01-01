@@ -1196,3 +1196,85 @@ it("opens a wake-up to its full stored text, as plain text with its line breaks"
   fireEvent.click(wakeLine());
   expect(root.querySelector(".feed-trigger .feed-subagent-details")).toBeNull();
 });
+
+const drawnSource = 'root = Stack([h, d])\nh = Heading("Seed order")\nd = Details([why], "Why")\nwhy = Text("Frost.")';
+const drawnReply = `Before.\n\n\`\`\`openui-lang\n${drawnSource}\n\`\`\`\n\nAfter.`;
+const reply = (text: string, extra: Partial<Extract<FeedItem, { role: "assistant" }>> = {}): FeedItem =>
+  ({ id: "m_1", role: "assistant", timestamp: finished, text, toolCallCount: 0, ...extra });
+const noDetail = async () => { throw new Error("no detail"); };
+
+it("draws the block of a reply in a private chat, and leaves the message of the person as code", async () => {
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true });
+  frame([{ id: "m_0", role: "user", sender: "Local user", timestamp: started,
+    text: '```openui-lang\nroot = Heading("From me")\n```' }, reply(drawnReply)]);
+  await waitFor(() => getByRole(root, "heading", { name: "Seed order" }));
+  expect(queryByRole(root, "heading", { name: "From me" })).toBeNull();
+  expect(getByText(root, 'root = Heading("From me")')).toBeTruthy();
+});
+
+it("keeps a block as code in a room reply and in a subagent report", async () => {
+  const room = mount(noDetail, "simple", true);
+  room.frame([reply(drawnReply), { id: "r", role: "event", kind: "subagent", run: "run-a", attempt: "1", label: "survey",
+    status: "done", text: '```openui-lang\nroot = Heading("From a worker")\n```', timestamp: finished }]);
+  fireEvent.click(await waitFor(() => getByRole(root, "button", { name: /survey/ })));
+  await waitFor(() => expect(root.querySelectorAll("pre code")).toHaveLength(2));
+  expect(queryByRole(root, "heading", { name: /Seed order|From a worker/ })).toBeNull();
+});
+
+it("builds up a live reply, and keeps an opened Details when the run ends", async () => {
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true });
+  frame([], { runId: "turn", text: "Before.\n\n```openui-lang\nroot = Stack([h, d])\nh = Heading(\"Seed order\")\n", reasoning: [], toolCalls: [] });
+  await waitFor(() => getByRole(root, "heading", { name: "Seed order" }));
+  expect(queryByText(root, "A part of this visual could not be drawn.")).toBeNull();
+  frame([], { runId: "turn", text: drawnReply, reasoning: [], toolCalls: [] });
+  fireEvent.click(await waitFor(() => getByText(root, "Why")));
+  await waitFor(() => expect(root.querySelector("details")!.open).toBe(true));
+  frame([reply(drawnReply)]);
+  await waitFor(() => expect(root.querySelector(".message.streaming")).toBeNull());
+  await waitFor(() => expect(root.querySelector("details")!.open).toBe(true));
+});
+
+it.each([
+  ["a stopped run with complete parts", 'root = Stack([h, s])\nh = Heading("Seed order")\ns = Stat("Trays", 4', "A part of this visual could not be drawn.", { stopped: true }],
+  ["a failed run before the first part", "root = Stack([h", "This visual could not be drawn.", {}],
+] as const)("leaves no placeholder after %s", async (_name, source, line, extra) => {
+  const text = `Before.\n\n\`\`\`openui-lang\n${source}`;
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true });
+  frame([], { runId: "turn", text, reasoning: [], toolCalls: [] });
+  frame([reply(text, extra), ...("stopped" in extra ? [] : [{ id: "f_1", role: "failure", timestamp: finished, text: "The run failed." } as FeedItem])]);
+  await waitFor(() => getByText(root, line));
+  expect(queryByText(root, "Drawing…")).toBeNull();
+  expect(getByText(root, "Before.")).toBeTruthy();
+});
+
+it("keeps apart the opened state of the same Details in two text parts around a tool call", async () => {
+  const part = 'Look.\n\n```openui-lang\nroot = Details([why], "Why")\nwhy = Text("Frost.")\n```';
+  const parts: FeedPart[] = [{ type: "text", text: part, timestamp: started }, { type: "tool", call: scan },
+    { type: "text", text: part, timestamp: later }];
+  const detail: FeedDetail = { id: "m_1", timestamp: finished, text: `${part}\n${part}`, reasoning: [], toolCalls: [scan],
+    // The stored reply starts with a thought, so each text moves down one row and mounts again.
+    parts: [{ type: "thinking", thinking: "Where to start?" }, ...parts] };
+  const { frame } = mount(async () => detail, "simple", false, { drawBlocks: true });
+  const opened = () => [...root.querySelectorAll("details.g-details")].map((node) => (node as HTMLDetailsElement).open);
+  frame([], { runId: "turn", text: part, reasoning: [], toolCalls: [scan], parts });
+  await waitFor(() => expect(opened()).toEqual([false, false]));
+  const second = root.querySelectorAll<HTMLElement>("details.g-details summary")[1];
+  fireEvent.click(second);
+  await waitFor(() => expect(opened()).toEqual([false, true]));
+  await new Promise((resolve) => setTimeout(resolve));
+  const before = root.querySelectorAll("details.g-details")[1];
+  frame([reply(detail.text, { toolCallCount: 1 })]);
+  await waitFor(() => expect(root.querySelector(".message.streaming")).toBeNull());
+  await waitFor(() => expect(before.isConnected).toBe(false));
+  await waitFor(() => expect(opened()).toEqual([false, true]));
+});
+
+it("keeps a subagent report as code beside a drawn reply of a private chat", async () => {
+  const { frame } = mount(noDetail, "simple", false, { drawBlocks: true });
+  frame([reply(drawnReply), { id: "r", role: "event", kind: "subagent", run: "run-a", attempt: "1", label: "survey",
+    status: "done", text: '```openui-lang\nroot = Heading("From a worker")\n```', timestamp: finished }]);
+  fireEvent.click(await waitFor(() => getByRole(root, "button", { name: /survey/ })));
+  await waitFor(() => getByRole(root, "heading", { name: "Seed order" }));
+  await waitFor(() => expect(getByText(root, 'root = Heading("From a worker")').closest("pre")).toBeTruthy());
+  expect(queryByRole(root, "heading", { name: "From a worker" })).toBeNull();
+});

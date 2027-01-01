@@ -57,9 +57,15 @@ export function FeatureList(props: { place: string; gateway?: GatewayName; reque
     const stopped = `${count(jobs, "job")}${administration() ? ` from ${count(agents, "agent")}` : ""} ${jobs === 1 ? "stops" : "stop"} running on ${props.place}${administration() ? ", for everyone" : ""}.`;
     return `${stopped} Agent heartbeats stop too. Nothing is deleted, and jobs resume when you turn this back on.`;
   };
+  const projectsWarning = (projects: number) => {
+    const text = projects === 1
+      ? "1 project and its files stay. Its chat is read-only until you turn this back on. Schedules and webhooks do not wake it."
+      : `${projects} projects and their files stay. Their chats are read-only until you turn this back on. Schedules and webhooks do not wake them.`;
+    return administration() ? `${text} This applies to everyone on ${props.place}.` : text;
+  };
   const failure = () => {
     const error = features.error();
-    // A released gateway has all the features or no Features API.
+    // Older gateways can lack the Features API.
     if (props.gateway !== undefined && (error as { status?: number }).status === 404) return undefined;
     return props.gateway !== undefined && isUnreachable(error)
       ? `Couldn’t reach ${props.gateway}. Its features are unchanged.` : "Couldn’t load the features.";
@@ -86,6 +92,21 @@ export function FeatureList(props: { place: string; gateway?: GatewayName; reque
         detail={data().subagents.state === "on"
           ? <A href={administration() ? adminHref("agent-management", props.gateway) : "/settings/subagents"}>Choose the models</A>
           : undefined} />
+      <Show when={data().projects}>{(projects) =>
+        <FeatureRow name="Projects" description="An agent leads a piece of work in its own chat, with workers and a task list." place={props.place}
+          checked={projects().state === "on"} save={turn("projects")}
+          confirmOff={projects().projects > 0 ? { title: "Turn off Projects?", description: projectsWarning(projects().projects) } : undefined}
+          detail={!projects().naturalConversations || data().subagents.state === "off" ? <>
+            <Show when={!projects().naturalConversations}>
+              <span>You need Natural conversations to use it.</span>{" "}<A href="/settings/general">Turn it on in General</A>
+            </Show>
+            <Show when={data().subagents.state === "off"}>
+              {" "}<span>Workers need Subagents. Turn it on in the row above.</span>
+            </Show>
+          </> : administration() && projects().state === "on"
+            ? <A href={adminHref("projects", props.gateway)}>Choose who can use it</A>
+            : undefined} />
+      }</Show>
       <FeatureRow name="Orchestrator" description="Agents pick up issues from Linear or Plane and work on them." place={props.place}
         checked={data().orchestrator.state === "on"} save={turn("orchestrator")}
         detail={data().orchestrator.projects ? count(data().orchestrator.projects, "project") : "Needs a project folder"}

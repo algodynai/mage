@@ -111,7 +111,7 @@ it("lists each feature with the enabled jobs and their agents", async () => {
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(await response.json()).toEqual({ scheduler: { state: "on", jobs: 3, agents: 2 }, subagents: { state: "on" },
-    agentConversations: { state: "on" },
+    agentConversations: { state: "on" }, projects: { state: "off", projects: 0, naturalConversations: false },
     orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } },
     langfuse: { state: "needs_setup", host: "cloud.langfuse.com", settings: { secretKeySet: false, baseUrl: "https://cloud.langfuse.com", locked: [] } },
     multiUser: { state: "off", hasSuperadmin: false, linkedGateways: [], cliAgents: false, googleRedirectUrl: redirectUrl() } });
@@ -146,7 +146,7 @@ it("saves each switch, applies it without a restart and keeps it after one", asy
   await stopGateway();
   await startGateway();
   expect(await get(features)).toEqual({ scheduler: { state: "off", jobs: 0, agents: 0 }, subagents: { state: "off" }, agentConversations: { state: "on" },
-    orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } }, langfuse: expect.objectContaining({ state: "needs_setup" }),
+    projects: { state: "off", projects: 0, naturalConversations: false }, orchestrator: { state: "needs_setup", projects: 0, settings: { projects: [], concurrency: 3 } }, langfuse: expect.objectContaining({ state: "needs_setup" }),
     multiUser: expect.objectContaining({ state: "off" }) });
   expect(await capabilities()).not.toContain("subagents");
 
@@ -195,6 +195,69 @@ it("treats a hand edit of the Agent Conversations setting like the switch", asyn
   await fs.writeFile(file, JSON.stringify({ ...config, agentConversations: { enabled: false } }));
   await vi.waitFor(async () => expect(await capabilities()).not.toContain("agentConversations"), { timeout: 6000 });
   expect((await get(features)).agentConversations).toEqual({ state: "off" });
+}, 30_000);
+
+it("changes Projects without a restart, keeps the registry and settings, and signals the sidebar", async () => {
+  const settings = { use: "anyone", chooseFolder: "anyone", projectsFolder: root, mine: { keep: true } };
+  await writeTestV3Config(home, { extensions: { projects: settings } });
+  const dir = path.join(home, "extensions", "projects");
+  const registry = path.join(dir, "registry.json");
+  await fs.mkdir(dir, { recursive: true });
+  const records = JSON.stringify([
+    { id: "one", title: "One", owner: "local", status: "active", leadAgentId: "pilot", threadId: "one" },
+    { id: "two", title: "Two", owner: "another", status: "active", leadAgentId: "pilot", threadId: "two" },
+    { id: "three", title: "Three", owner: "local", status: "archived", leadAgentId: "pilot", threadId: "three" },
+  ]);
+  await fs.writeFile(registry, records);
+  await startGateway();
+  const state = async () => (await get(features)).projects;
+  const sidebar = async () => (await get("/api/me/sidebar-extensions")).extensions.find(({ id }: { id: string }) => id === "projects");
+  expect(await state()).toEqual({ state: "off", projects: 2, naturalConversations: false });
+  expect(await sidebar()).toBeUndefined();
+  expect((await request("PUT", "/api/me/durable-mode", { enabled: true })).status).toBe(200);
+  const { onSidebarChanged } = await import("../extensions/sidebar.js");
+  const signal = vi.fn();
+  closers.push(onSidebarChanged(signal));
+
+  for (const enabled of [true, false, true]) {
+    const response = await toggle("projects", enabled);
+    expect(response.status).toBe(200);
+    const expected = { state: enabled ? "on" : "off", projects: 2, naturalConversations: true };
+    expect(await response.json()).toEqual(expected);
+    expect(await state()).toEqual(expected);
+    expect((await readConfig()).extensions.projects).toEqual({ ...settings, enabled });
+    expect((await capabilities()).includes("projects")).toBe(enabled);
+    if (enabled) expect(await sidebar()).toMatchObject({ newProject: true });
+    else expect(await sidebar()).toBeUndefined();
+    expect(await fs.readFile(registry, "utf8")).toBe(records);
+  }
+  expect(signal.mock.calls).toEqual([[undefined], [undefined], [undefined]]);
+  signal.mockClear();
+  expect((await toggle("projects", true)).status).toBe(200);
+  expect((await toggle("subagents", false)).status).toBe(200);
+
+  const broken = JSON.stringify({ ...await readConfig(), gateway: { port: "not-a-port" } });
+  await fs.writeFile(file, broken);
+  expect((await toggle("projects", false)).status).toBe(500);
+  expect(await fs.readFile(file, "utf8")).toBe(broken);
+  expect(signal).not.toHaveBeenCalled();
+}, 30_000);
+
+it("uses zero for a missing or unreadable Projects registry without changing the files", async () => {
+  await writeTestV3Config(home);
+  await startGateway();
+  const dir = path.join(home, "extensions", "projects");
+  const expected = { state: "off", projects: 0, naturalConversations: false };
+  expect((await get(features)).projects).toEqual(expected);
+  await expect(fs.stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+
+  await fs.mkdir(dir, { recursive: true });
+  const registry = path.join(dir, "registry.json");
+  await fs.writeFile(registry, "{");
+  const logged = gatewayLog();
+  expect((await get(features)).projects).toEqual(expected);
+  expect(logged.join("\n")).toContain("Cannot read the Projects registry.");
+  expect(await fs.readFile(registry, "utf8")).toBe("{");
 }, 30_000);
 
 it("refuses a wrong body, an unknown feature and another origin, and audits each change once", async () => {
@@ -816,6 +879,35 @@ function freshSecrets() {
   vi.stubEnv("MAGE_SESSION_SECRET", undefined);
   vi.stubEnv("MAGE_GOOGLE_CLIENT_SECRET", undefined);
 }
+
+it("reads Natural conversations for the requesting superadmin and refuses admins and members", async () => {
+  freshSecrets();
+  await writeTestV3Config(home);
+  await startGateway();
+  expect((await setUp({ webAddress: "http://127.0.0.1:3000", ...email })).status).toBe(200);
+  const owner = await account("sign-up", "owner");
+  await account("sign-up", "other");
+  const member = await account("sign-up", "member");
+  const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+  const setRole = getMultiUserRuntime()!.db.prepare("UPDATE user SET role = ? WHERE email = ?");
+  setRole.run("superadmin", "other@example.test");
+  const other = await account("sign-in", "other");
+  expect((await request("PUT", "/api/me/durable-mode", { enabled: true }, { Cookie: owner.Cookie })).status).toBe(200);
+
+  const save = (who: { Cookie: string }, enabled: boolean) => request("PUT", features + "/projects", { enabled }, { Cookie: who.Cookie });
+  expect((await (await as(owner, features)).json()).projects).toEqual({ state: "off", projects: 0, naturalConversations: true });
+  expect((await (await as(other, features)).json()).projects).toEqual({ state: "off", projects: 0, naturalConversations: false });
+  expect(await (await save(owner, true)).json()).toEqual({ state: "on", projects: 0, naturalConversations: true });
+  expect(await (await save(other, false)).json()).toEqual({ state: "off", projects: 0, naturalConversations: false });
+
+  setRole.run("admin", "other@example.test");
+  const admin = await account("sign-in", "other");
+  for (const who of [admin, member]) {
+    expect((await as(who, features)).status).toBe(403);
+    expect((await save(who, true)).status).toBe(403);
+  }
+  expect((await readConfig()).extensions.projects.enabled).toBe(false);
+}, 30_000);
 
 it("sets up multi-user without a restart, keeps subagents and jobs on, and keeps the state after one", async () => {
   freshSecrets();

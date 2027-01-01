@@ -8,6 +8,7 @@ export type Features = {
   scheduler: { state: "on" | "off"; jobs: number; agents: number };
   agentConversations: { state: "on" | "off" };
   subagents: { state: "on" | "off" };
+  projects?: { state: "on" | "off"; projects: number; naturalConversations: boolean };
   orchestrator: { state: FeatureState; projects: number; settings: { projects: string[]; concurrency: number } };
   /** Absent on a gateway that cannot be set up from the app. */
   multiUser?: MultiUserFeature;

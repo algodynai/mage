@@ -1090,7 +1090,7 @@ export async function dashboardSessionExists(userId: string, agentId: string, se
 
 api.route("/", createMcpAppRoutes({ getConfig: loadConfig, getRuntime: getExtensionRuntime, getUserId: getRequestUserId, resolveHistoryFile: resolveExistingSessionHistoryFile }));
 
-api.route("/", createFeaturesRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin }));
+api.route("/", createFeaturesRoutes({ isSuperadmin: isSuperadminRequest, checkWriteOrigin: checkManagementWriteOrigin, getUserId: getRequestUserId }));
 
 api.route("/", createGatewayUpdateRoutes({
   // A single user passes the superadmin check, so the routes also need a multi-user gateway.

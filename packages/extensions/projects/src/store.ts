@@ -99,6 +99,14 @@ async function replaceFile(file: string, text: string): Promise<void> {
   await fs.rename(temp, file);
 }
 
+async function readRegistry(dir: string): Promise<Project[]> {
+  return JSON.parse(await readText(path.join(dir, "registry.json")) ?? "[]") as Project[];
+}
+
+export async function countActiveProjects(dir: string): Promise<number> {
+  return (await readRegistry(dir)).filter((project) => project.status === "active").length;
+}
+
 export function createProjectStore(dir: string) {
   const registry = path.join(dir, "registry.json");
   const rulesFile = (id: string) => path.join(dir, id, "preferences.md");
@@ -107,7 +115,7 @@ export function createProjectStore(dir: string) {
 
   const triggersFile = (id: string) => path.join(dir, id, "triggers.json");
 
-  const all = async () => JSON.parse(await readText(registry) ?? "[]") as Project[];
+  const all = () => readRegistry(dir);
   /** The records whose ID can name a folder. An edited ID such as `../x` must not leave the data folder. */
   const usable = async () => (await all()).filter((project) => SLUG.test(project.id));
   const save = (projects: Project[]) => replaceFile(registry, `${JSON.stringify(projects, null, 2)}\n`);

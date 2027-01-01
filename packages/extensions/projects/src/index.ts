@@ -15,6 +15,7 @@ import { runTriggerTool, triggerHandoff, TriggerInputSchema, triggerList } from 
 import { assertLocalMachine, checkFolder, localSystem, makeProjectFolder, prepareFolder, prepareProjectsFolder, readFolder, readPickerStart, readRepoUrl, searchFolders, type MadeFolder } from "./workspace.js";
 
 export { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectSettings, type Level } from "./access.js";
+export { countActiveProjects } from "./store.js";
 export { prepareProjectsFolder } from "./workspace.js";
 
 const LEAD = "project-lead";

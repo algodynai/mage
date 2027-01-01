@@ -179,7 +179,7 @@ const singleUserCorePaths = new Set([
   "/api/admin/subagents", "/api/admin/subagents/models", "/api/admin/subagents/builtin-models", "/api/admin/subagents/model-picks", "/api/admin/subagents/profiles",
   "/api/admin/agent-conversations",
   "/api/admin/features", "/api/admin/features/scheduler", "/api/admin/features/subagents",
-  "/api/admin/features/agentConversations",
+  "/api/admin/features/agentConversations", "/api/admin/features/projects",
   "/api/admin/features/orchestrator", "/api/admin/features/langfuse",
   "/api/admin/multi-user/setup",
   "/api/admin/durable/delivery", "/api/admin/durable/backup", "/api/admin/skills",

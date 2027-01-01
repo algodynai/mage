@@ -1,4 +1,6 @@
+import path from "node:path";
 import { checkProjects, InvalidProjectsError } from "@mage/extension-orchestrator";
+import { countActiveProjects } from "@mage/extension-projects";
 import { getScheduler, hasSchedulerContext } from "@mage/extension-scheduler";
 import type { GatewayConfig, SettingsAuditChange } from "@mage/shared";
 import type { Context, MiddlewareHandler } from "hono";
@@ -6,7 +8,10 @@ import { z } from "zod";
 import { diffSettings } from "../audit/diff.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { CONFIG_DIR, loadConfig } from "../config/index.js";
+import { durableModeEnabledFor } from "../durable-mode/resolve.js";
 import { agentConversationsOn } from "../durable/hop-limit.js";
+import { notifySidebarChanged } from "../extensions/sidebar.js";
+import { logWarn } from "../logging.js";
 import { applyFailed, createAdminSettingsRouter } from "./admin-routes.js";
 import { writeConfig } from "./config-writer.js";
 import { readLangfuse, saveLangfuse } from "./features-langfuse.js";
@@ -28,6 +33,16 @@ const features = {
       extensions?.subagents ? extensions.subagents.enabled !== false : !extensions?.multiUser?.enabled,
     counts: async () => ({}),
   },
+  projects: {
+    isOn: (config: GatewayConfig) => (config.extensions?.projects as { enabled?: boolean } | undefined)?.enabled === true,
+    async counts(userId: string | undefined) {
+      const projects = await countActiveProjects(path.join(CONFIG_DIR, "extensions", "projects")).catch(() => {
+        logWarn("Cannot read the Projects registry.");
+        return 0;
+      });
+      return { projects, naturalConversations: await durableModeEnabledFor(userId) };
+    },
+  },
   agentConversations: {
     isOn: () => agentConversationsOn(),
     counts: async () => ({}),
@@ -37,8 +52,8 @@ const features = {
 type FeatureId = keyof typeof features;
 const isFeatureId = (id: string): id is FeatureId => Object.hasOwn(features, id);
 
-async function readFeature(id: FeatureId) {
-  return { state: features[id].isOn(loadConfig()) ? "on" : "off", ...await features[id].counts() };
+async function readFeature(id: FeatureId, userId?: string) {
+  return { state: features[id].isOn(loadConfig()) ? "on" : "off", ...await features[id].counts(userId) };
 }
 
 /** The orchestrator has settings, so it can also be `needs_setup`. */
@@ -106,7 +121,7 @@ async function saveOrchestrator(c: Context) {
   }, () => changes, readOrchestrator);
 }
 
-async function saveFeature(c: Context) {
+async function saveFeature(c: Context, getUserId: (c: Context) => Promise<string | undefined>) {
   const id = c.req.param("id") ?? "";
   if (id === "orchestrator") return saveOrchestrator(c);
   if (!isFeatureId(id)) return c.notFound();
@@ -119,22 +134,27 @@ async function saveFeature(c: Context) {
     // Agent Conversations is a core extension, so its setting is a root key.
     if (id === "agentConversations") config.agentConversations = { ...config.agentConversations, enabled };
     else config.extensions = { ...config.extensions, [id]: { ...config.extensions?.[id], enabled } };
-  }, () => diffSettings({ enabled: before }, { enabled }), () => readFeature(id));
+  }, () => diffSettings({ enabled: before }, { enabled }), async () => {
+    if (id === "projects" && before !== enabled) notifySidebarChanged();
+    return readFeature(id, id === "projects" ? await getUserId(c) : undefined);
+  });
 }
 
 export function createFeaturesRoutes(deps: {
   isSuperadmin: (c: Context) => Promise<boolean>;
   checkWriteOrigin: MiddlewareHandler;
+  getUserId: (c: Context) => Promise<string | undefined>;
 }) {
   const routes = createAdminSettingsRouter("/admin/features", (c) => deps.isSuperadmin(c), deps.checkWriteOrigin);
   routes.get("/", async (c) => {
     const multiUser = await readMultiUserFeature();
     return c.json({ scheduler: await readFeature("scheduler"), subagents: await readFeature("subagents"),
+      projects: await readFeature("projects", await deps.getUserId(c)),
       agentConversations: await readFeature("agentConversations"), orchestrator: readOrchestrator(), langfuse: readLangfuse(),
       // The names of linked gateways are linked-gateway data.
       multiUser });
   });
   routes.put("/langfuse", saveLangfuse);
-  routes.put("/:id", saveFeature);
+  routes.put("/:id", (c) => saveFeature(c, deps.getUserId));
   return routes;
 }

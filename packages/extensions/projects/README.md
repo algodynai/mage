@@ -4,11 +4,17 @@ A person asks any agent in a chat for a project. The project gets a lead agent i
 
 ## Turn it on
 
+Use the **Projects** switch in **Settings → Features**. Superadmins use **Settings → Administration → Features** for their gateway or a linked gateway. The switch applies without a restart.
+
+To set it by hand, add this to `mage.json`:
+
 ```json
 { "extensions": { "projects": { "enabled": true } } }
 ```
 
-Only an explicit `true` loads the extension. A config reload applies it. An agent opts out with `extensions.projects.enabled: false`. The person needs Natural conversations on. Workers need the `subagents` extension (on a multi-user gateway, set `extensions.subagents`).
+Only an explicit `true` loads the extension. An agent can opt out with `extensions.projects.enabled: false` in `agent.yaml`.
+
+Turn on **Natural conversations** in **Settings → General** to use Projects. Workers need the **Subagents** switch on the Features page. If you turn Projects off, the projects and files stay. Their chats are read-only until you turn Projects on again.
 
 ## Who can use it
 

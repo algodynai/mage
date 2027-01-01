@@ -3,7 +3,7 @@ import { createRenderEffect, createSignal, ErrorBoundary, lazy, on, onCleanup, S
 import { render } from "solid-js/web";
 import { renderMarkdownBlocks, renderMarkdownCached, type MarkdownBlock, type VisualSource } from "../../lib/markdown";
 import { DrawingNote, FallbackNote } from "./drawn-block/drawn-notes";
-import type { OpenState } from "./drawn-block/open-state";
+import type { Answering, OpenState } from "./drawn-block/open-state";
 import "./message-body.css";
 
 /** The renderer and its parser load with the first drawn block. */
@@ -15,6 +15,8 @@ export type Drawing = {
   live: boolean;
   /** The controls of a block work. Without it, they show their start values and are off. */
   controls?: boolean;
+  /** Lets the `Button` of a block answer this reply. */
+  answer?: Answering;
   /** Keeps the values of the controls when the message mounts again. */
   values?: Map<string, unknown>;
   /** Keeps each open Details when the message mounts again. */
@@ -33,7 +35,7 @@ type ShownBlock = Part & { nodes: ChildNode[]; host?: Host };
 
 const hasVisualFence = (text: string) => text.includes("openui-lang");
 
-function mountVisual(visual: VisualSource, live: boolean, controls: boolean, memory?: OpenState): Host {
+function mountVisual(visual: VisualSource, live: boolean, controls: boolean, memory?: OpenState, answer?: Answering): Host {
   const element = document.createElement("div");
   element.className = "message-visual";
   const [state, setState] = createSignal({ visual, live, controls });
@@ -41,7 +43,7 @@ function mountVisual(visual: VisualSource, live: boolean, controls: boolean, mem
   const dispose = render(() => <ErrorBoundary fallback={<FallbackNote />}>
     <Suspense fallback={<DrawingNote />}>
       <DrawnBlock source={state().visual.code} closed={state().visual.closed} live={state().live} controls={state().controls}
-        memory={memory} />
+        memory={memory} answer={answer} />
     </Suspense>
   </ErrorBoundary>, element);
   return { element, dispose, kind: "visual", update: (part, running, on) => setState({ visual: part.visual!, live: running, controls: on }) };
@@ -88,7 +90,7 @@ function updateBlocks(element: HTMLElement, shown: ShownBlock[], next: Part[], d
         old.host.update(block, live, controls);
         return { ...block, nodes: old.nodes, host: old.host };
       }
-      const host = kind === "visual" ? mountVisual(block.visual!, live, controls, memory) : mountText(block.text!, renderText!);
+      const host = kind === "visual" ? mountVisual(block.visual!, live, controls, memory, drawing?.answer) : mountText(block.text!, renderText!);
       element.insertBefore(host.element, cursor);
       if (old) discard(old);
       return { ...block, nodes: [host.element], host };

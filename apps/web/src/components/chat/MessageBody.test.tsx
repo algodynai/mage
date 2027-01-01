@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MessageBody } from "./MessageBody";
 import { plainText } from "@mage/shared/plain-text";
 import { allComponentsMessage } from "../../../../../packages/shared/src/testing/all-components.fixture";
+import { buttonMessage } from "../../../../../packages/shared/src/testing/button.fixture";
 import { controlsMessage } from "../../../../../packages/shared/src/testing/controls.fixture";
 
 let dispose: (() => void) | undefined;
@@ -110,7 +111,6 @@ it.each([
   ['@Filter', `${draws}\nx = @Filter([1], "v", "==", 1)`],
   ['@First', `${draws}\nx = @First([1])`],
   ['@Last', `${draws}\nx = @Last([1])`],
-  ['@ToAssistant', `${draws}\nx = @ToAssistant("go")`],
   ['@Set', `${draws}\nx = @Set($a, 1)`],
   ['@Reset', `${draws}\nx = @Reset($a)`],
   ['@OpenUrl', `${draws}\nx = @OpenUrl("https://example.com")`],
@@ -907,3 +907,12 @@ it("stays quick with a control that has many entries", async () => {
   expect(performance.now() - started).toBeLessThan(500);
   expect(last.getAttribute("aria-pressed")).toBe("true");
 }, 30_000);
+
+it("draws the buttons of a stored message, off where nothing can answer", async () => {
+  const { element } = mount(buttonMessage);
+  await waitFor(() => getByRole(element, "button", { name: "Order the seeds" }));
+  expect(getAllByRole(element, "button").map((button) => [button.textContent, button.getAttribute("aria-disabled"), button.dataset.kind]))
+    .toEqual([["Order the seeds", "true", "primary"], ["Wait a week", "true", "secondary"], ["Not now", "true", "primary"]]);
+  getByText(element, "Press one when you are ready.");
+  expect(queryByText(element, PARTIAL)).toBeNull();
+});

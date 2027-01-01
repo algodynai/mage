@@ -1,4 +1,4 @@
-import type { AgentContextDetails, AgentMemory, FileAttachment, InTurnMode } from "@mage/shared/types";
+import type { AgentContextDetails, AgentMemory, Answered, ChatAnswer, FileAttachment, InTurnMode } from "@mage/shared/types";
 import { refreshingActivity } from "../lib/agent-activity";
 import { API_BASE, apiFetch } from "./core";
 
@@ -22,7 +22,9 @@ async function request<T>(agentId: string, path: string, body?: object, timeout 
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw Object.assign(new Error(typeof error?.error === "string" ? error.error : "The request failed. Try again."), { status: response.status });
+    throw Object.assign(new Error(typeof error?.error === "string" ? error.error : "The request failed. Try again."),
+      { status: response.status, answered: error?.answered as Answered | undefined,
+        refusal: typeof error?.error === "string" ? error.error as string : undefined });
   }
   return response.json();
 }
@@ -60,6 +62,11 @@ export const sendThreadMessage = (
 export const sendMainMessage = (agentId: string, message: string, clientSendId: string, attachments?: FileAttachment[]) =>
   request<{ status: "accepted" }>(agentId, "/messages", {
     sessionId: "durable-main", clientSendId, message, ...(attachments?.length ? { attachments } : {}),
+  }, 5 * 60_000);
+/** The press of a `Button`: the sentence and the values of the page. Main uses this route too. */
+export const sendAnswer = (agentId: string, sessionId: string, message: string, clientSendId: string, answer: ChatAnswer) =>
+  request<{ status: "accepted"; submissionId: number; answered: Answered }>(agentId, "/messages", {
+    sessionId, clientSendId, message, answer,
   }, 5 * 60_000);
 /** A new thread that starts with this message. The send ID is a UUID: a retry gives the same thread. */
 export const startThreadWithMessage = (

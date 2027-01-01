@@ -23,6 +23,8 @@ const CONTROLS: Record<string, { value: number; options?: number }> = {
 };
 /** The runtime reads an object with one of these keys as an expression, an element or an action, and not as data. */
 const RUNTIME_KEY = /^(k|type|steps|__.*)$/;
+/** The one action that a block can use: the sentence that a `Button` sends. It does nothing before a press. */
+const SENTENCE_CALL = "ToAssistant";
 const ACTING_CALLS = new Set(["Query", "Mutation", "Action"]);
 /** A list of these components holds data only, never a component. */
 const DATA_COMPONENTS = new Set(["BarChart", "Compare", "Table"]);
@@ -66,7 +68,7 @@ function written(node: ASTNode): string {
     case "BinOp": return `(${written(node.left)} ${node.op} ${written(node.right)})`;
     case "UnaryOp": return `${node.op}(${written(node.operand)})`;
     case "Ternary": return `(${written(node.cond)} ? ${written(node.then)} : ${written(node.else)})`;
-    case "Comp": return `${OPEN_FUNCTIONS.has(node.name) ? "@" : ""}${node.name}(${all(node.args)})`;
+    case "Comp": return `${OPEN_FUNCTIONS.has(node.name) || node.name === SENTENCE_CALL ? "@" : ""}${node.name}(${all(node.args)})`;
     case "Arr": return `[${all(node.els)}]`;
     case "Obj": return `{${node.entries.map(([key, value]) => `${quoted(key)}:${written(value)}`).join(",")}}`;
     default: return "null";
@@ -177,7 +179,7 @@ function check(source: string): Map<string, ASTNode> {
   // All tokens, also the ones that are in no statement.
   const tokens = tokenize(autoClose(source).text);
   tokens.forEach((token, index) => {
-    if (token.t === BUILTIN_CALL_TOKEN && !(OPEN_FUNCTIONS.has(String(token.v)) && tokens[index + 1]?.t === OPEN_BRACKET_TOKEN)) {
+    if (token.t === BUILTIN_CALL_TOKEN && !((OPEN_FUNCTIONS.has(String(token.v)) || token.v === SENTENCE_CALL) && tokens[index + 1]?.t === OPEN_BRACKET_TOKEN)) {
       throw new Unfinished();
     }
   });
@@ -204,7 +206,7 @@ function check(source: string): Map<string, ASTNode> {
   const measure = (node: ASTNode): Measure => {
     const parts = partsOf(node);
     const computed = node.k === "BinOp" || node.k === "UnaryOp" || node.k === "Ternary" ||
-      (node.k === "Comp" && OPEN_FUNCTIONS.has(node.name));
+      (node.k === "Comp" && (OPEN_FUNCTIONS.has(node.name) || node.name === SENTENCE_CALL));
     switch (node.k) {
       case "Str": return { nodes: 1, depth: 0, characters: node.v.length, text: node.v.length };
       case "Num": case "Bool": case "Null": case "Arr": case "BinOp": case "UnaryOp": case "Ternary": break;

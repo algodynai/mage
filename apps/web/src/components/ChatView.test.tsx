@@ -4830,6 +4830,111 @@ describe("ChatView abort handling", () => {
     return { container, post, composer: getByRole(container, "textbox") as HTMLTextAreaElement };
   }
 
+  it.each([
+    { chat: "Main", thread: undefined, sessionId: "durable-main" },
+    { chat: "a thread", thread: "glaze", sessionId: "thread:glaze" },
+  ])("sends the answer of a button in $chat, shows it at once and keeps the saved answer of a 409", async ({ thread, sessionId }) => {
+    await seedDurableMode(true);
+    fetchAgentMock.mockImplementation(async (id: string) => ({ id, name: "Orchard", durable: true }));
+    routeState.agentId = "agent-1";
+    routeState.thread = thread;
+    const reply: FeedItem = { id: "m_1", role: "assistant", timestamp: 1, toolCallCount: 0,
+      text: '```openui-lang\nroot = Stack([t, send])\n$count = 3\nt = Slider("Trays", 1, 9, $count)\nsend = Button("Order", @ToAssistant("Order " + $count + " trays."))\n```' };
+    let respond!: (response: Response) => void;
+    const post = vi.fn((_body: { clientSendId: string }) => new Promise<Response>((resolve) => { respond = resolve; }));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
+      if (url.endsWith("/threads")) return Response.json([{ id: "glaze", title: "Glaze", closed: false, generation: 1, lastActivityAt: 2 }]);
+      if (url.endsWith("/messages") && init?.method === "POST") return post(JSON.parse(String(init.body)));
+      if (url.includes("/feed?")) return Response.json(feedWindow([reply]));
+      return new Response(null, { status: 404 });
+    });
+    const socket = installFeedSocket();
+    const { container } = renderView();
+    if (!thread) {
+      await waitFor(() => expect(socket()).toBeTruthy());
+      socket().frame({ type: "feed_snapshot", agentId: "agent-1", seq: 1, items: [reply], hasBefore: false, live: null });
+    }
+    const order = () => getByRole(container, "button", { name: "Order" });
+    // The first drawn block loads the renderer chunk, which takes longer than the local `waitFor`.
+    await vi.waitFor(() => expect(order().getAttribute("aria-disabled")).toBe("false"), { timeout: 5_000 });
+    fireEvent.click(order());
+    await waitFor(() => expect(post).toHaveBeenCalledWith({ sessionId, clientSendId: expect.any(String),
+      message: "Order 3 trays.", answer: { to: { message: "m_1" }, values: { $count: 3 } } }));
+    getByText(container, "Order 3 trays.");
+    respond(Response.json({ error: "The gateway is busy." }, { status: 400 }));
+    await waitFor(() => expect(getByRole(container, "alert").textContent).toBe("The gateway is busy."));
+    expect(queryByText(container, "Order 3 trays.")).toBeNull();
+    fireEvent.click(order());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    respond(Response.json({ error: "Answered.", answered: { by: { id: "u_2", name: "Robin" }, at: 5, values: { $count: 8 } } }, { status: 409 }));
+    await waitFor(() => getByRole(container, "button", { name: /You answered/ }));
+    expect(queryByText(container, "Order 3 trays.")).toBeNull();
+    expect(queryByRole(container, "alert")).toBeNull();
+  });
+
+  /** A Durable chat with these replies. `post` gets each send, and the test answers it. */
+  async function openButtons(items: FeedItem[], thread?: string, page?: () => FeedWindow) {
+    await seedDurableMode(true);
+    fetchAgentMock.mockImplementation(async (id: string) => ({ id, name: "Orchard", durable: true }));
+    routeState.agentId = "agent-1";
+    routeState.thread = thread;
+    const sends: { resolve: (response: Response) => void; reject: (error: Error) => void }[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/me/durable-mode")) return Response.json({ enabled: true });
+      if (url.endsWith("/threads")) return Response.json([{ id: "glaze", title: "Glaze", closed: false, generation: 1, lastActivityAt: 2 }]);
+      if (url.endsWith("/messages") && init?.method === "POST") {
+        return new Promise<Response>((resolve, reject) => { sends.push({ resolve, reject }); });
+      }
+      if (url.includes("/feed?")) return Response.json(page?.() ?? feedWindow(items));
+      return new Response(null, { status: 404 });
+    });
+    const socket = installFeedSocket();
+    const { container } = renderView();
+    const snapshot = (seq: number, all: FeedItem[]) =>
+      socket().frame({ type: "feed_snapshot", agentId: "agent-1", seq, items: all, hasBefore: false, live: null });
+    if (!thread) {
+      await waitFor(() => expect(socket()).toBeTruthy());
+      snapshot(1, items);
+    }
+    const buttons = () => getAllByRole(container, "button", { name: "Yes" });
+    await vi.waitFor(() => {
+      expect(buttons()).toHaveLength(items.length);
+      for (const button of buttons()) expect(button.getAttribute("aria-disabled")).toBe("false");
+    }, { timeout: 5_000 });
+    return { container, sends, buttons, snapshot };
+  }
+
+  const yes = (id: string): FeedItem => ({ id, role: "assistant", timestamp: 1, toolCallCount: 0,
+    text: '```openui-lang\nroot = Button("Yes")\n```' });
+
+  it("keeps the shown page when the person answers a reply that has newer messages after it", async () => {
+    let reads = 0;
+    const later: FeedItem = { id: "m_9", role: "assistant", timestamp: 9, toolCallCount: 0, text: "Later." };
+    const { container, sends, buttons } = await openButtons([yes("m_1")], "glaze",
+      () => reads++ ? feedWindow([later], true) : feedWindow([yes("m_1")], false, true));
+    fireEvent.click(buttons()[0]!);
+    await waitFor(() => expect(sends).toHaveLength(1));
+    sends[0]!.reject(new TypeError("Failed to fetch"));
+    await waitFor(() => expect(getByRole(container, "alert").textContent).toBe("Could not send the message."));
+    expect(buttons()).toHaveLength(1);
+    expect(queryByText(container, "Later.")).toBeNull();
+  });
+
+  it("removes the pending message of a refused answer when the same sentence of another reply echoed", async () => {
+    const { container, sends, buttons, snapshot } = await openButtons([yes("m_1"), yes("m_2")]);
+    fireEvent.click(buttons()[0]!);
+    fireEvent.click(buttons()[1]!);
+    await waitFor(() => expect(sends).toHaveLength(2));
+    snapshot(2, [yes("m_1"), yes("m_2"), { id: "m_3", role: "user", timestamp: 3, sender: "Avery", text: "Yes" }]);
+    sends[0]!.resolve(Response.json({ error: "No block." }, { status: 404 }));
+    await waitFor(() => getByRole(container, "alert"));
+    const sent = [...container.querySelectorAll("p")].filter((line) => line.textContent === "Yes");
+    expect(sent).toHaveLength(1);
+  });
+
   it("saves no focus for a thread that the thread list does not have", async () => {
     await seedDurableMode(true);
     fetchAgentMock.mockImplementation(async (id: string) => ({ id, name: "Orchard", durable: true }));

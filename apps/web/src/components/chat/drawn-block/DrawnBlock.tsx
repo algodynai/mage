@@ -2,13 +2,16 @@ import type { ElementNode } from "@openuidev/lang-core";
 import { createRendererRuntime, rendersSame } from "@openuidev/lang-core/runtime";
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { countParts, drawableProgram, keyedChildren, lostParts, movedPlaces } from "@mage/shared/ui-block";
+import { childElements, countParts, drawableProgram, keyedChildren, lostParts, movedPlaces } from "@mage/shared/ui-block";
+import type { Answered, AnswerValues } from "@mage/shared/types";
+import { buttonSentence } from "@mage/shared/ui-values";
+import { Icon } from "../../ui/Icon";
 import { uiLibrary } from "@mage/shared/ui-catalog";
 import { ValuesContext, type Values } from "./control-state";
 import { drawnComponents } from "./drawn-components";
 import "./drawn-block.css";
 import { DrawingNote, FallbackNote, PartialNote } from "./drawn-notes";
-import { OpenStateContext, type OpenState } from "./open-state";
+import { OpenStateContext, type Answering, type OpenState } from "./open-state";
 
 type Failures = (change: number) => void;
 
@@ -37,10 +40,78 @@ function DrawnElement(props: {
   </ErrorBoundary>;
 }
 
+/** Whether the block has a button that can answer, with the values that were sent. */
+function hasButton(program: string, sent: AnswerValues): boolean {
+  const runtime = createRendererRuntime({ library: uiLibrary, callbacks: () => ({ onError: () => {} }), initialState: () => sent });
+  runtime.mount();
+  runtime.render(program, false);
+  runtime.commit();
+  const root = runtime.render(program, false).tree.root;
+  runtime.unmount();
+  const button = (element: ElementNode): boolean => {
+    if (element.typeName !== "Button") return childElements(element).some(button);
+    try {
+      buttonSentence(element.props);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return !!root && button(root);
+}
+
+type BlockProps = {
+  source: string; closed: boolean; live: boolean; controls?: boolean; memory?: OpenState; answer?: Answering;
+};
+
+/** The line that an answered block folds to. It opens the page with the saved values. */
+function AnsweredPage(props: BlockProps & { record: Answered }) {
+  const key = () => `${props.memory?.block}answered`;
+  const [open, setOpen] = createSignal(!!props.memory?.disclosures.get(key()));
+  let line!: HTMLButtonElement;
+  onMount(() => queueMicrotask(() => {
+    if (props.answer?.takeFocus(props.memory?.block ?? "")) line.focus();
+  }));
+  const toggle = () => {
+    props.memory?.disclosures.set(key(), !open());
+    setOpen(!open());
+  };
+  return <>
+    <button ref={line} type="button" class="g-answered" aria-expanded={open()} onClick={toggle}>
+      <Icon name="check" size={15} aria-hidden="true" />
+      <b>You answered</b>
+      <span>{open() ? "Hide the page" : "Show the page"}</span>
+      <Icon name="chevron-down" size={14} aria-hidden="true" />
+    </button>
+    <Show when={open()}>
+      <div class="g-locked">
+        <Block {...props} controls={false} saved={props.record.values}
+          memory={props.memory && { disclosures: props.memory.disclosures, block: props.memory.block }} />
+      </div>
+    </Show>
+  </>;
+}
+
 /** Draws the source of one `openui-lang` block. */
-export default function DrawnBlock(props: { source: string; closed: boolean; live: boolean; controls?: boolean; memory?: OpenState }) {
+export default function DrawnBlock(props: BlockProps) {
+  const answered = createMemo(() => {
+    const record = props.answer?.record();
+    if (!record || props.live) return;
+    const block = drawableProgram(props.source, { live: false, closed: props.closed });
+    return block && hasButton(block.program, record.values) ? record : undefined;
+  });
+  return <Show when={answered()} keyed fallback={<Block {...props} />}>
+    {(record) => <AnsweredPage {...props} record={record} />}
+  </Show>;
+}
+
+/** One drawing of the source. `saved` gives the variables the values of an answer. */
+function Block(props: BlockProps & { saved?: AnswerValues }) {
+  const saved = props.saved;
   // Without an error callback the runtime writes to the console. It gets no tool provider.
-  const runtime = createRendererRuntime({ library: uiLibrary, callbacks: () => ({ onError: () => {} }) });
+  const runtime = createRendererRuntime({
+    library: uiLibrary, callbacks: () => ({ onError: () => {} }), initialState: saved && (() => saved),
+  });
   const [epoch, setEpoch] = createSignal(0);
   onCleanup(runtime.subscribe(() => setEpoch((count) => count + 1)));
   runtime.mount();
@@ -88,7 +159,16 @@ export default function DrawnBlock(props: { source: string; closed: boolean; liv
       counts.changes++;
       write(variable, value);
     },
-    enabled: () => !!props.controls,
+    enabled: () => !!props.controls && !props.answer?.pending(),
+    button: {
+      off: () => !props.controls || !props.answer?.open() || props.answer.pending(),
+      error: (path) => props.answer?.error(`${props.memory?.block}${path}`),
+      press: (path, sentence) => {
+        // Every variable of the store, also one that no control changed.
+        const pressed = Object.entries(store?.getSnapshot() ?? {}).filter(([name]) => name.startsWith("$"));
+        props.answer?.press(`${props.memory?.block}${path}`, sentence, Object.fromEntries(pressed) as AnswerValues);
+      },
+    },
     get changes() { return counts.changes; },
     corrected: counts.corrected,
   };

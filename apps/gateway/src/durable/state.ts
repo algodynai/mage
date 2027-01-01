@@ -1,4 +1,4 @@
-import type { AgentReport, AgentReportRequest } from "@mage/shared";
+import type { AgentReport, AgentReportRequest, Answered } from "@mage/shared";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineEntry, type ConversationId, type EntryId, type SubmissionId, type TaskId } from "@earendil-works/pi-durable";
 import type { ChannelActor, ChannelMessage, ChannelPlaceKind, ChannelIngress, ChannelRoute, FileAttachment, McpAppViewReference, RunFailureKind, StoredInTurnMode, SubagentReportInput, FeedTrigger } from "@mage/shared";
@@ -167,6 +167,17 @@ export const ReviewDoc = defineDoc<{
   history: "latest",
   fork: "initial",
   initial: () => ({ byTask: {} }),
+  checkpointWhen: (_state, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
+});
+
+/** The saved answers and their send requests, by reply ID. A thread has the answers that existed where it starts. */
+export const AnsweredDoc = defineDoc<{ byReply: Record<string, Answered>; sends: Record<string, string> }>({
+  kind: "mage.answered",
+  version: 1,
+  scope: "conversation",
+  history: "rewindable",
+  fork: "asOf",
+  initial: () => ({ byReply: {}, sends: {} }),
   checkpointWhen: (_state, _ops, { deltasSinceBase }) => deltasSinceBase >= 100,
 });
 

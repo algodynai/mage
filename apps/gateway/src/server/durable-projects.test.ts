@@ -528,6 +528,28 @@ const threadFeed = async (gateway: Gateway, user: User, threadId: string) => {
   return JSON.stringify(await response.json());
 };
 
+it("refuses an answer after the owner loses the right, and saves no message and no record", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { sessionId, threadId } = await adminProject(gateway);
+    gateway.script("```openui-lang\nroot = Card([])\n```");
+    expect((await gateway.send("alice", "Show the trees.", { sessionId, clientSendId: "blocks" })).status).toBe(202);
+    const before = await threadFeed(gateway, "alice", threadId);
+    const reply = (JSON.parse(before) as { items: { id: string; role: string }[] }).items.reverse().find((item) => item.role === "assistant")!.id;
+    await setRole(gateway, "alice", "user");
+    const refused = await gateway.request("alice", "/api/agents/pilot/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "I pick quinces.", sessionId, clientSendId: "answer", answer: { to: { message: reply }, values: { tree: "quince" } } }),
+    });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: REFUSAL });
+    expect(await threadFeed(gateway, "alice", threadId)).toBe(before);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
 it("refuses a send after the owner loses the right, keeps the thread readable and works again after", async () => {
   const gateway = await startGateway({ multiUser: true });
   try {

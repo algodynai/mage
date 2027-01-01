@@ -144,20 +144,26 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 
 A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, and on the page of a job run. Rooms, user messages, subagent reports and compaction summaries keep it as a code block.
 
-The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline and Details, and the controls Tabs, Choice, Select, Toggle, Slider and Input.
+The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline and Details, the Button, and the controls Tabs, Choice, Select, Toggle, Slider and Input.
 
 A control writes a variable such as `$trash`. A statement gives its start value, which is a plain text, number, boolean or `null`. Other parts can compute with it: `+ - * / %`, comparisons, `&& || !`, `? :`, brackets, and `@Count`, `@Sum`, `@Avg`, `@Min`, `@Max`, `@Round`, `@Abs`, `@Floor` and `@Ceil`. A computed value is a name without `$`.
 
 The controls work in a private Durable chat: Main, private threads and project chats. They are off while the block is written, during impersonation and in all other places. A new message keeps the values. A reload gives the start values again.
 
+`Button(label, action, kind)` answers in the chat. The action is `@ToAssistant("sentence")`. Without an action, the label is the sentence. The kind is `primary` (default) or `secondary`. A button without a label, or with another action, is left out. A button with an empty sentence is off.
+
+A button works where the controls work, and after the reply is complete. A press sends the sentence as a message of the person, with the values of all variables. While the send waits, the buttons and controls of the reply are off. If the send fails, the error shows below the button and the choices stay. A retry of the same answer uses the same send ID.
+
+The first answer counts. Then each block with a button in that reply folds to **You answered**. **Show the page** opens it with the saved values, with buttons and controls off. **Hide the page** closes it. A typed message is not an answer, so the page stays open. Other places show a button as its label in brackets, for example `[Order the seeds]`.
+
 A block shows **This visual could not be drawn.** in these cases:
 
-- It uses another `@` function, a query, a mutation, an action, a field or index of a name, a computed start value or a computed option value.
+- It uses another `@` function (only `@ToAssistant` is open as an action), a query, a mutation, an `Action`, a field or index of a name, a computed start value or a computed option value.
 - It is over 50 KB, over 20 components deep or over 20,000 nodes or over 200,000 characters of text, with each use of a name counted.
 - A name refers to itself or is defined twice, or an object uses the key `k`, `type`, `steps` or a key that starts with `__`.
 - The renderer does not load, or no part of the block can be drawn.
 
-A finished block with a wrong part draws the other parts, with **A part of this visual could not be drawn.** below them. Agent text is never run as HTML. A block sends no request and no message. The renderer loads with the first drawn block.
+A finished block with a wrong part draws the other parts, with **A part of this visual could not be drawn.** below them. Agent text is never run as HTML. A block sends nothing until the person presses a `Button`. The renderer loads with the first drawn block.
 
 A place that cannot draw shows a plain Markdown version of each block. Channels, `mage notify` and the question check get the text of the reply with that version in the place of the block. Short previews (sidebar, threads, rooms and Open loops) show the text of the reply without the block, or the plain version when the reply has no other text. The stored message, **Copy**, search and the history that agents read keep the source. See [Drawn blocks in channels](channels.md#drawn-blocks).
 

@@ -1,5 +1,5 @@
 import { batch, createSignal } from "solid-js";
-import type { FeedItem, FeedWindow, InTurnMode, WsFeedMessage, WsRoomFeedMessage } from "@mage/shared/types";
+import type { Answered, FeedItem, FeedWindow, InTurnMode, WsFeedMessage, WsRoomFeedMessage } from "@mage/shared/types";
 
 import { FEED_PAGE_SIZE, type FeedSelector } from "../../api/feed";
 export { FEED_PAGE_SIZE };
@@ -348,6 +348,12 @@ export function createFeedWindow(
     loadBefore: () => load("before"),
     loadAfter: () => load("after"),
     onFrame,
+    /** Puts the saved answer on its reply, before the feed sends the item again. */
+    recordAnswer(id: string, answered: Answered) {
+      const record = (item: FeedItem): FeedItem => item.id === id && item.role === "assistant" ? { ...item, answered } : item;
+      if (tail) tail = { ...tail, items: tail.items.map(record) };
+      show({ ...view(), items: view().items.map(record) });
+    },
     revokeReopen(id: string) {
       revokedThreadIds.add(id);
       if (tail) tail = { ...tail, items: tail.items.map(clearReopen) };

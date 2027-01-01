@@ -5,7 +5,7 @@ import { AgentDoc, AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, ty
 import type { AgentConfig, DeliveryFile, FeedItem, FeedLive, FeedPart, FeedWindow, RoomRunTrace, TurnPlan } from "@mage/shared";
 import { ATTACHMENTS_ONLY, activeDurableContextUsage, feedBoundary, feedDetail, answerEndedAt, feedItems, isFeedMessage, projectLive, projectRecords, projectReplyRounds, projectRunRounds, publicText, closedThreadEvent, subagentReportAsUser, type PublicRecord } from "./feed-projection.js";
 import { ThreadError } from "./contract.js";
-import { AbortedRuns, ChildInputEntry, InputEntry, isPrivateThread, ReviewDoc, RoomInput, RuntimeStoppedEntry, RuntimeToolsEntry, StoppedRoomRuns, ThreadMap, ThreadNoteEntry, type FinishedRuntimeRound } from "./state.js";
+import { AbortedRuns, AnsweredDoc, ChildInputEntry, InputEntry, isPrivateThread, ReviewDoc, RoomInput, RuntimeStoppedEntry, RuntimeToolsEntry, StoppedRoomRuns, ThreadMap, ThreadNoteEntry, type FinishedRuntimeRound } from "./state.js";
 import type { DeliveryQueue } from "./outbox.js";
 
 export const emptyFeedWindow: FeedWindow = { items: [], hasBefore: false, hasAfter: false, live: null };
@@ -358,7 +358,7 @@ export class DurableFeed {
     const index = items.findIndex((item) => item.id === messageId && isFeedMessage(item));
     if (index < 0) return;
     const { role, text } = items[index]!;
-    if (role === "user") return { at: id, text };
+    if (role === "user") return { at: id, text, role };
 
     const { run } = observed.live ?? {};
     if (run && !run.afterRun && run.first !== undefined && id >= run.first) {
@@ -380,7 +380,7 @@ export class DurableFeed {
         last = entry.id;
       }
     }
-    return { at: last, text };
+    return { at: last, text, role };
   }
 
   /** The reply that ends at `answer`, and the messages of the person that its run answered. */
@@ -594,6 +594,11 @@ export class DurableFeed {
     const { records: shown, hidden } = await this.threadEvents(conversation, records, projection.entries.at(-1)?.id, observed.through, legacy, owner);
     const everything = feedItems(shown, includeDeliveries ? await this.deliveries.forFeed(conversation.id) : undefined, includeRuns);
     const items = everything.filter(({ id }) => !hidden.has(id));
+    // Only the chat feed shows the saved answers, as it shows the deliveries.
+    const answered = includeDeliveries ? await this.harness.snapshot(AnsweredDoc, conversation.id, context) : undefined;
+    for (const item of items) {
+      if (item.role === "assistant" && answered?.byReply[item.id]) item.answered = answered.byReply[item.id];
+    }
     let start = Math.max(0, items.length - limit);
     let end = items.length;
     if (selector) {

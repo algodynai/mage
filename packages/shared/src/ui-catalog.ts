@@ -4,7 +4,7 @@
  * Arguments go by position, and stored messages keep them. A new prop is optional and goes at the end.
  * Never reorder props. Never add a required prop.
  */
-import { createLibrary, defineComponent, tagSchemaId } from "@openuidev/lang-core";
+import { action, createLibrary, defineComponent, tagSchemaId } from "@openuidev/lang-core";
 import { reactive } from "@openuidev/lang-core/runtime";
 import { z } from "zod/v4";
 
@@ -73,6 +73,9 @@ const components = {
     })),
   })],
   Details: ["Closed by default. For evidence that most people skip", z.object({ children, title: text })],
+  Button: ["Answers in the chat. The action is one @ToAssistant(\"sentence\"); without it the label is sent", z.object({
+    label: text, action: action().optional(), kind: z.enum(["primary", "secondary"]).optional(),
+  })],
   // `reactive` marks the schema object itself, so each value needs its own schema.
   Tabs: ["Switches a value. Show other content depending on that value", z.object({
     items: z.array(z.object({ value: text, label: text })), value: reactive(z.string()),

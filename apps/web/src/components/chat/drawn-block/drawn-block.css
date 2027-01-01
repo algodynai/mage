@@ -142,6 +142,93 @@
   & .g-step small { font-size: var(--type-xs); color: var(--ink-muted); }
   & .g-time p { font-size: var(--type-sm); line-height: var(--leading-sm); color: var(--ink-muted); }
 
+  /* A drawing takes the width that it gets, so that its content cannot widen its own place. */
+  & :is(.g-line, .g-flow, .g-diagram) { width: 100%; min-width: 0; contain: inline-size; }
+  & .g-stack.row > :is(.g-line, .g-flow, .g-diagram) { flex: 1 1 0; }
+
+  & .g-line { font-size: var(--type-xs); line-height: var(--leading-xs); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  & .g-line-drawing { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; padding-top: 8px; }
+  & .g-line-legend { display: none; grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 16px; padding-bottom: 12px; }
+  & .g-line-legend span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  & .g-line-legend svg { flex: none; }
+  /* The height of the plot is the one of the names at the line ends. */
+  & .g-axis { position: relative; display: grid; justify-items: end; height: 180px; }
+  & .g-axis span { grid-area: 1 / 1; align-self: start; white-space: nowrap; translate: 0 -50%; }
+  & .g-axis span:nth-child(2) { align-self: center; translate: none; }
+  & .g-axis span:nth-child(3) { align-self: end; translate: 0 50%; }
+  /* The margins hold half of the first and of the last label. */
+  & .g-plot { display: block; width: calc(100% - 32px); height: 180px; margin: 0 16px; overflow: visible; }
+  & .g-line path { fill: none; stroke: var(--series); stroke-width: var(--weight, 2px); stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  & .g-line path.g-gridline { stroke: var(--line); stroke-width: 1px; stroke-linecap: butt; }
+  & .g-line path.g-dot { stroke-width: 6px; stroke-dasharray: none; }
+  & .g-ends { display: grid; align-content: start; height: 180px; color: var(--ink-muted); }
+  & .g-ends span { grid-area: 1 / 1; align-self: start; white-space: nowrap; translate: 0 -50%; }
+  & .s0 { --series: var(--accent); --weight: 2.5px; }
+  & .g-name.s0 { color: var(--ink); font-weight: 600; }
+  & .s1 { --series: var(--ink); }
+  & .s2 { --series: var(--ink-faint); }
+  & .s3 { --series: var(--ink-faint); }
+  & .s3 path { stroke-dasharray: 4 3; }
+  & .g-line-labels { position: relative; grid-column: 2; height: var(--leading-xs); margin: 10px 16px 0; }
+  & .g-line-labels span { position: absolute; top: 0; width: max-content; max-width: 100%; white-space: nowrap; }
+  & .g-line-long .g-line-legend { display: flex; }
+  & .g-line-long .g-ends { display: none; }
+
+  & .g-flow { overflow-x: auto; overflow-y: hidden; padding: 4px 0; -webkit-font-smoothing: antialiased; }
+  & .g-flow-in { position: relative; margin: 0 auto; }
+  /* Until the layout has the sizes, nothing shows. */
+  & .g-flow-in:not(.placed) { height: 0; overflow: hidden; opacity: 0; }
+  & .g-flow svg { position: absolute; inset: 0; overflow: visible; }
+  & .g-flow path { fill: none; stroke: var(--ink-faint); stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+  & .g-flow path.back { stroke-width: 2px; stroke-dasharray: 1 5; }
+  & .g-flow marker path { stroke-width: 1.5px; stroke-dasharray: none; }
+  & .g-node {
+    position: absolute; top: 0; left: 0; display: grid; align-content: center; box-sizing: border-box;
+    width: max-content; min-width: 84px; max-width: 220px; min-height: 40px; padding: 9px 14px;
+    border-radius: var(--r-lg); background: var(--sunken); text-align: center;
+  }
+  & .g-node strong { font-size: var(--type-md); line-height: var(--leading-md); }
+  & .g-node small { font-size: var(--type-xs); line-height: 16px; color: var(--ink-muted); }
+  & .g-node.main { background: var(--ink); color: var(--on-ink); }
+  & .g-node.main small { color: inherit; opacity: .72; }
+  & .g-link-label {
+    position: absolute; top: 0; left: 0; width: max-content; max-width: 132px; padding: 0 5px; background: var(--surface);
+    font-size: var(--type-xs); line-height: var(--leading-sm); color: var(--ink-muted); text-align: center;
+  }
+  & .g-panel.sunken .g-node:not(.main) { background: var(--surface); }
+  & .g-panel.sunken .g-link-label { background: var(--sunken); }
+
+  & .g-diagram { overflow-x: auto; }
+  & .g-diagram:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  /* The drawing gets smaller with the block, until its text is 11 px. */
+  & .g-diagram > div { width: 100%; min-width: var(--smallest); max-width: var(--natural); margin: 0 auto; }
+  & .g-diagram svg {
+    display: block; width: 100%; height: auto;
+    /* The drawing gives its font as attributes with variables, which not each browser reads. */
+    font: 400 13px / normal var(--font);
+    --mermaid-fontFamily: var(--font); --mermaid-fontSize: 13px; --mermaid-strokeWidth: 1px; --mermaid-dropShadow: none;
+    --mermaid-background: var(--surface); --mermaid-canvasBkg: var(--surface); --mermaid-mainBkg: var(--sunken);
+    --mermaid-primaryColor: var(--sunken); --mermaid-secondaryColor: var(--sunken); --mermaid-tertiaryColor: var(--surface);
+    --mermaid-primaryBorderColor: var(--line-control); --mermaid-nodeBorder: var(--line-control);
+    --mermaid-primaryTextColor: var(--ink); --mermaid-textColor: var(--ink); --mermaid-titleColor: var(--ink);
+    --mermaid-nodeTextColor: var(--ink); --mermaid-lineColor: var(--ink-muted); --mermaid-arrowheadColor: var(--ink-muted);
+    --mermaid-actorBkg: var(--sunken); --mermaid-actorBorder: var(--line-control); --mermaid-actorTextColor: var(--ink);
+    --mermaid-actorLineColor: var(--line-control); --mermaid-signalColor: var(--ink-muted); --mermaid-signalTextColor: var(--ink);
+    --mermaid-sequenceNumberColor: var(--surface); --mermaid-activationBkgColor: var(--selected);
+    --mermaid-activationBorderColor: var(--line-control); --mermaid-labelBoxBkgColor: var(--sunken);
+    --mermaid-labelBoxBorderColor: var(--line-control); --mermaid-labelTextColor: var(--ink); --mermaid-loopTextColor: var(--ink);
+    --mermaid-noteBkgColor: var(--accent-wash); --mermaid-noteBorderColor: var(--line-control); --mermaid-noteTextColor: var(--ink);
+    --mermaid-stateBkg: var(--sunken); --mermaid-stateLabelColor: var(--ink); --mermaid-stateEdgeLabelBackground: var(--surface);
+    --mermaid-stateEdgeLabelColor: var(--ink); --mermaid-edgeLabelBackground: var(--surface);
+    --mermaid-transitionColor: var(--ink-muted); --mermaid-transitionLabelColor: var(--ink);
+    --mermaid-compositeBackground: var(--surface); --mermaid-compositeTitleBackground: var(--sunken);
+    --mermaid-compositeTitleColor: var(--ink); --mermaid-canvasNodeBkg: var(--sunken); --mermaid-altBackground: var(--surface);
+    --mermaid-clusterBkg: var(--surface);
+  }
+
+  & .g-diagram .edgeLabel rect { stroke: var(--line-control); }
+  /* Mermaid has classes such as `message`, which the chat styles too. */
+  & .g-diagram svg :is(g, text, tspan) { font: inherit; letter-spacing: normal; margin: 0; padding: 0; }
   & .g-tabs { display: flex; gap: 16px; width: 100%; overflow: auto hidden; border-bottom: 1px solid var(--line); }
   & .g-tabs button {
     flex: none; padding: 8px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
@@ -217,6 +304,8 @@
     & .g-stack.row:has(> :is(.g-stack, .g-panel, .g-field)) { flex-direction: column; align-items: stretch; }
     & .g-grid { grid-template-columns: minmax(0, 1fr); }
     & .g-grid:has(> .g-stat):not(:has(> :not(.g-stat))) { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+    & .g-line-legend { display: flex; }
+    & .g-ends { display: none; }
     & .g-bars { grid-template-columns: 1fr auto; gap: 14px 12px; }
     & .g-lane { grid-column: 1 / -1; grid-row: 2; height: 12px; margin-top: 4px; }
     & .g-lane i.g-range { top: 2px; bottom: 2px; }

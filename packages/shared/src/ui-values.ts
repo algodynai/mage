@@ -66,6 +66,59 @@ export function chartBars(props: Record<string, unknown>, moved: boolean, live: 
   return keptPlaces(drawn, moved, live);
 }
 
+/** A number of a line chart. A small one keeps its first digits, so that it never reads as 0. */
+export const lineNumber = (value: number) => {
+  const size = Math.abs(value);
+  // A tiny one in full would be so long that it leaves no room for the lines.
+  if (size > 0 && size < 1e-6) return String(Number(value.toPrecision(3)));
+  return size < 1 ? value.toLocaleString("en-US", { maximumSignificantDigits: 3 }) : chartNumber(value);
+};
+
+export type Line = { name: string; values: (number | null)[] };
+
+/** The lines of a LineChart. `null` is a gap. Throws when a finished chart would show a value at a wrong label. */
+export function chartLines(props: Record<string, unknown>, moved: boolean, live: boolean): Line[] {
+  const series = list(props.series).map((entry) => isRecord(entry) ? entry : {});
+  const labels = list(props.labels).length;
+  const wrong = (values: unknown[]) => values.length !== labels || values.some((value) => value !== null && typeof value !== "number");
+  if (!live && (series.length < 1 || series.length > 4 || series.some((entry) => wrong(list(entry.values))))) {
+    throw new Error("A line chart needs one to four series with one value for each label.");
+  }
+  return keptPlaces(series.slice(0, 4).map((entry) => ({
+    name: shown(entry.name),
+    values: list(entry.values).map((value) => typeof value === "number" ? value : null),
+  })), moved, live);
+}
+
+export type FlowNode = { id: string; label: string; detail: string; main: boolean };
+export type FlowLink = { from: string; to: string; label: string; back: boolean };
+
+const FLOW = { parts: 100, links: 200, characters: 200 };
+
+/** The parts and links of a Flow. Throws for a Flow that cannot be drawn as the agent means it. */
+export function flowParts(props: Record<string, unknown>, moved: boolean): { nodes: FlowNode[]; links: FlowLink[] } {
+  const wrong = (reason: string): never => { throw new Error(reason); };
+  // The limits keep the layout fast: a small block can hold thousands of parts.
+  if (list(props.nodes).length > FLOW.parts || list(props.links).length > FLOW.links) wrong("A flow is too large.");
+  const text = (value: unknown) => {
+    const result = value === undefined || value === null ? "" : shown(value);
+    return result.length > FLOW.characters ? wrong("A text of a flow is too long.") : result;
+  };
+  const nodes = list(props.nodes).filter(isRecord)
+    .map((node) => ({ id: shown(node.id), label: text(node.label), detail: text(node.detail), main: node.main === true }));
+  const ids = new Set(nodes.map((node) => node.id));
+  if (!nodes.length || ids.size !== nodes.length) wrong("A flow needs parts, each with its own ID.");
+  const links = list(props.links).map((link) => {
+    if (!isRecord(link)) return wrong("A link of a flow is lost.");
+    const from = shown(link.from);
+    const to = shown(link.to);
+    if (!ids.has(from) || !ids.has(to)) wrong("A link of a flow has no part at an end.");
+    return { from, to, label: text(link.label), back: link.back === true };
+  });
+  if (moved) wrong("A link of a flow is lost.");
+  return { nodes, links };
+}
+
 /** The variable that a control writes, for a bound value. A control with a plain value has none. */
 export const boundVariable = (value: unknown): string | undefined =>
   isRecord(value) && value.__reactive === "assign" ? String(value.target) : undefined;

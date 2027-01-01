@@ -10,7 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@dagrejs/dagre": "3.1.5",
     "@mage/shared": "workspace:*",
+    "@mermaid-js/diagram-sequence": "13.0.0",
+    "@mermaid-js/diagram-state": "13.0.0",
+    "@mermaid-js/mermaid-base": "13.0.0",
     "@openuidev/lang-core": "1.4.3",
     "@solidjs/router": "^0.15.4",
     "better-auth": "1.6.30",

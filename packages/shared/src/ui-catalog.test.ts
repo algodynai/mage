@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { uiLibrary } from "./ui-catalog.js";
 
-it("keeps the order of the arguments of all 22 components", () => {
+it("keeps the order of the arguments of all 25 components", () => {
   const order = Object.fromEntries(Object.entries(uiLibrary.toJSONSchema().$defs ?? {})
     .filter(([name]) => name !== "Component[]")
     .map(([name, definition]) => [name, Object.keys((definition as { properties: object }).properties)]));
@@ -28,5 +28,8 @@ it("keeps the order of the arguments of all 22 components", () => {
     Toggle: ["label", "value"],
     Slider: ["label", "min", "max", "value", "step", "unit"],
     Input: ["label", "value", "placeholder", "kind"],
+    LineChart: ["labels", "series", "unit"],
+    Flow: ["nodes", "links"],
+    Diagram: ["mermaid"],
   });
 });

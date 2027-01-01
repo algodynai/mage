@@ -176,7 +176,7 @@ function Row(props: { item: SidebarItem; root: () => HTMLElement }) {
         <Show when={item().preview}>{(preview) => <span class="group-row-preview">{preview()}</span>}</Show>
       </span>
       <span class="group-row-meta">
-        <Show when={item().unread}><span class="durable-agent-dot" role="img" aria-label="Unread" /></Show>
+        <Show when={item().unread}><span class="durable-agent-dot" role="img" aria-label={item().needsYou ? "Needs you" : "Unread"} /></Show>
         <Show when={item().working} fallback={
           <Show when={item().time}>{(time) => <time dateTime={new Date(time().at).toISOString()}>{time().label}</time>}</Show>
         }>Working</Show>

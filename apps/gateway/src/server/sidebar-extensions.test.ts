@@ -28,7 +28,7 @@ it("serves the types, entries, items and row actions of an extension on a single
     ...beds({
       ...bed("north bed/1", "North bed"), lastMessage: "Watered.", activityAt: 1_700_000_000_000, unread: true, working: false,
       canRename: true, actions: [{ id: "clear", name: "Clear", icon: "trash", confirm: "Clear this bed?" }],
-      question: "Which bed first?",
+      question: "Which bed first?", tasks: { done: 1, total: 3 },
     }),
     entries: [{ name: "New bed", icon: "plus", path: "/x/garden/new" }],
   };
@@ -512,22 +512,28 @@ it("shows a thread item only to the owner of the thread, from the extension that
     const own = await make("garden", alice);
     const item = (id: string, thread?: { agentId: string; id: string; role?: string }, path?: string) =>
       ({ type: "bed", id, title: id, ...(thread && { thread }), ...(path && { path }) });
+    /** A number of workers is not a field of an extension. */
+    const ownCount = { workers: 7 };
     answers.set(alice, [
-      { ...item("good", { agentId: "pilot", id: own }), lastMessage: "Invented", activityAt: 1, unread: true, working: true },
+      { ...item("good", { agentId: "pilot", id: own }), lastMessage: "Invented", activityAt: 1, unread: true, working: true,
+        question: "Which bed?", tasks: { done: 0, total: 0 }, ...ownCount },
       item("other-extension", { agentId: "pilot", id: await make("shed", alice) }),
       item("other-person", { agentId: "pilot", id: await make("garden", gateway.accountId("bob")) }),
       item("no-thread", { agentId: "pilot", id: "no-such-thread" }),
       item("no-agent", { agentId: "nobody", id: own }),
       item("both", { agentId: "pilot", id: own }, "/x/garden/bed/both"),
       item("neither"),
-      item("page", undefined, "/x/garden/bed/page"),
+      { ...item("page", undefined, "/x/garden/bed/page"), ...ownCount },
     ]);
     const items = (await (await gateway.request("alice", read)).json()).extensions[0].items;
     expect(items.map(({ id }: { id: string }) => id)).toEqual(["good", "page"]);
     expect(items[0]).toEqual({
       type: "bed", id: "good", title: "good", key: "ext//garden/bed/good", thread: { agentId: "pilot", id: own },
       activityAt: expect.any(Number), unread: false, working: false,
+      // ALG-1292: the question and the tasks are the extension's. The number of workers is the gateway's.
+      question: "Which bed?", tasks: { done: 0, total: 0 }, workers: 0,
     });
+    expect(items[1]).not.toHaveProperty("workers");
     expect(items[0].activityAt).toBeGreaterThan(1);
     // Without Natural conversations the person cannot use the agent in Durable mode.
     await gateway.setDurableMode("alice", false);

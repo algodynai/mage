@@ -643,9 +643,9 @@ export class DurableWeb {
     if (!agent) throw new ThreadError(404, "Thread not found");
     const thread = await (await this.host(agent)).extensionThread(extensionId, owner, threadId);
     // An async worker of the thread also counts, after the run of the agent ends.
-    const working = thread.running || getActiveTurns().some((work) =>
-      work.kind === "subagent" && work.agentId === agentId && work.sessionId === `thread:${threadId}`);
-    return { ...thread, agentName: agent.name, working };
+    const workers = getActiveTurns().filter((work) =>
+      work.kind === "subagent" && work.agentId === agentId && work.sessionId === `thread:${threadId}`).length;
+    return { ...thread, agentName: agent.name, working: thread.running || workers > 0, workers };
   }
 
   async renameThread(agentId: string, owner: string, threadId: string, title: string) {

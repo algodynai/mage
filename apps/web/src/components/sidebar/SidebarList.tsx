@@ -898,7 +898,7 @@ export function SidebarList(props: {
                 <time class="durable-agent-time" dateTime={new Date(time().at).toISOString()}>{time().label}</time>
               }</Show>
               <Show when={item.unread}>
-                <Show when={twoLines} fallback={<span class="durable-agent-dot durable-room-unread" role="img" aria-label="Unread" />}>
+                <Show when={twoLines} fallback={<span class="durable-agent-dot durable-room-unread" role="img" aria-label={item.needsYou ? "Needs you" : "Unread"} />}>
                   <span class="durable-agent-dot" aria-hidden="true" />
                 </Show>
               </Show>
@@ -948,13 +948,20 @@ export function SidebarList(props: {
       members,
       // A run that ends does not light its group: the spinner of the row only fades out.
       working: () => members().some((key) => { const item = itemOf(key); return item?.working && item.phase !== "closing"; }),
-      news: () => members().filter((key) => { const item = itemOf(key); return item?.news ?? item?.unread; }).length,
+      news: () => members().filter((key) => { const item = itemOf(key); return !item?.needsYou && (item?.news ?? item?.unread); }).length,
+      needs: () => members().filter((key) => itemOf(key)?.needsYou).length,
     };
   }
 
+  /** What a screen reader hears about the items of a group. A question is counted apart from the new messages. */
+  const groupSaid = ({ working, news, needs }: ReturnType<typeof state>) => (working() ? ", something is working" : "")
+    + (needs() ? `, ${needs()} ${needs() === 1 ? "needs" : "need"} you` : "")
+    + (news() ? `, ${news()} with new messages` : "");
+
   function renderGroup(id: string) {
     const group = createMemo((previous: ArrangementGroup) => groups().get(id) ?? previous, groups().get(id)!);
-    const { members, working, news } = state(group);
+    const counts = state(group);
+    const { members, working, news, needs } = counts;
     const rows = () => shownMembers(id);
     const collapsed = () => collapsedGroups().has(id);
     const bodyId = createUniqueId();
@@ -979,15 +986,14 @@ export function SidebarList(props: {
               <span class="durable-group-name">{group().name}</span>
               <Show when={collapsed()}>
                 <span class="durable-group-status" aria-hidden="true">
-                  <Show when={working()} fallback={
-                    <Show when={news()} fallback={<span class="durable-group-count">{members().length}</span>}>
+                  {/* A worker can run for a long time, so a question takes the place of the spinner. */}
+                  <Show when={working() && !needs()} fallback={
+                    <Show when={news() || needs()} fallback={<span class="durable-group-count">{members().length}</span>}>
                       <span class="durable-agent-dot" />
                     </Show>
                   }>{spinner()}</Show>
                 </span>
-                <span class="durable-agent-sr-only">
-                  {working() ? ", something is working" : ""}{news() ? `, ${news()} with new messages` : ""}
-                </span>
+                <span class="durable-agent-sr-only">{groupSaid(counts)}</span>
               </Show>
             </A>
           </div>
@@ -1012,7 +1018,8 @@ export function SidebarList(props: {
 
   function renderGroupTile(id: string) {
     const group = createMemo((previous: ArrangementGroup) => groups().get(id) ?? previous, groups().get(id)!);
-    const { members, working, news } = state(group);
+    const counts = state(group);
+    const { members, working, news, needs } = counts;
     let openMenu: OpenMenu | undefined;
     return (
       <div class="session-row-wrap durable-pinned-tile durable-group-tile" data-key={groupKey(id)}
@@ -1029,8 +1036,8 @@ export function SidebarList(props: {
               <Show when={working()}>{spinner()}</Show>
             </span>
             <span class="durable-agent-name">{group().name}</span>
-            <Show when={news()}><span class="durable-agent-meta"><span class="durable-agent-dot" aria-hidden="true" /></span></Show>
-            <span class="durable-agent-sr-only">{working() ? ", something is working" : ""}{news() ? `, ${news()} with new messages` : ""}</span>
+            <Show when={news() || needs()}><span class="durable-agent-meta"><span class="durable-agent-dot" aria-hidden="true" /></span></Show>
+            <span class="durable-agent-sr-only">{groupSaid(counts)}</span>
           </A>
         </Show>
         <props.Menu list noTrigger label={`${group().name} group menu`} openWith={(open) => { openMenu = open; }}>

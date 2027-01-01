@@ -54,6 +54,8 @@ export type SubagentChangedEvent = {
   runId: string;
   parent?: { type: string; id: string };
   status: "starting" | "running" | "done" | "error" | "interrupted";
+  /** The attempt just started, for a new or a resumed run. A progress report does not have it. */
+  started?: boolean;
 };
 
 export class AgentEventBus extends EventEmitter {

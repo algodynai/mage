@@ -360,6 +360,7 @@ it("qualifies the agent of a linked thread item, and drops one with an agent tha
   const row = (id: string, agentId: string) => ({
     type: "bed", id, title: id, thread: { agentId, id: "t-" + id, role: "Lead" }, lastMessage: "Lead: Watered.",
     activityAt: 5, unread: true, working: true, reply: { startedAt: 3, finishedAt: 4 },
+    question: "Which row?", tasks: { done: 2, total: 5 }, workers: 2,
   });
   const studio = await link("studio", items(() => ({ extensions: [theirs(
     row("good", "lead"), row("unsupported", "lead/x"), row("empty", ""), row("clash", "clash"),

@@ -947,7 +947,8 @@ function progressNotifier(options: RuntimeOptions, runId: string, startedAt: str
 async function notifyChanged(
   options: RuntimeOptions,
   runId: string,
-  status: SubagentRunStatus
+  status: SubagentRunStatus,
+  started?: boolean
 ): Promise<void> {
   const config = await readJson<StoredConfig>(runPaths(options.dataDir, runId).config);
   options.emit({
@@ -957,6 +958,7 @@ async function notifyChanged(
     owner: config?.owner ?? "local",
     agentId: config?.agentId,
     status,
+    ...(started && { started }),
   });
 }
 
@@ -1141,7 +1143,7 @@ async function launchPiAttempt(
     await writeJson(paths.state, { ...state, status: "running" } satisfies StoredState);
     liveRunsById.set(runId, { ...liveRunsById.get(runId)!, status: "running" });
     reportActiveWork(options);
-    await notifyChanged(options, runId, "running");
+    await notifyChanged(options, runId, "running", true);
   })();
   let steerable!: (steer?: PiSteer) => void;
   const steer = new Promise<PiSteer | undefined>((resolve) => { steerable = resolve; });
@@ -1546,7 +1548,7 @@ async function spawnRunProcess(
       updatedAt: new Date().toISOString(),
     });
     reportActiveWork(options);
-    await notifyChanged(options, runId, "running");
+    await notifyChanged(options, runId, "running", true);
   } finally {
     releasePersistence();
   }

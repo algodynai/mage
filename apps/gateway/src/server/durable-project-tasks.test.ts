@@ -433,3 +433,140 @@ it("lists the 20 newest done tasks, and clears a link to a run", async () => {
     await gateway.close();
   }
 }, 90_000);
+
+// ALG-1292: what the sidebar item of a project says. Seams of the issue's "Testing Decisions" (Pom: "accepted as written").
+type Row = { id: string; question?: string; tasks?: { done: number; total: number }; workers?: number };
+const sidebarRow = async (gateway: Gateway, project: Lead, user: User = "local") => {
+  const { extensions } = await (await gateway.request(user, "/api/me/sidebar-extensions")).json() as
+    { extensions: { id: string; items: Row[] }[] };
+  return extensions.find(({ id }) => id === "projects")!.items.find(({ id }) => id === project.id)!;
+};
+
+it("gives a sidebar item the number of tasks and the first question that waits, one project at a time", async () => {
+  const gateway = await startGateway();
+  try {
+    const project = await newProject(gateway);
+    const other = await newProject(gateway, "Kiln");
+    const row = () => sidebarRow(gateway, project);
+    expect(await row()).toMatchObject({ tasks: { done: 0, total: 0 }, workers: 0 });
+    expect(await row()).not.toHaveProperty("question");
+
+    await task(gateway, project, { action: "add", title: "Dig", status: "done" });
+    const gate = await task(gateway, project, { action: "add", title: "Gate", status: "needs_you", question: "Which gate?" });
+    const paint = await task(gateway, project, { action: "add", title: "Paint", status: "needs_you", question: "Which paint?" });
+    await task(gateway, other, { action: "add", title: "Fire", status: "needs_you", question: "How hot?" });
+    expect(await row()).toMatchObject({ question: "Which gate?", tasks: { done: 1, total: 3 } });
+    expect(await sidebarRow(gateway, other)).toMatchObject({ question: "How hot?", tasks: { done: 0, total: 1 } });
+
+    // Mark handled hides the first, so the second shows.
+    const [first] = (await loops(gateway)).filter(({ text }) => text === "Which gate?");
+    expect((await handle(gateway, first!, true)).status).toBe(200);
+    expect((await row()).question).toBe("Which paint?");
+    expect((await handle(gateway, first!, false)).status).toBe(200);
+    expect((await row()).question).toBe("Which gate?");
+    // An answer that the Lead saves: the next one shows, and then none.
+    await task(gateway, project, { action: "update", task: gate.id, status: "done" });
+    expect(await row()).toMatchObject({ question: "Which paint?", tasks: { done: 2, total: 3 } });
+    await task(gateway, project, { action: "update", task: paint.id, status: "in_progress" });
+    expect(await row()).not.toHaveProperty("question");
+    expect((await loops(gateway)).map(({ text }) => text)).toEqual(["How hot?"]);
+
+    // A failed read of the questions takes away the question only.
+    await task(gateway, project, { action: "update", task: paint.id, status: "needs_you", question: "Which paint?" });
+    const questions = path.join(gateway.home, "agent-questions.json");
+    const saved = await fs.readFile(questions, "utf8");
+    await fs.writeFile(questions, "not json");
+    expect(await row()).toMatchObject({ tasks: { done: 2, total: 3 } });
+    expect(await row()).not.toHaveProperty("question");
+    await fs.writeFile(questions, saved);
+
+    // A broken task list takes away the question and the numbers of its project only.
+    await fs.writeFile(path.join(gateway.home, "extensions", "projects", project.id, "tasks.json"), "not json");
+    expect(await row()).not.toHaveProperty("question");
+    expect(await row()).not.toHaveProperty("tasks");
+    expect(await sidebarRow(gateway, other)).toMatchObject({ question: "How hot?", tasks: { done: 0, total: 1 } });
+  } finally {
+    await gateway.close();
+  }
+}, 90_000);
+
+/** A fake worker CLI that reports progress all the time, until the file `release-<name>` is there. */
+async function busyWorker(gateway: Gateway) {
+  await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
+name=$(printf '%s' "$*" | grep -o 'worker-[a-z]*' | head -1)
+step=0
+while [ ! -f "${gateway.home}/release-$name" ]; do
+  step=$((step + 1))
+  echo "{\\"type\\":\\"item.completed\\",\\"item\\":{\\"type\\":\\"agent_message\\",\\"text\\":\\"Step $step.\\"}}"
+  sleep 0.2
+done
+`, { mode: 0o755 });
+  vi.stubEnv("PATH", gateway.home + path.delimiter + (process.env.PATH ?? ""));
+}
+
+async function watch(gateway: Gateway, user: User) {
+  const socket = await gateway.socket(user);
+  socket.send({ type: "subscribeStatus" });
+  await socket.flush();
+  return {
+    signals: () => socket.events.filter((event) => event.type === "agent_activity").length,
+    reports: () => socket.events.filter((event) => event.type === "subagent_changed" && event.status === "running").length,
+  };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 700));
+
+it("counts the running workers of a project, and signals only its owner at each start and end", async () => {
+  const gateway = await startGateway({ multiUser: true, dropReports: true });
+  try {
+    await setRole(gateway, "alice", "admin");
+    await setRole(gateway, "bob", "admin");
+    await busyWorker(gateway);
+    const project = await newProject(gateway, "Orchard", "alice");
+    await task(gateway, project, { action: "add", title: "Gate", status: "needs_you", question: "Which gate?" }, "alice");
+    const row = () => sidebarRow(gateway, project, "alice");
+    const workers = (count: number) => vi.waitFor(async () => expect((await row()).workers).toBe(count), { timeout: 15_000, interval: 200 });
+    const one = await startWorker(gateway, project, "worker-one", "alice");
+    await workers(1);
+    const two = await startWorker(gateway, project, "worker-two", "alice");
+    await workers(2);
+
+    const alice = await watch(gateway, "alice");
+    const bob = await watch(gateway, "bob");
+    await settle();
+    // Progress reports go on, and give no signal.
+    const [signals, reports] = [alice.signals(), alice.reports()];
+    await vi.waitFor(() => expect(alice.reports()).toBeGreaterThan(reports + 2), { timeout: 15_000 });
+    expect(alice.signals()).toBe(signals);
+
+    const next = async (act: () => Promise<unknown>, count: number) => {
+      await settle();
+      const before = alice.signals();
+      await act();
+      await vi.waitFor(() => expect(alice.signals()).toBeGreaterThan(before), { timeout: 15_000 });
+      await workers(count);
+    };
+    const post = async (url: string, body: object = {}) =>
+      expect((await gateway.request("alice", url, json(body))).ok).toBe(true);
+    await next(() => touch(gateway, "release-worker-one"), 1);
+    await next(() => post(`/api/agents/pilot/subagents/${two}/interrupt`), 0);
+    // A resumed run and a new run start with no run of the Lead, so each signal comes from the start itself.
+    await fs.rm(path.join(gateway.home, "release-worker-one"));
+    await next(() => post(`/api/subagents/${one}/resume`, { prompt: "worker-one" }), 1);
+    await next(() => post("/api/subagents", { cli: "codex", cwd: gateway.home, prompt: "worker-new", label: "worker-new", agentId: "pilot" }), 1);
+
+    expect(bob.signals()).toBe(0);
+    expect(await sidebarRow(gateway, project, "bob")).toBeUndefined();
+    const theirs = await (await gateway.request("bob", "/api/me/sidebar-extensions")).text();
+    expect(theirs).not.toContain("Which gate?");
+
+    // The new run is in no thread, so the number is of the resumed one only.
+    await touch(gateway, "release-worker-new");
+    await touch(gateway, "release-worker-one");
+    await workers(0);
+    // This restart stays in one process. The live test checks a running worker over a real restart.
+    await gateway.restart();
+    expect(await row()).toMatchObject({ workers: 0, tasks: { done: 0, total: 1 }, question: "Which gate?" });
+  } finally {
+    await gateway.close();
+  }
+}, 120_000);

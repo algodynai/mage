@@ -6,6 +6,8 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Icon } from "../ui/Icon";
 import { Switch } from "../ui/Switch";
 
+type Confirmation = { title: string; description: string };
+
 /**
  * One feature: its name, what it does, its state line and its switch. The row saves the switch itself and
  * shows the progress and the failure. `onSetup` takes the first turn-on of a feature that has no settings yet.
@@ -19,19 +21,24 @@ export function FeatureRow(props: {
   onSetup?: () => void;
   onEdit?: () => void;
   /** Asks before the switch turns off. */
-  confirmOff?: { title: string; description: string };
+  confirmOff?: Confirmation | (() => Promise<Confirmation | undefined>);
   save(enabled: boolean): Promise<void>;
 }) {
   const [saving, setSaving] = createSignal<boolean>();
   const [failure, setFailure] = createSignal("");
-  const [confirming, setConfirming] = createSignal(false);
+  const [confirming, setConfirming] = createSignal<Confirmation>();
   const failureId = createUniqueId();
   const busy = () => saving() !== undefined;
 
-  async function save(enabled: boolean) {
+  async function save(enabled: boolean, check?: () => Promise<Confirmation | undefined>) {
     setSaving(enabled);
     setFailure("");
     try {
+      const ask = check && await check();
+      if (ask) {
+        setConfirming(ask);
+        return;
+      }
       await props.save(enabled);
     } catch (error) {
       setFailure(`Couldn’t turn ${enabled ? "on" : "off"}: ${featureErrorText(error, props.place)}`);
@@ -46,8 +53,10 @@ export function FeatureRow(props: {
     props.onEdit!();
   }
   function toggle(enabled: boolean) {
+    const ask = enabled ? undefined : props.confirmOff;
     if (enabled && props.onSetup) props.onSetup();
-    else if (!enabled && props.confirmOff) setConfirming(true);
+    else if (typeof ask === "function") void save(false, ask);
+    else if (ask) setConfirming(ask);
     else void save(enabled);
   }
 
@@ -63,9 +72,9 @@ export function FeatureRow(props: {
       </Show>
       <Switch label={props.name} checked={props.checked} busy={busy()} aria-describedby={failure() ? failureId : undefined} onChange={toggle} />
     </SettingRow>
-    <Show when={confirming() && props.confirmOff}>{(ask) =>
+    <Show when={confirming()}>{(ask) =>
       <ConfirmDialog sheet title={ask().title} description={ask().description} confirmLabel="Turn off"
-        onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void save(false); }} />
+        onCancel={() => setConfirming(undefined)} onConfirm={() => { setConfirming(undefined); void save(false); }} />
     }</Show>
   </>;
 }

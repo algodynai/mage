@@ -246,7 +246,8 @@ it("asks before scheduled jobs stop, and sends nothing on Cancel", async () => {
 
 const naturalRequirement = "You need Natural conversations to use it.";
 const workerRequirement = "Workers need Subagents. Turn it on in the row above.";
-const projectsDialog = () => queryByRole(document.body, "alertdialog", { name: "Turn off Projects?" });
+const projectsDialog = () => findByRole(document.body, "alertdialog", { name: "Turn off Projects?" });
+const oneProjectWarning = "1 project and its files stay. Its chat is read-only until you turn this back on. Schedules and webhooks do not wake it.";
 
 it("shows both Projects requirements without blocking the switch and needs no dialog without projects", async () => {
   const local = gateway((state) => {
@@ -269,8 +270,8 @@ it("shows both Projects requirements without blocking the switch and needs no di
   await waitFor(() => expect(page.queryByText(workerRequirement)).toBeNull());
   expect(page.getByText(naturalRequirement)).toBeTruthy();
   control.click();
-  expect(projectsDialog()).toBeNull();
   await waitFor(() => expect(checked(control)).toBe("false"));
+  expect(queryByRole(document.body, "alertdialog", { name: "Turn off Projects?" })).toBeNull();
   expect(local.writes).toEqual([
     { path: "/api/admin/features/projects", body: { enabled: true } },
     { path: "/api/admin/features/subagents", body: { enabled: true } },
@@ -278,12 +279,53 @@ it("shows both Projects requirements without blocking the switch and needs no di
   ]);
 });
 
+it("warns about one project without Administration copy on the single-user gateway", async () => {
+  const local = gateway((state) => { state.projects = { state: "on", projects: 1, naturalConversations: true }; });
+  open("/settings/features", { local });
+  await press("Projects");
+  expect(within(await main()).queryByRole("link", { name: "Choose who can use it" })).toBeNull();
+  expect(within(await projectsDialog()).getByText(oneProjectWarning, { exact: true })).toBeTruthy();
+  expect(local.writes).toEqual([]);
+});
+
+it("asks before it turns Projects off if the fresh count is higher", async () => {
+  const local = gateway((state) => { state.projects = { state: "on", projects: 0, naturalConversations: true }; });
+  open("/settings/features", { local });
+  const control = await toggle("Projects");
+  const held = Promise.withResolvers<Response>();
+  const refresh = vi.fn(() => held.promise);
+  local.answer = (resource, method) => resource === "/api/admin/features" && method === "GET" ? refresh() : undefined;
+  control.click();
+  expect(control.getAttribute("aria-busy")).toBe("true");
+  control.click();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(local.writes).toEqual([]);
+  held.resolve(Response.json({ ...local.features, projects: { state: "on", projects: 1, naturalConversations: true } }));
+  expect(within(await projectsDialog()).getByText(oneProjectWarning, { exact: true })).toBeTruthy();
+  expect(checked(control)).toBe("true");
+  expect(local.writes).toEqual([]);
+});
+
+it("keeps Projects on and shows the save error if the fresh read fails", async () => {
+  const local = gateway((state) => { state.projects = { state: "on", projects: 0, naturalConversations: true }; });
+  open("/settings/features", { local });
+  const control = await toggle("Projects");
+  local.answer = (resource, method) => resource === "/api/admin/features" && method === "GET"
+    ? Response.json({}, { status: 504 }) : undefined;
+  control.click();
+  expect((await alert()).textContent).toBe("Couldn’t turn off: Couldn’t reach this gateway.");
+  expect(control.getAttribute("aria-busy")).toBeNull();
+  expect(checked(control)).toBe("true");
+  expect(local.writes).toEqual([]);
+});
+
 it("warns about one project and links to Projects settings on the direct gateway", async () => {
   const local = gateway((state) => { state.projects = { state: "on", projects: 1, naturalConversations: true }; });
   open("/settings/admin/features", { role: "superadmin", local });
   await press("Projects");
-  expect(projectsDialog()!.textContent).toContain("1 project and its files stay. Its chat is read-only until you turn this back on. Schedules and webhooks do not wake it. This applies to everyone on this gateway.");
-  within(projectsDialog()!).getByRole("button", { name: "Cancel" }).click();
+  const question = within(await projectsDialog());
+  expect(question.getByText(`${oneProjectWarning} This applies to everyone on this gateway.`)).toBeTruthy();
+  question.getByRole("button", { name: "Cancel" }).click();
   expect(within(await main()).getByRole("link", { name: "Choose who can use it" }).getAttribute("href")).toBe("/settings/admin/projects");
   expect(local.writes).toEqual([]);
 });
@@ -577,11 +619,12 @@ it("changes Projects only on the linked gateway and links to its settings only w
   harbor.writes.length = 0;
 
   control.click();
-  expect(projectsDialog()!.textContent).toContain("3 projects and their files stay. Their chats are read-only until you turn this back on. Schedules and webhooks do not wake them. This applies to everyone on Harbor.");
-  within(projectsDialog()!).getByRole("button", { name: "Cancel" }).click();
+  const question = within(await projectsDialog());
+  expect(question.getByText("3 projects and their files stay. Their chats are read-only until you turn this back on. Schedules and webhooks do not wake them. This applies to everyone on Harbor.")).toBeTruthy();
+  question.getByRole("button", { name: "Cancel" }).click();
   expect(harbor.writes).toEqual([]);
   control.click();
-  within(projectsDialog()!).getByRole("button", { name: "Turn off" }).click();
+  within(await projectsDialog()).getByRole("button", { name: "Turn off" }).click();
   await waitFor(() => expect(checked(control)).toBe("false"));
   expect(rights()).toBeNull();
   expect(harbor.writes).toEqual([{ path: "/api/admin/features/projects", body: { enabled: false } }]);

@@ -256,8 +256,31 @@ it("uses zero for a missing or unreadable Projects registry without changing the
   await fs.writeFile(registry, "{");
   const logged = gatewayLog();
   expect((await get(features)).projects).toEqual(expected);
-  expect(logged.join("\n")).toContain("Cannot read the Projects registry.");
+  expect(logged.find((line) => line.includes("Cannot read the Projects registry."))).toMatch(/reason.*JSON/);
   expect(await fs.readFile(registry, "utf8")).toBe("{");
+}, 30_000);
+
+it("reads and saves Projects when the Natural conversations file is damaged", async () => {
+  await writeTestV3Config(home);
+  await startGateway();
+  const mode = path.join(home, "durable-mode.json");
+  await fs.writeFile(mode, "{");
+  const logged = gatewayLog();
+
+  const before = await request("GET", features);
+  expect(before.status).toBe(200);
+  expect(await before.json()).toMatchObject({
+    subagents: { state: "on" },
+    projects: { state: "off", projects: 0, naturalConversations: false },
+  });
+  const saved = await toggle("projects", true);
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ state: "on", projects: 0, naturalConversations: false });
+  expect((await readConfig()).extensions.projects.enabled).toBe(true);
+  expect(await fs.readFile(mode, "utf8")).toBe("{");
+  const warnings = logged.filter((line) => line.includes("Cannot read the Natural conversations setting."));
+  expect(warnings).toHaveLength(2);
+  for (const warning of warnings) expect(warning).toMatch(/reason.*JSON/);
 }, 30_000);
 
 it("refuses a wrong body, an unknown feature and another origin, and audits each change once", async () => {

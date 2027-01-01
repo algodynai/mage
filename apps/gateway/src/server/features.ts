@@ -36,11 +36,15 @@ const features = {
   projects: {
     isOn: (config: GatewayConfig) => (config.extensions?.projects as { enabled?: boolean } | undefined)?.enabled === true,
     async counts(userId: string | undefined) {
-      const projects = await countActiveProjects(path.join(CONFIG_DIR, "extensions", "projects")).catch(() => {
-        logWarn("Cannot read the Projects registry.");
+      const projects = await countActiveProjects(path.join(CONFIG_DIR, "extensions", "projects")).catch((error: unknown) => {
+        logWarn("Cannot read the Projects registry.", { reason: error instanceof Error ? error.message : String(error) });
         return 0;
       });
-      return { projects, naturalConversations: await durableModeEnabledFor(userId) };
+      const naturalConversations = await durableModeEnabledFor(userId).catch((error: unknown) => {
+        logWarn("Cannot read the Natural conversations setting.", { reason: error instanceof Error ? error.message : String(error) });
+        return false;
+      });
+      return { projects, naturalConversations };
     },
   },
   agentConversations: {

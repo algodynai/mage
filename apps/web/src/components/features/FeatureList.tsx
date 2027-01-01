@@ -95,7 +95,11 @@ export function FeatureList(props: { place: string; gateway?: GatewayName; reque
       <Show when={data().projects}>{(projects) =>
         <FeatureRow name="Projects" description="An agent leads a piece of work in its own chat, with workers and a task list." place={props.place}
           checked={projects().state === "on"} save={turn("projects")}
-          confirmOff={projects().projects > 0 ? { title: "Turn off Projects?", description: projectsWarning(projects().projects) } : undefined}
+          confirmOff={async () => {
+            const fresh = (await featuresQuery(props.gateway).read()).projects;
+            if (!fresh) throw new Error("The gateway did not report Projects.");
+            if (fresh.projects > 0) return { title: "Turn off Projects?", description: projectsWarning(fresh.projects) };
+          }}
           detail={!projects().naturalConversations || data().subagents.state === "off" ? <>
             <Show when={!projects().naturalConversations}>
               <span>You need Natural conversations to use it.</span>{" "}<A href="/settings/general">Turn it on in General</A>

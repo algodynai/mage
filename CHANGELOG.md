@@ -72,6 +72,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Fixed
 
 - Open loops: a question that its agent asks again with other words now stays one row, not two. The question check also no longer stores a due date with the wrong year. It drops a date before today.
+- The Projects switch checks for active projects before it turns off. The Features page still loads if it cannot read the Natural conversations setting.
 - Open loops on a phone: the reply box keeps the focus while you type. It lost it after the first letter, and the next letters could act as shortcuts and close the item.
 
 ## v0.35.0 — Unified sidebar and improved Open Loops

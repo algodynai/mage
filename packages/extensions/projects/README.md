@@ -12,9 +12,9 @@ To set it by hand, add this to `mage.json`:
 { "extensions": { "projects": { "enabled": true } } }
 ```
 
-Only an explicit `true` loads the extension. An agent can opt out with `extensions.projects.enabled: false` in `agent.yaml`.
+A config reload applies a hand edit. Only an explicit `true` loads the extension. An agent can opt out with `extensions.projects.enabled: false` in `agent.yaml`.
 
-Turn on **Natural conversations** in **Settings → General** to use Projects. Workers need the **Subagents** switch on the Features page. If you turn Projects off, the projects and files stay. Their chats are read-only until you turn Projects on again.
+Turn on **Natural conversations** in **Settings → General** to use Projects. Workers need the **Subagents** switch on the Features page. Subagents is off by default on a multi-user gateway. If you turn Projects off, the projects and files stay. Their chats are read-only until you turn Projects on again.
 
 ## Who can use it
 

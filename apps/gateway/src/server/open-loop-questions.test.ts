@@ -104,7 +104,7 @@ it("lists a question of Main and of a private thread, with the exchange that ask
     await ask(gateway, "Water the herbs.", "Herbs watered.");
     expect(await (await exchange(gateway, items[1]!.id)).json()).toEqual({
       request: { author: "Local user", self: true, text: "Paint the shed.", at: expect.any(Number) },
-      reply: { text: "Which colour do you want?", at: items[1]!.at },
+      reply: { text: "Which colour do you want?", at: items[1]!.at, message: expect.stringMatching(/^m_\d+$/) },
       mark: items[1]!.at,
     });
     await call(gateway, "local", "/api/me/agent-read", "PUT", { agentId: "pilot", seenAt: items[1]!.at, thread: null });
@@ -1519,6 +1519,338 @@ it("does not ask a person whose name is only in the source of a block", async ()
     await vi.waitFor(() => expect(check.inputs).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(check.inputs.map(({ person }) => person)).toEqual(["alice"]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+type Exchange = { request?: { text: string }; reply: { text: string; at: number; message?: string }; mark?: number };
+const page = "Two gates are built.\n\n```openui-lang\nroot = Stack([north])\nnorth = Button(\"Open the north gate\")\n```\n\nWhich gate should open?";
+const gateQuestion = "Which gate should open?";
+const asksGate = ({ agentReply }: CheckInput): Verdict => agentReply.startsWith("Two gates") ? { kind: "question", question: gateQuestion } : {};
+const feedOf = async (gateway: Gateway, threadId?: string) =>
+  (await call(gateway, "local", "/api/agents/pilot/feed" + (threadId ? "?thread=" + threadId : ""))).items as
+    { id: string; role: string; toolCallCount?: number }[];
+const replyId = async (gateway: Gateway, threadId?: string) =>
+  (await feedOf(gateway, threadId)).filter(({ role }) => role === "assistant").at(-1)!.id;
+const waitingOne = (gateway: Gateway) => vi.waitFor(async () => {
+  const found = await waiting(gateway);
+  expect(found).toHaveLength(1);
+  return found[0]! as Loop & { page?: true };
+});
+
+it("says that a question of Main and of a private thread has a page, and names the reply that holds it", async () => {
+  const gateway = await posting();
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    gateway.script({ tool: "open_loops_list", args: {} }, page);
+    expect((await gateway.send("local", "Look at the gates.", { clientSendId: "gates" })).status).toBe(202);
+    const main = await waitingOne(gateway);
+    expect(main).toMatchObject({ page: true, place: { kind: "main" } });
+    const inMain = (await feedOf(gateway)).filter(({ role }) => role === "assistant").at(-1)!;
+    expect(inMain.toolCallCount).toBe(1);
+    expect(await read(gateway, main.id)).toMatchObject({ reply: { text: page, message: inMain.id } });
+
+    const nursery = await thread(gateway, "Nursery");
+    await ask(gateway, "And here?", page, nursery);
+    await vi.waitFor(async () => expect(await waiting(gateway)).toHaveLength(2));
+    const inThread = (await waiting(gateway)).find(({ place }) => place.kind === "thread")!;
+    expect(inThread).toMatchObject({ page: true });
+    expect(await read(gateway, inThread.id)).toMatchObject({ reply: { message: await replyId(gateway, nursery) } });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("names the reply of a reply item of a private chat", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(() => ({}));
+    await list(gateway);
+    await ask(gateway, "Count the gates.", "Two gates.");
+    const item = await vi.waitFor(async () => {
+      const found = (await list(gateway)).items.find(({ type }) => type === "reply");
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(item).not.toHaveProperty("page");
+    expect(await (await exchange(gateway, item.id)).json()).toMatchObject({ reply: { text: "Two gates.", message: await replyId(gateway) } });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+const answerTo = (message: string, clientSendId: string, threadId?: string) => ({
+  message: "Open the north gate", clientSendId, ...(threadId && { sessionId: "thread:" + threadId }),
+  answer: { to: { message }, values: {} },
+});
+const answer = (gateway: Gateway, message: string, clientSendId: string, threadId?: string) =>
+  gateway.request("local", "/api/agents/pilot/messages", json("POST", answerTo(message, clientSendId, threadId)));
+
+it("takes a question out of Open loops at once when the person answers its page in the chat", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    const nursery = await thread(gateway, "Nursery");
+    await ask(gateway, "Look at the gates.", page);
+    await ask(gateway, "And here?", page, nursery);
+    await vi.waitFor(async () => expect(await waiting(gateway)).toHaveLength(2));
+    let release!: (reply: string) => void;
+    const held = new Promise<string>((resolve) => { release = resolve; });
+    gateway.script(() => held);
+    const main = await replyId(gateway);
+    try {
+      expect((await answer(gateway, main, "north")).status).toBe(202);
+      // The agent did not reply yet, so no question check ran.
+      expect((await waiting(gateway)).map(({ place }) => place.kind)).toEqual(["thread"]);
+      // A retry is accepted and changes nothing.
+      expect((await answer(gateway, main, "north")).status).toBe(202);
+      expect((await waiting(gateway)).map(({ place }) => place.kind)).toEqual(["thread"]);
+    } finally {
+      release("Opened.");
+    }
+    await gateway.waitForIdle("local");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("asks nothing when the check of a reply ends after the person answered its page", async () => {
+  const gateway = await posting();
+  try {
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => { finish = resolve; });
+    const check = await stubCheck(async (input) => {
+      if (input.agentReply.startsWith("Two gates")) await slow;
+      return asksGate(input);
+    });
+    await list(gateway);
+    gateway.script({ tool: "open_loops_list", args: {} }, page, "Opened.");
+    expect((await gateway.send("local", "Look at the gates.", { clientSendId: "gates" })).status).toBe(202);
+    await vi.waitFor(() => expect(check.inputs).toHaveLength(1));
+    expect((await answer(gateway, await replyId(gateway), "north")).status).toBe(202);
+    await gateway.waitForIdle("local");
+    finish();
+    // The check of the next reply runs after the slow one.
+    await check.checked("Opened.");
+    expect(await waiting(gateway)).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps the question of Main after a typed message and after an answer in a thread from Main", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    await ask(gateway, "Look at the gates.", page);
+    const main = await waitingOne(gateway);
+    const reply = await replyId(gateway);
+    const fork = (await call(gateway, "local", "/api/agents/pilot/threads", "POST", { messageId: reply })).id as string;
+    let release!: (reply: string) => void;
+    const held = new Promise<string>((resolve) => { release = resolve; });
+    gateway.script(() => held, "Noted.");
+    try {
+      expect((await answer(gateway, reply, "in-thread", fork)).status).toBe(202);
+      expect((await waiting(gateway)).map(({ id }) => id)).toContain(main.id);
+      // The same words, typed: no record, and the question waits for the next check.
+      expect((await gateway.postMessage("local", "Open the north gate", { clientSendId: "typed" })).status).toBe(202);
+      expect((await waiting(gateway)).map(({ id }) => id)).toContain(main.id);
+    } finally {
+      release("Noted.");
+    }
+    await gateway.waitForIdle("local");
+    // The send ID of the typed message again, now as an answer: refused with 409.
+    expect((await answer(gateway, reply, "typed")).status).toBe(409);
+    expect((await waiting(gateway)).map(({ id }) => id)).toContain(main.id);
+    expect((await feedOf(gateway)).find(({ id }) => id === reply)).not.toHaveProperty("answered");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+const button = "```openui-lang\nroot = Button(\"Yes\")\n```";
+const offAtStart = "```openui-lang\nroot = Stack([name, send])\n$name = \"\"\nname = Input(\"Name\", $name)\nsend = Button(\"Send\", @ToAssistant($name))\n```";
+
+it("marks a posted item with a page, by the tool and by a job script, and no other item", async () => {
+  const gateway = await posting();
+  try {
+    await stubCheck(() => ({}));
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    const contexts = {
+      button: "Two gates.\n\n" + button,
+      "off at start": offAtStart,
+      "no button": "```openui-lang\nroot = Text(\"Two gates\")\n```",
+      broken: "```openui-lang\nroot = Stack([send]\nsend = Button(\"Yes\n```",
+      quoted: "> ```openui-lang\n> root = Button(\"Yes\")\n> ```",
+      listed: "- Example:\n\n  ```openui-lang\n  root = Button(\"Yes\")\n  ```",
+      plain: "Two gates are built.",
+    };
+    for (const [key, context] of Object.entries(contexts)) await post({ key, question: key + "?", context });
+    await post({ key: "loop", question: "loop?", context: button, waiting: false });
+    gateway.script({ tool: "open_loops_post", args: { key: "tool", question: "tool?", context: button } }, "Posted.");
+    expect((await gateway.send("local", "Post it.", { clientSendId: "post" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const posted = (await items(gateway)).filter(({ key }) => key) as (Loop & { page?: true })[];
+    expect(posted).toHaveLength(9);
+    expect(posted.filter(({ page }) => page).map(({ key }) => key).sort()).toEqual(["button", "off at start", "tool"]);
+    expect(posted.filter((item) => "page" in item && item.page !== true)).toEqual([]);
+    for (const item of posted.filter(({ page }) => page)) {
+      expect((await read(gateway, item.id) as Exchange).reply).not.toHaveProperty("message");
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("takes a context of 16,000 characters from the tool and a script, and refuses a longer one", async () => {
+  const gateway = await posting();
+  try {
+    await stubCheck(() => ({}));
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    const context = "x".repeat(16_000);
+    expect((await post({ key: "script", question: "Script?", context })).status).toBe(200);
+    gateway.script({ tool: "open_loops_post", args: { key: "tool", question: "Tool?", context } }, "Posted.");
+    expect((await gateway.send("local", "Post it.", { clientSendId: "post" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const posted = (await items(gateway)).filter(({ key }) => key);
+    expect(posted.map(({ key }) => key).sort()).toEqual(["script", "tool"]);
+    for (const item of posted) expect((await read(gateway, item.id) as Exchange).reply.text).toBe(context);
+
+    const refused = await post({ key: "long", question: "Long?", context: context + "x" });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/context.*16000/);
+    gateway.script({ tool: "open_loops_post", args: { key: "long-tool", question: "Long?", context: context + "x" } }, "Refused.");
+    expect((await gateway.send("local", "Post it again.", { clientSendId: "again" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const result = gateway.requests.at(-1)!.messages.filter(({ role }) => role === "toolResult").at(-1);
+    expect(JSON.stringify(result)).toMatch(/context.*16000/);
+    expect((await items(gateway)).filter(({ key }) => key)).toHaveLength(2);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("gives a room and a project question as plain text with no page, and the project chat still takes an answer", async () => {
+  let context!: ExtensionContext;
+  const gateway = await posting({
+    fixtureExtensions: async () => [...await openLoops(), fixtureThreadOwner],
+    startChannels(ctx) { context = bindExtensionContext(ctx, { id: "fixture" }); },
+  });
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    const room = await createRoom(gateway);
+    await turn(gateway, room.path, "@pilot Look at the gates.", page);
+    await waitingOne(gateway);
+    const side = room.path + "/threads/" + (await call(gateway, "local", room.path + "/threads", "POST", {})).id;
+    await turn(gateway, side, "@pilot Look at the side gates.", page.replace("Which gate should open?", "Which side gate?"));
+    gateway.script({ tool: "open_loops_post", args: { key: "room-post", question: "Posted in a room?", context: page } }, "Posted.");
+    await say(gateway, room.path, "@pilot Post the gate question.");
+    await lastText(gateway, room.path, "Posted.");
+    const hidden = await context.createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });
+    await context.postThreadQuestion!("pilot", "local", hidden, { key: "plan", question: "Project gate?", context: page });
+    await ask(gateway, "Show the plan.", page, hidden);
+
+    const found = await waiting(gateway) as (Loop & { page?: true })[];
+    expect(found.map(({ place }) => place.kind).sort()).toEqual(["room", "room", "room-thread", "thread"]);
+    for (const item of found) {
+      expect(item).not.toHaveProperty("page");
+      const body = JSON.stringify(await read(gateway, item.id));
+      expect(body).toContain("[Open the north gate]");
+      expect(body).not.toContain("openui-lang");
+    }
+    // The exchange of the room and of the project thread, by the ID of their reply item.
+    await turn(gateway, room.path, "@pilot Show it once more.", page.replace("Which gate should open?", "That is all."));
+    for (const where of [["r", room.id, null], ["a", "pilot", hidden]]) {
+      const body = JSON.stringify(await read(gateway, Buffer.from(JSON.stringify(where)).toString("base64url")));
+      expect(body).toContain("[Open the north gate]");
+      expect(body).not.toContain("openui-lang");
+    }
+
+    expect((await answer(gateway, await replyId(gateway, hidden), "project", hidden)).status).toBe(202);
+    await gateway.waitForIdle("local");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("takes a posted item that the check joined with a reply out when the person answers that reply", async () => {
+  const gateway = await posting();
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    gateway.script({ tool: "open_loops_post", args: { ...gate, context: "Posted words." } }, page, "Opened.");
+    expect((await gateway.send("local", "Look at the gates.", { clientSendId: "gates" })).status).toBe(202);
+    const item = await vi.waitFor(async () => {
+      const found = await waitingOne(gateway);
+      expect(found).toMatchObject({ key: "ORC-1", place: { kind: "main" } });
+      return found;
+    });
+    expect(item).not.toHaveProperty("page");
+    await gateway.waitForIdle("local");
+    expect((await answer(gateway, await replyId(gateway), "north")).status).toBe(202);
+    expect(await waiting(gateway)).toEqual([]);
+    await gateway.waitForIdle("local");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps the send a success when the question cannot be handled, and handles it on a retry", async () => {
+  const gateway = await start();
+  const { getUserSessionsPath } = await import("@mage/extension-multi-user/isolation");
+  const marks = path.join(path.dirname(getUserSessionsPath(undefined, gateway.home)), "agent-handled.json");
+  const errors = vi.spyOn(console, "error");
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    await ask(gateway, "Look at the gates.", page);
+    const item = await waitingOne(gateway);
+    const reply = await replyId(gateway);
+    // The mark file cannot be read or written while a directory has its name.
+    await fs.mkdir(marks, { recursive: true });
+    gateway.script("Opened.");
+    expect((await answer(gateway, reply, "north")).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(errors.mock.calls.flat().join(" ")).toContain("Could not handle the question of an answered reply");
+    await fs.rm(marks, { recursive: true });
+    expect((await waiting(gateway)).map(({ id }) => id)).toEqual([item.id]);
+    expect((await answer(gateway, reply, "north")).status).toBe(202);
+    expect(await waiting(gateway)).toEqual([]);
+  } finally {
+    errors.mockRestore();
+    await gateway.close();
+  }
+}, 60_000);
+
+it("gives no page to a stored question that has no reply ID, and a memory note with a block as text", async () => {
+  const gateway = await start();
+  const { getUserSessionsPath } = await import("@mage/extension-multi-user/isolation");
+  const file = path.join(path.dirname(getUserSessionsPath(undefined, gateway.home)), "agent-questions.json");
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    await ask(gateway, "Look at the gates.", page);
+    expect(await waitingOne(gateway)).toMatchObject({ page: true });
+    const stored = JSON.parse(await fs.readFile(file, "utf8")) as { exchange: Exchange }[];
+    delete stored[0]!.exchange.reply.message;
+    await fs.writeFile(file, JSON.stringify(stored));
+    expect(await waitingOne(gateway)).not.toHaveProperty("page");
+
+    gateway.script({ tool: "topics_update", args: { action: "save", title: "Gate plan", note: page } }, "Saved.");
+    expect((await gateway.send("local", "Note the plan.", { clientSendId: "note" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const loop = (await list(gateway)).items.find(({ type }) => type === "loop")!;
+    expect(loop).not.toHaveProperty("page");
+    const body = JSON.stringify(await read(gateway, loop.id));
+    expect(body).toContain("[Open the north gate]");
+    expect(body).not.toContain("openui-lang");
   } finally {
     await gateway.close();
   }

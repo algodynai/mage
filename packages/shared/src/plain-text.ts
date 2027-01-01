@@ -154,7 +154,7 @@ export const plainTextComponents = Object.keys(texts);
 const CONTROLS = new Set(["Tabs", "Choice", "Select", "Toggle", "Slider", "Input"]);
 
 /** The tree for the start values, after each control corrected its value one time, as in the drawing. */
-function startValues(program: string) {
+export function startValues(program: string) {
   const runtime = createRendererRuntime({ library: uiLibrary, callbacks: () => ({ onError: () => {} }) });
   runtime.mount();
   const { view } = runtime.render(program, false);

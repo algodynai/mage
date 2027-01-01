@@ -176,6 +176,11 @@
       "import": "./dist/ui-block.js",
       "types": "./dist/ui-block.d.ts"
     },
+    "./ui-page": {
+      "development": "./src/ui-page.ts",
+      "import": "./dist/ui-page.js",
+      "types": "./dist/ui-page.d.ts"
+    },
     "./ui-values": {
       "development": "./src/ui-values.ts",
       "import": "./dist/ui-values.js",

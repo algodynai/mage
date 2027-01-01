@@ -580,3 +580,44 @@ it("titles the alert of a job that says only a block with its plain text", async
     await gateway.close();
   }
 }, 60_000);
+
+type Paged = Loop & { page?: true };
+const reply = async (gateway: Gateway, id: string) =>
+  ((await call(gateway, "local", "/api/me/open-loops/exchange?id=" + encodeURIComponent(id))) as { reply: { text: string; message?: string } }).reply;
+const pageBlock = "```openui-lang\nroot = Stack([north])\nnorth = Button(\"Open the north gate\")\n```";
+/** A result of this length with a block at its end. */
+const longAlert = (length: number) => "Beds. ".repeat(3_000).slice(0, length - pageBlock.length - 2) + "\n\n" + pageBlock;
+/** The script prints a file: a long text does not fit in its source. */
+async function prints(gateway: Gateway, text: string) {
+  const { loadConfig, resolveWorkspaceDir } = await import("../config/index.js");
+  await fs.writeFile(path.join(resolveWorkspaceDir(loadConfig().agents[0]!.workspace), "alert.md"), text);
+  await next(gateway, "cat alert.md");
+}
+
+it("keeps a long alert with a page complete, and cuts a very long one as plain text", async () => {
+  const gateway = await start();
+  try {
+    const id = await job(gateway);
+    const complete = longAlert(7_000);
+    expect(complete).toHaveLength(7_000);
+    await prints(gateway, complete);
+    await run(gateway, id);
+    const [item] = await items(gateway) as Paged[];
+    expect(item).toMatchObject({ status: "waiting", page: true });
+    const stored = await reply(gateway, item!.id);
+    expect(stored).not.toHaveProperty("message");
+    expect(stored.text.slice(stored.text.indexOf("\n\n") + 2)).toBe(complete);
+
+    await prints(gateway, longAlert(16_100));
+    await run(gateway, id);
+    const [cut] = await items(gateway) as Paged[];
+    expect(cut).not.toHaveProperty("page");
+    const text = (await reply(gateway, cut!.id)).text;
+    const alert = text.slice(text.indexOf("\n\n") + 2);
+    expect(alert).toHaveLength(16_000);
+    expect(alert).not.toContain("openui-lang");
+    expect(alert.endsWith("\n[truncated]")).toBe(true);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

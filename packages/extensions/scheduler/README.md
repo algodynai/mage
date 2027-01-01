@@ -480,6 +480,8 @@ strings, not IDs the scheduler interprets itself — see each extension's own RE
 - A private job delivers to its owner only. A Team job names each person.
 - The person must have access to the agent and have Natural conversations on. A refusal is a delivery warning.
 - The item links to the run page with `enableCronMonitoring`, else to the Jobs panel.
+- Open loops gets the whole result, not cut at 4,000 characters. It keeps up to 16,000 characters. A longer
+  result arrives as plain text. A plain text that is still longer is cut with `[truncated]`.
 
 ### What gets delivered, and when a run stays silent
 
@@ -509,7 +511,7 @@ Outcomes also land in runtime state as `state.lastDelivery: [{ target, ok, error
 
 Delivered text is capped at **4000 characters** (fits Telegram's 4096-character message limit with room for
 transport metadata) with a `[truncated]` marker appended when the cap is hit. Longer results are truncated,
-never dropped.
+never dropped. The target `openLoops` is the exception: see [Open loops](#open-loops).
 
 ### No irc sink
 

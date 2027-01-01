@@ -580,6 +580,7 @@ export class DurableWeb {
           for (const listener of this.activityListeners) listener(agent.id, owner);
         },
         onPrivateReply: (reply) => this.questions.privateReply({ agent: getAgent(agent.id) ?? agent, ...reply }),
+        onAnswer: ({ userId, ...answer }) => this.questions.answered(agent.id, userId, answer),
         openQuestions: (key) => audienceQuestions(CONFIG_DIR, agent.id, key),
         wakeDelivery: this.options.deliveryFixture?.suppressWake ? undefined : this.delivery?.wake,
       }, this.rooms, this.channels));

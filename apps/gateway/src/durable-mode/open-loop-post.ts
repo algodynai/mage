@@ -2,7 +2,7 @@ import type { AgentConfig, DeliveryDestination, DeliveryJob, GatewayConfig } fro
 import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
 import { z } from "zod";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
-import { previewText } from "@mage/shared/plain-text";
+import { plainText, previewText } from "@mage/shared/plain-text";
 import { activityExcerpt } from "../durable/feed.js";
 import { oneLine } from "../history/condense.js";
 import type { DurableWeb } from "../durable/web.js";
@@ -18,10 +18,23 @@ const realDate = (value: string) => new Date(value + "T00:00:00Z").toJSON()?.sta
 const key = z.string().trim().min(1).max(200);
 const person = z.string().trim().min(1).max(320).optional();
 
+/** A page of a drawn block and text around it fit in this. */
+export const contextLimit = 16_000;
+const truncationMark = "\n[truncated]";
+
+/** The result of a job is never refused: above the limit it arrives as plain text, so that no block is cut in half. */
+function alertContext(text: string) {
+  if (text.length <= contextLimit) return text;
+  const readable = plainText(text);
+  if (readable.length <= contextLimit) return readable;
+  // Never leave a lone high surrogate behind when the cut lands mid-character.
+  return readable.slice(0, contextLimit - truncationMark.length).replace(/[\uD800-\uDBFF]$/, "") + truncationMark;
+}
+
 export const postBody = z.object({
   key,
   question: z.string().trim().min(1).max(240),
-  context: z.string().trim().max(8_000),
+  context: z.string().trim().max(contextLimit),
   suggestedAnswer: z.string().trim().min(1).max(1_000).optional(),
   due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDate, "due must be a real date").optional(),
   source: z.object({
@@ -245,7 +258,7 @@ export async function postJobAlert(target: JobTarget, text: string) {
   await postOpenLoop({ ...run, agent }, {
     key: jobKey(job),
     question: activityExcerpt(job.failed ? text : `${job.name}: ${previewText(text)}`, 240),
-    context: text,
+    context: alertContext(text),
     source: { url: job.url, title: job.name.slice(0, 240) },
     person,
   }, { failed: job.failed, runAt: job.startedAt, status: (count) => statusLine(job, count) });

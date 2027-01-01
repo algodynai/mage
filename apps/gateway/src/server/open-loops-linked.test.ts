@@ -530,3 +530,31 @@ it("marks a linked loop as read on its gateway, and the flag follows here", asyn
     await hub.close();
   }
 }, 60_000);
+
+it("knows the page of a linked question, and an answer through the relay takes it out of the list", async () => {
+  const { hub, desktop } = await linkedGateways({ hubConfig: { maintenance: { provider: "anthropic", model: "claude-sonnet-5-5" } } });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ system, prompt }) =>
+    system.startsWith("You read the last turn of a chat") && (JSON.parse(prompt) as { agentReply: string }).agentReply.startsWith("Two gates")
+      ? JSON.stringify({ kind: "question", question: "Which gate should open?", repeats: null, due: null, answered: [] }) : null);
+  try {
+    await hubLoops(hub);
+    await ask(hub, "Look at the gates.",
+      "Two gates are built.\n\n```openui-lang\nroot = Button(\"Open the north gate\")\n```\n\nWhich gate should open?");
+    const item = await vi.waitFor(async () => {
+      const [found] = (await linkedLoops(desktop)).filter(({ status }) => status === "waiting");
+      expect(found).toMatchObject({ page: true, gateway: "ridge" });
+      return found!;
+    }, { timeout: 12_000 });
+    const { reply } = await (await exchange(desktop, raw(item))).json() as { reply: { message: string } };
+    expect(reply.message).toMatch(/^m_\d+$/);
+    hub.script("Opened.");
+    const sent = await desktop.request("/api/agents/pilot%40ridge/messages", write("POST",
+      { message: "Open the north gate", clientSendId: "north", answer: { to: { message: reply.message }, values: {} } }));
+    expect([sent.status, await sent.json()]).toMatchObject([202, { status: "accepted" }]);
+    expect((await linkedLoops(desktop)).filter(({ status }) => status === "waiting")).toEqual([]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);

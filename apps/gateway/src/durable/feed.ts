@@ -348,7 +348,7 @@ export class DurableFeed {
     }) ?? [];
   }
 
-  /** Where a fork at this message cuts the history, and the text of that message. */
+  /** Where a fork at this message cuts the history, the text of that message and when it was complete. */
   async forkPoint(conversation: Conversation, messageId: string) {
     const id = entryId(messageId);
     if (id === undefined) return;
@@ -357,8 +357,11 @@ export class DurableFeed {
     const items = feedItems(records);
     const index = items.findIndex((item) => item.id === messageId && isFeedMessage(item));
     if (index < 0) return;
-    const { role, text } = items[index]!;
-    if (role === "user") return { at: id, text, role };
+    const item = items[index]!;
+    const { role, text } = item;
+    // The same time as `reply.at` of `replyTurn`.
+    const completedAt = answerEndedAt.get(item) ?? item.timestamp!;
+    if (role === "user") return { at: id, completedAt, text, role };
 
     const { run } = observed.live ?? {};
     if (run && !run.afterRun && run.first !== undefined && id >= run.first) {
@@ -380,7 +383,7 @@ export class DurableFeed {
         last = entry.id;
       }
     }
-    return { at: last, text, role };
+    return { at: last, completedAt, text, role };
   }
 
   /** The reply that ends at `answer`, and the messages of the person that its run answered. */
@@ -403,7 +406,7 @@ export class DurableFeed {
     if (!reply?.text) return;
     return {
       requests: items.filter((item) => item.role === "user"),
-      reply: { text: reply.text, at: answerEndedAt.get(reply) ?? reply.timestamp },
+      reply: { text: reply.text, at: answerEndedAt.get(reply) ?? reply.timestamp, message: reply.id },
     };
   }
 
@@ -452,7 +455,7 @@ export class DurableFeed {
       latest,
       lastRequest: read.find((item) => item.role === "user"),
       request,
-      finishedReply: done && { text: done.text, startedAt: done.timestamp, at: answerEndedAt.get(done) ?? done.timestamp },
+      finishedReply: done && { id: done.id, text: done.text, startedAt: done.timestamp, at: answerEndedAt.get(done) ?? done.timestamp },
       replyExcerpt: reply && (reply === latest ? excerpt : activityExcerpt(reply.text)),
     };
   }

@@ -2,9 +2,9 @@ import type { ElementNode } from "@openuidev/lang-core";
 import { createRendererRuntime, rendersSame } from "@openuidev/lang-core/runtime";
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { childElements, countParts, drawableProgram, keyedChildren, lostParts, movedPlaces } from "@mage/shared/ui-block";
+import { countParts, drawableProgram, keyedChildren, lostParts, movedPlaces } from "@mage/shared/ui-block";
 import type { Answered, AnswerValues } from "@mage/shared/types";
-import { buttonSentence } from "@mage/shared/ui-values";
+import { hasButton } from "@mage/shared/ui-page";
 import { Icon } from "../../ui/Icon";
 import { uiLibrary } from "@mage/shared/ui-catalog";
 import { ValuesContext, type Values } from "./control-state";
@@ -38,26 +38,6 @@ function DrawnElement(props: {
       }</Show>}</For>
     </Dynamic>
   </ErrorBoundary>;
-}
-
-/** Whether the block has a button that can answer, with the values that were sent. */
-function hasButton(program: string, sent: AnswerValues): boolean {
-  const runtime = createRendererRuntime({ library: uiLibrary, callbacks: () => ({ onError: () => {} }), initialState: () => sent });
-  runtime.mount();
-  runtime.render(program, false);
-  runtime.commit();
-  const root = runtime.render(program, false).tree.root;
-  runtime.unmount();
-  const button = (element: ElementNode): boolean => {
-    if (element.typeName !== "Button") return childElements(element).some(button);
-    try {
-      buttonSentence(element.props);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  return !!root && button(root);
 }
 
 type BlockProps = {

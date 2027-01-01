@@ -22,14 +22,14 @@ describe("StreamingDisplay", () => {
     const contents: string[] = [];
     const write = async (_path: string, { body }: { body: { content: string } }) => { contents.push(body.content); return { id: "one" }; };
     const display = new StreamingDisplay({ rest: { post: vi.fn(write), patch: vi.fn(write) } } as never, "channel", vi.fn(), 0);
-    for (const character of `${GARDEN_BLOCK}\n\nAfter.`) {
+    for (const character of `Before.\n\n${GARDEN_BLOCK}\n\nAfter.`) {
       display.append(character);
       await new Promise((resolve) => setTimeout(resolve, 1));
     }
     await display.finalize();
     expect(contents.join("\n")).not.toMatch(/`|~|openui|Compare/);
     expect(contents.every((content) => content.trim())).toBe(true);
-    expect(contents.at(-1)).toBe("**Raised bed**\n- Drainage: ✓ fast\n\nAfter.");
+    expect(contents.at(-1)).toBe("Before.\n\n**Raised bed**\n- Drainage: ✓ fast\n\nAfter.");
   });
 
   it("throttles edits and posts continuation chunks", async () => {

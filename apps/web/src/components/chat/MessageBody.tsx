@@ -13,6 +13,10 @@ const DrawnBlock = lazy(() => import("./drawn-block/DrawnBlock"));
 export type Drawing = {
   /** The run still writes this text. */
   live: boolean;
+  /** The controls of a block work. Without it, they show their start values and are off. */
+  controls?: boolean;
+  /** Keeps the values of the controls when the message mounts again. */
+  values?: Map<string, unknown>;
   /** Keeps each open Details when the message mounts again. */
   disclosures?: Map<string, boolean>;
   /** The place of this text among the text parts of one reply, which share `disclosures`. */
@@ -24,22 +28,23 @@ type Options = Parameters<typeof renderMarkdownCached>[1];
 type RenderText = (text: () => string) => JSX.Element;
 /** One part of a message: a Markdown block, a drawn block, or with `renderText` a run of text. */
 type Part = MarkdownBlock & { text?: string };
-type Host = { element: HTMLElement; kind: "visual" | "text"; update: (part: Part, live: boolean) => void; dispose: () => void };
+type Host = { element: HTMLElement; kind: "visual" | "text"; update: (part: Part, live: boolean, controls: boolean) => void; dispose: () => void };
 type ShownBlock = Part & { nodes: ChildNode[]; host?: Host };
 
 const hasVisualFence = (text: string) => text.includes("openui-lang");
 
-function mountVisual(visual: VisualSource, live: boolean, memory?: OpenState): Host {
+function mountVisual(visual: VisualSource, live: boolean, controls: boolean, memory?: OpenState): Host {
   const element = document.createElement("div");
   element.className = "message-visual";
-  const [state, setState] = createSignal({ visual, live });
+  const [state, setState] = createSignal({ visual, live, controls });
   // Its own Suspense, so the first load of the chunk does not blank the chat.
   const dispose = render(() => <ErrorBoundary fallback={<FallbackNote />}>
     <Suspense fallback={<DrawingNote />}>
-      <DrawnBlock source={state().visual.code} closed={state().visual.closed} live={state().live} memory={memory} />
+      <DrawnBlock source={state().visual.code} closed={state().visual.closed} live={state().live} controls={state().controls}
+        memory={memory} />
     </Suspense>
   </ErrorBoundary>, element);
-  return { element, dispose, kind: "visual", update: (part, running) => setState({ visual: part.visual!, live: running }) };
+  return { element, dispose, kind: "visual", update: (part, running, on) => setState({ visual: part.visual!, live: running, controls: on }) };
 }
 
 function mountText(text: string, renderText: RenderText): Host {
@@ -66,6 +71,7 @@ function textParts(blocks: MarkdownBlock[]): Part[] {
 function updateBlocks(element: HTMLElement, shown: ShownBlock[], next: Part[], drawing?: Drawing, renderText?: RenderText): ShownBlock[] {
   const live = !!drawing?.live;
   const disclosures = drawing?.disclosures;
+  const controls = !!drawing?.controls;
   let visuals = 0;
   let cursor = element.firstChild;
   const discard = (old: ShownBlock) => {
@@ -77,12 +83,12 @@ function updateBlocks(element: HTMLElement, shown: ShownBlock[], next: Part[], d
     cursor = old?.nodes.length ? old.nodes.at(-1)!.nextSibling : cursor;
     const kind = block.visual ? "visual" : block.text !== undefined ? "text" : undefined;
     if (kind) {
-      const memory = kind === "visual" && disclosures ? { disclosures, block: `text:${drawing?.textPart ?? 0}:visual:${visuals++}` } : undefined;
+      const memory = kind === "visual" && disclosures ? { disclosures, values: drawing?.values, block: `text:${drawing?.textPart ?? 0}:visual:${visuals++}:` } : undefined;
       if (old?.host?.kind === kind) {
-        old.host.update(block, live);
+        old.host.update(block, live, controls);
         return { ...block, nodes: old.nodes, host: old.host };
       }
-      const host = kind === "visual" ? mountVisual(block.visual!, live, memory) : mountText(block.text!, renderText!);
+      const host = kind === "visual" ? mountVisual(block.visual!, live, controls, memory) : mountText(block.text!, renderText!);
       element.insertBefore(host.element, cursor);
       if (old) discard(old);
       return { ...block, nodes: [host.element], host };
@@ -105,7 +111,7 @@ export function MessageBody(props: { text: string; class: string; options?: Opti
     let blocks: ShownBlock[] | undefined;
     let parsed: MarkdownBlock[] = [];
     onCleanup(() => blocks?.forEach((block) => block.host?.dispose()));
-    createRenderEffect(on([() => props.text, () => props.drawing?.live], ([text, live], previous) => {
+    createRenderEffect(on([() => props.text, () => props.drawing?.live, () => props.drawing?.controls], ([text, live], previous) => {
       const whole = !props.renderText && !(props.drawing && (live || hasVisualFence(text)));
       // Most messages never change. Split into blocks only when the text starts to grow, is live or holds a drawing.
       if (!blocks && whole) {

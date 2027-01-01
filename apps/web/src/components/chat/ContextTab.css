@@ -1,0 +1,57 @@
+/* Parts of the context: setup in blue, conversation in teal. Cache and cost parts in grey. */
+:root {
+  --ctx-setup-1: oklch(.38 .085 255); --ctx-setup-2: oklch(.53 .1 255); --ctx-setup-3: oklch(.665 .085 255);
+  --ctx-talk-1: oklch(.37 .07 185); --ctx-talk-2: oklch(.66 .09 185); --ctx-talk-3: oklch(.51 .085 185);
+  --ctx-read: color-mix(in oklch, var(--ink) 92%, var(--surface));
+  --ctx-write: color-mix(in oklch, var(--ink) 62%, var(--surface));
+  --ctx-output: color-mix(in oklch, var(--ink) 41%, var(--surface));
+}
+[data-theme="dark"] {
+  --ctx-setup-1: oklch(.54 .09 255); --ctx-setup-2: oklch(.68 .085 255); --ctx-setup-3: oklch(.85 .05 255);
+  --ctx-talk-1: oklch(.5 .075 185); --ctx-talk-2: oklch(.86 .055 185); --ctx-talk-3: oklch(.69 .085 185);
+}
+
+/* The switch stays in place and only the content scrolls. */
+.panel-surface-body:has(> .memory-views) { display: flex; padding: 0; overflow: hidden; }
+.memory-views { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.memory-views-scroll { flex: 1; min-height: 0; overflow: auto; padding: 20px 20px 32px; }
+
+.context-panel { container-type: inline-size; color: var(--ink); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; }
+.context-panel p { color: var(--ink-muted); text-wrap: pretty; }
+.context-scope { margin-bottom: 20px; }
+.context-scope strong { display: block; overflow: hidden; font: 600 14px/20px var(--font); text-overflow: ellipsis; white-space: nowrap; }
+.context-section + .context-section { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.context-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.context-head h3 { font: 600 13px/18px var(--font); }
+.context-head h3 span { color: var(--ink-muted); font-weight: 400; }
+.context-head > strong { flex: none; font: 600 15px/20px var(--font); }
+.context-head--main > strong { font: 600 22px/28px var(--font); letter-spacing: -.01em; }
+.context-full .context-head > strong { color: var(--warning); }
+.context-bar { display: flex; gap: 2px; height: 6px; overflow: hidden; border-radius: 3px; }
+.context-bar i { flex: 0 1 auto; min-width: 2px; background: var(--c); transition: opacity var(--dur-2) var(--ease); }
+.context-bar--main { height: 14px; border-radius: var(--r-sm); }
+.context-bar .context-free { flex: 1 1 0; min-width: 0; background: var(--line-control); }
+.context-bar .context-plain { background: var(--ink-muted); }
+.context-scale { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; margin: 6px 0 10px; }
+.context-scale b { font-weight: 600; }
+.context-scale span:last-child:not(:first-child) { color: var(--ink-muted); }
+.context-groups { display: grid; gap: 14px 28px; margin: 16px 0 12px; }
+@container (min-width: 380px) { .context-groups { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.context-group h4 { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; color: var(--ink-muted); font: 500 12px/16px var(--font); }
+.context-rows { list-style: none; margin: 0; padding: 0; }
+.context-rows li { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.context-rows li > span:last-child { margin-left: auto; white-space: nowrap; }
+.context-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+.context-hollow { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ctx-write); }
+.context-panel p.context-note { color: var(--ink-faint); font-size: 12px; line-height: 16px; }
+.context-section > .context-bar:not(.context-bar--main) + .context-rows { margin-top: 8px; }
+.context-rows:not(.context-totals) + .context-note { margin-top: 10px; }
+.context-totals { margin: 6px 0 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+.context-window { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; margin-top: 12px; padding: 9px 0 6px; border-top: 1px solid var(--line); color: var(--ink-muted); }
+.context-window code { font: 400 12px/18px var(--mono); font-variant-ligatures: none; overflow-wrap: anywhere; }
+.context-skeleton i { display: block; border-radius: var(--r-sm); background: var(--field); animation: ui-skeleton-pulse 1.4s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .context-skeleton i { animation: none; }
+  .context-bar i { transition: none; }
+}

@@ -5,7 +5,10 @@ import { Lexer } from "marked";
 import { childElements, countParts, drawableProgram, lostParts, movedPlaces } from "./ui-block.js";
 import { uiLibrary, type UiComponentName } from "./ui-catalog.js";
 import { visualSource, withoutCutFence, type VisualSource } from "./ui-fence.js";
-import { chartBars, chartLines, chartNumber, flowParts, fullRows, isRecord, keptPlaces, lineNumber, list, shown, verdict, withUnit } from "./ui-values.js";
+import {
+  boundVariable, chartBars, chartLines, chartNumber, controlOptions, controlValue, flowParts, fullRows, isRecord, keptPlaces,
+  lineNumber, list, shown, sliderRange, verdict, withUnit,
+} from "./ui-values.js";
 
 /** The two lines that the drawing shows for a block that it cannot draw in full. */
 const NOT_DRAWN = "This visual could not be drawn.";
@@ -24,6 +27,8 @@ type Write = {
   line: (value: unknown) => string;
   /** The children of a container, with an empty line between them. */
   children: () => string;
+  /** What a control shows, as the drawing corrects it. */
+  value: () => unknown;
 };
 
 const LIST_MARKS: Record<string, string> = { pro: "- ✓ ", con: "- ✗ " };
@@ -41,8 +46,32 @@ const titled = (title: string, body: string) => [title && `**${title}**`, body].
 const stack = (_: Props, write: Write) => write.children();
 const plain = (props: Props, write: Write) => write.line(props.text);
 
+/** One line for each option or item, with the preset one marked. */
+function optionLines(values: unknown, write: Write, full = false): string {
+  const preset = write.value();
+  return controlOptions(values).map((option) => {
+    const notes = [option.value === preset && "preset", full && option.recommended && "recommended"].filter(Boolean).join(", ");
+    const label = full ? `**${write.line(option.label)}**` : write.line(option.label);
+    const detail = full && option.description ? `: ${write.line(option.description)}` : "";
+    return `- ${label}${notes ? ` (${notes})` : ""}${detail}`;
+  }).join("\n");
+}
+
 const texts: Record<UiComponentName, (props: Props, write: Write, moved: boolean) => string> = {
   Stack: stack,
+  Tabs: (props, write) => optionLines(props.items, write),
+  Choice: (props, write) => optionLines(props.options, write, true),
+  Select: (props, write) => `**${write.line(props.label)}:**\n${optionLines(props.options, write)}`,
+  Toggle: (props, write) => `**${write.line(props.label)}:** ${write.value() ? "on" : "off"}`,
+  Slider: (props, write) => {
+    const { min, max } = sliderRange(props);
+    const amount = (value: unknown) => write.line(withUnit(shown(value), props.unit));
+    return `**${write.line(props.label)}:** ${amount(write.value())} (${amount(min)} to ${amount(max)})`;
+  },
+  Input: (props, write) => {
+    const value = write.value();
+    return `**${write.line(props.label)}:** ${value === null || value === "" ? "–" : write.line(value)}`;
+  },
   Grid: stack,
   Panel: (props, write) => titled(props.title ? write.line(props.title) : "", write.children()),
   Details: (props, write) => titled(props.title ? write.line(props.title) : "", write.children()),
@@ -118,15 +147,57 @@ const texts: Record<UiComponentName, (props: Props, write: Write, moved: boolean
 /** The components that have a plain text. A test compares them with the catalog. */
 export const plainTextComponents = Object.keys(texts);
 
+const CONTROLS = new Set(["Tabs", "Choice", "Select", "Toggle", "Slider", "Input"]);
+
+/** The tree for the start values, after each control corrected its value one time, as in the drawing. */
+function startValues(program: string) {
+  const runtime = createRendererRuntime({ library: uiLibrary, callbacks: () => ({ onError: () => {} }) });
+  runtime.mount();
+  const { view } = runtime.render(program, false);
+  // The store gets the start values only here.
+  runtime.commit();
+  const held = (value: unknown) => {
+    const variable = boundVariable(value);
+    return variable === undefined ? value : view.store.get(variable);
+  };
+  const corrected = new Set<string>();
+  let changed = false;
+  const correct = (element: ElementNode) => {
+    const variable = boundVariable(element.props.value);
+    const key = element.componentId ?? element.statementId ?? "";
+    if (CONTROLS.has(element.typeName) && variable !== undefined && !corrected.has(key)) {
+      try {
+        const current = view.store.get(variable);
+        const value = controlValue(element.typeName, element.props, current);
+        if (!Object.is(current, value)) {
+          corrected.add(key);
+          view.store.set(variable, value);
+          changed = true;
+        }
+      } catch {
+        // A control that cannot draw is left out later.
+      }
+    }
+    childElements(element).forEach(correct);
+  };
+  let root = runtime.render(program, false).tree.root;
+  do {
+    changed = false;
+    if (root) correct(root);
+    root = runtime.render(program, false).tree.root;
+  } while (changed);
+  const meta = runtime.getParseResult()?.meta;
+  runtime.unmount();
+  return { root, meta, held: (value: unknown) => held(value) };
+}
+
 function blockText({ code, closed }: VisualSource): string {
   // A finished reply, as the drawing reads a block that is not live.
   const block = drawableProgram(code, { live: false, closed });
   if (!block) return NOT_DRAWN;
-  const runtime = createRendererRuntime({ library: uiLibrary });
-  const root = runtime.render(block.program, false).tree.root;
+  const { root, meta, held } = startValues(block.program);
   const parts = root ? countParts(root) : 0;
   if (!root || !parts) return NOT_DRAWN;
-  const meta = runtime.getParseResult()?.meta;
   const moved = movedPlaces(meta);
   let characters = 0;
   let failed = 0;
@@ -138,7 +209,11 @@ function blockText({ code, closed }: VisualSource): string {
     return text;
   };
   const elementText = (element: ElementNode): string => {
-    const write: Write = { line, children: () => childElements(element).map(elementText).filter(Boolean).join("\n\n") };
+    const write: Write = {
+      line,
+      children: () => childElements(element).map(elementText).filter(Boolean).join("\n\n"),
+      value: () => controlValue(element.typeName, element.props, held(element.props.value)),
+    };
     try {
       return texts[element.typeName as UiComponentName](element.props, write, moved(element));
     } catch (error) {

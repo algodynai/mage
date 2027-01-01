@@ -55,6 +55,7 @@ const settings: Record<string, (reads: PageReads, gateway: GatewayName) => Queri
   "quota": (reads) => [reads.quotaQuery()],
   "users": (reads, gateway) => [reads.usersQuery(gateway)],
   "teams": (reads, gateway) => [reads.teamsQuery(gateway), reads.teamlessQuery(gateway)],
-  "agent-management": (reads, gateway) => [reads.managementModeQuery(gateway), reads.cliRuntimesQuery(gateway), reads.subagentsQuery(gateway)],
+  "agent-management": (reads, gateway) => [reads.managementModeQuery(gateway), reads.cliRuntimesQuery(gateway),
+    reads.contextAccessQuery(gateway), reads.subagentsQuery(gateway)],
 };
 export const preloadSettings = (page: string) => onIntent((reads, { location }) => settings[page]!(reads, adminGatewayFromSearch(location.search)));

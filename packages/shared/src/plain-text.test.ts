@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { livePlainText, plainText, plainTextComponents, previewText } from "./plain-text.js";
 import { uiLibrary } from "./ui-catalog.js";
 import { allComponentsMessage } from "./testing/all-components.fixture.js";
+import { controlsMessage } from "./testing/controls.fixture.js";
 
 const block = (source: string) => `\`\`\`openui-lang\n${source}\n\`\`\``;
 
@@ -83,8 +84,8 @@ describe("plainText of a broken, cut or too large block", () => {
     ["is over the depth limit", nested(21)],
     ["is over the node limit", `root = Stack([${"a,".repeat(200)}a])\na = Stack([${"b,".repeat(200)}b])\nb = Text("x")`],
     ["is over the character limit", `root = Stack([${"a,".repeat(20)}a])\na = Text("${"x".repeat(10_000)}")`],
-    ["computes a value", 'root = Text("a" + "b")'],
-    ["calls a built-in", 'root = Text(@Count([1]))'],
+    ["has a query", 'root = Text(Query("list_trays"))'],
+    ["calls a closed built-in", 'root = Text(@First(["a"]))'],
     ["has only an unknown component", 'root = Rocket("x")'],
     ["has only a Compare with a wrong value", 'root = Compare([{name: "A"}], [{point: "P", values: [5]}])'],
   ])("says that a block which %s cannot be drawn", (_, source) => {
@@ -228,5 +229,84 @@ describe("plainText of a Diagram", () => {
       .toBe("```mermaid\nsequenceDiagram\n A->>B: hi\n```");
     expect(plainText(block(`root = Diagram("stateDiagram-v2\\n ${"\\u0060".repeat(3)}")`)))
       .toBe("````mermaid\nstateDiagram-v2\n ```\n````");
+  });
+});
+
+const CONTROLS = `Here is the watering plan.
+
+- Raised beds (preset)
+- Pots
+
+- **Kale** (preset, recommended): Hardy in frost.
+- **Leek**
+
+**Label language:**
+- English
+- French
+
+**Count the rain:** on
+
+**Weekly cap:** $60 ($20 to $100)
+
+**Note:** North side first
+
+- Used: $30
+- Cap: $60
+
+Well below the cap.
+
+Beds get water at dawn.
+
+Tell me if the cap is wrong.`;
+
+describe("plain text of the controls", () => {
+  it("writes each control with its start value, and computed parts with their results", () => {
+    expect(plainText(controlsMessage)).toBe(CONTROLS);
+  });
+
+  it.each([
+    ['root = Toggle("Empty the Trash", $a)\n$a = true', "**Empty the Trash:** on"],
+    ['root = Toggle("Empty the Trash", $a)', "**Empty the Trash:** off"],
+    ['root = Input("Note", $a)', "**Note:** –"],
+    ['root = Select("Answer languages", [{value: "en", label: "English only"}], $a)\n$a = "en"', "**Answer languages:**\n- English only (preset)"],
+    ['root = Choice([{value: "a", label: "Start the worker", description: "Test widget only.", recommended: true}], $a)\n$a = "a"', "- **Start the worker** (preset, recommended): Test widget only."],
+    ['root = Tabs([{value: "a", label: "Help center covers it"}], $a)', "- Help center covers it (preset)"],
+    ['root = Stack([s, t])\n$n = 70\ns = Slider("Seats", 2, 9, $n)\nt = Text("Seats: " + $n)', "**Seats:** 9 (2 to 9)\n\nSeats: 9"],
+    ['root = Stack([t])\n$on = true\nt = Text($on ? "on" : "off")', "on"],
+  ])("writes %j", (source, expected) => {
+    expect(plainText(block(source))).toBe(expected);
+  });
+
+  const many = (count: number, item: string) => Array(count).fill(item).join(",");
+
+  it.each([
+    ["a computed option value inside a condition", 'root = Tabs(true ? [{value: $x + "!", label: "A"}] : [], $t)'],
+    ["a computed value below a plain one of the same name", 'root = Tabs([{value: "a", value: $x + "!", label: "A"}], $t)'],
+    ["a long option inside a condition, with many uses", `root = Stack([c, l])\nc = Tabs(true ? [{value: "${"v".repeat(2_200)}", label: "A"}] : [], $t)\nl = List([${many(100, "$t")}])`],
+    ["a list of numbers that becomes a text", `root = Text("got: " + [${many(9_000, "n")}])\nn = -1.7976931348623157e308`],
+  ])("says that a block with %s cannot be drawn", (_name, source) => {
+    expect(plainText(block(source))).toBe("This visual could not be drawn.");
+  });
+
+  it("keeps a function inside the values of a chart", () => {
+    expect(plainText(block('root = BarChart(["A", "B"], [@Round(1.5), big])\nbig = @Max([3, 4])'))).toBe("- A: 2\n- B: 4");
+  });
+
+  it("rejects many controls over one long list of aliases fast", () => {
+    const aliases = Array.from({ length: 400 }, (_, i) => `x${i} = x${i + 1}`).join("\n");
+    const source = `root = Stack([${many(500, "c")}])\nc = Tabs(o, $t)\no = [${many(500, "x0")}]\n${aliases}\nx400 = {value: "a", label: "A"}\n`
+      + Array.from({ length: 500 }, (_, i) => `d${i} = Tabs(o, $t)`).join("\n");
+    const started = performance.now();
+    expect(plainText(block(source))).toBe("This visual could not be drawn.");
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("leaves out a control that cannot draw, with the line", () => {
+    expect(plainText(block('root = Stack([t, s])\nt = Text("Sow")\ns = Slider("Seats", 5, 5, $n)')))
+      .toBe("Sow\n\nA part of this visual could not be drawn.");
+  });
+
+  it("says that a block with a computed start value cannot be drawn", () => {
+    expect(plainText(block('root = Text("x")\n$a = 1 + 2'))).toBe("This visual could not be drawn.");
   });
 });

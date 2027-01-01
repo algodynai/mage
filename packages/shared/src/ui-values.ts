@@ -118,3 +118,54 @@ export function flowParts(props: Record<string, unknown>, moved: boolean): { nod
   if (moved) wrong("A link of a flow is lost.");
   return { nodes, links };
 }
+
+/** The variable that a control writes, for a bound value. A control with a plain value has none. */
+export const boundVariable = (value: unknown): string | undefined =>
+  isRecord(value) && value.__reactive === "assign" ? String(value.target) : undefined;
+
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+/** The range of a Slider. A step of 0 or less counts as 1. Throws when there is no range. */
+export function sliderRange(props: Record<string, unknown>): { min: number; max: number; step: number } {
+  const { min, max, step } = props;
+  if (!finite(min) || !finite(max) || !(min < max)) throw new Error("The slider does not have a range.");
+  return { min, max, step: finite(step) && step > 0 ? step : 1 };
+}
+
+export type Option = { value: string; label: string; description: unknown; recommended: boolean };
+
+/** The options of a Choice or Select, and the items of Tabs. Throws when there is none. */
+export function controlOptions(values: unknown): Option[] {
+  const options = list(values).filter(isRecord).map((option) => ({
+    value: shown(option.value),
+    label: shown(option.label),
+    description: option.description,
+    recommended: option.recommended === true,
+  }));
+  if (!options.length) throw new Error("The control does not have an option.");
+  return options;
+}
+
+const INPUT_CHARACTERS = 2_000;
+
+/**
+ * What a control shows for a value, which is also what the other parts must use. The drawing and the plain text
+ * correct a start value with this. Throws for a control that cannot draw.
+ */
+export function controlValue(typeName: string, props: Record<string, unknown>, value: unknown): unknown {
+  if (typeName === "Toggle") return value === true;
+  if (typeName === "Slider") {
+    const { min, max } = sliderRange(props);
+    return finite(value) ? Math.min(max, Math.max(min, value)) : min;
+  }
+  if (typeName === "Tabs" || typeName === "Choice" || typeName === "Select") {
+    const options = controlOptions(typeName === "Tabs" ? props.items : props.options);
+    if (options.some((option) => option.value === value)) return value;
+    return typeName === "Tabs" ? options[0].value : null;
+  }
+  if (typeName === "Input" && props.kind === "number") {
+    const number = typeof value === "string" && value.trim() ? Number(value) : value;
+    return finite(number) ? number : "";
+  }
+  return typeof value === "string" ? value.slice(0, INPUT_CHARACTERS) : value;
+}

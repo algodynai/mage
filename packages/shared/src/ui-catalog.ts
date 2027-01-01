@@ -5,6 +5,7 @@
  * Never reorder props. Never add a required prop.
  */
 import { createLibrary, defineComponent, tagSchemaId } from "@openuidev/lang-core";
+import { reactive } from "@openuidev/lang-core/runtime";
 import { z } from "zod/v4";
 
 const text = z.string();
@@ -72,6 +73,27 @@ const components = {
     })),
   })],
   Details: ["Closed by default. For evidence that most people skip", z.object({ children, title: text })],
+  // `reactive` marks the schema object itself, so each value needs its own schema.
+  Tabs: ["Switches a value. Show other content depending on that value", z.object({
+    items: z.array(z.object({ value: text, label: text })), value: reactive(z.string()),
+  })],
+  Choice: ["Pick one from cards", z.object({
+    options: z.array(z.object({ value: text, label: text, description: text.optional(), recommended: z.boolean().optional() })),
+    value: reactive(z.string()),
+  })],
+  Select: ["Pick one from a menu", z.object({
+    label: text, options: z.array(z.object({ value: text, label: text })), value: reactive(z.string()),
+  })],
+  Toggle: ["On or off", z.object({ label: text, value: reactive(z.boolean()) })],
+  Slider: ["Number in a range", z.object({
+    label: text, min: number, max: number, value: reactive(z.number()), step: number.optional(), unit: text.optional(),
+  })],
+  Input: ["Free input. long = several lines", z.object({
+    label: text,
+    value: reactive(z.union([z.string(), z.number()])),
+    placeholder: text.optional(),
+    kind: z.enum(["text", "number", "date", "long"]).optional(),
+  })],
   LineChart: ["Trend over time, 1-4 series", z.object({
     labels: z.array(text), series: z.array(z.object({ name: text, values: z.array(number) })), unit: text.optional(),
   })],

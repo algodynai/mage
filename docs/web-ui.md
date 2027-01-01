@@ -144,9 +144,15 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 
 A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, and on the page of a job run. Rooms, user messages, subagent reports and compaction summaries keep it as a code block.
 
-The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details, LineChart, Flow and Diagram. A block uses only plain values and names. A block shows **This visual could not be drawn.** in these cases:
+The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details, LineChart, Flow and Diagram, and the controls Tabs, Choice, Select, Toggle, Slider and Input.
 
-- It uses a `$` variable, an `@` function, a query, a mutation, an action, an operator, a condition, or a field or index of a name.
+A control writes a variable such as `$trash`. A statement gives its start value, which is a plain text, number, boolean or `null`. Other parts can compute with it: `+ - * / %`, comparisons, `&& || !`, `? :`, brackets, and `@Count`, `@Sum`, `@Avg`, `@Min`, `@Max`, `@Round`, `@Abs`, `@Floor` and `@Ceil`. A computed value is a name without `$`.
+
+The controls work in a private Durable chat: Main, private threads and project chats. They are off while the block is written, during impersonation and in all other places. A new message keeps the values. A reload gives the start values again.
+
+A block shows **This visual could not be drawn.** in these cases:
+
+- It uses another `@` function, a query, a mutation, an action, a field or index of a name, a computed start value or a computed option value.
 - It is over 50 KB, over 20 components deep or over 20,000 nodes or over 200,000 characters of text, with each use of a name counted.
 - A name refers to itself or is defined twice, or an object uses the key `k`, `type`, `steps` or a key that starts with `__`.
 - The renderer does not load, or no part of the block can be drawn.
@@ -809,6 +815,12 @@ MCP Markdown file previews keep inline equations, self-contained SVG diagrams, a
 ## Open loops in the Memory panel
 
 The **Open loops** group of the Memory panel has the loops of your private memory. After them, it has the loops of this agent from rooms and team runs that you can see, each with the word **room** or **team run**. The count includes them. An open row shows the note and **Open room** or **Open runs**. The circle closes the loop after the same confirm step, for all people who see it. The panel reads these loops when it opens and when it refreshes. When this read fails, one line says so, with **Try again**.
+
+## Context tab in the Memory panel
+
+The Memory panel has the tabs **Memory** and **Context** when you have access to context details. Without access, and for an older linked gateway, the panel has no tabs. The Context tab shows the open chat, Main or a thread, from the last memory refresh to now: what fills the context up to the refresh limit, the cache hit rate and the cost at API list prices. It reads again after each finished reply. A CLI runtime agent shows replies, one plain bar and no cost. An unknown cost or cache rate shows **Unknown**. In a thread, the gauge of the **Memory** tab says **Main chat**.
+
+A superadmin chooses who sees the tab in **Admin → Agent management → Permissions → Who can see context and cost**: **Off**, **Superadmins** (default), **Admins** or **Anyone**. `contextDetails.multiUser` in `mage.json` locks the setting. The row also works for a linked gateway, and an older one shows no row.
 
 ## Job alerts in Open loops
 

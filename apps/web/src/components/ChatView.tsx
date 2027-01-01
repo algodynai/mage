@@ -41,6 +41,8 @@ import { DashboardDialogs } from "./chat/DashboardDialogs";
 import { artifactChatHref } from "./chat/artifactChatHref";
 import { createArtifactList } from "./chat/artifactList";
 import { MemoryPanel, memoryFraction } from "./chat/MemoryPanel";
+import { MemoryPanelViews, type MemoryView } from "./chat/MemoryPanelViews";
+import { ContextTab } from "./chat/ContextTab";
 import { CloseThreadButton } from "./chat/CloseThreadButton";
 import { DurableThreadTabs, HeaderThreadsMenu, createDurableThreads } from "./chat/DurableThreadTabs";
 import { createDraftRequest } from "./sidebar/new-thread";
@@ -508,6 +510,12 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       files={{ query: artifactQuery(), setQuery: setArtifactQuery, list: artifactList, onOpen: openCapturedArtifact, onShowInChat: showArtifactInChat }}
       dashboards={dashboards} onOpenDashboard={openDashboard} />,
   };
+  const [memoryView, setMemoryView] = createSignal<MemoryView>("memory");
+  /** Changes after each finished reply of the open chat, so that the Context tab reads again. */
+  const [finishedReplies, setFinishedReplies] = createSignal(0);
+  /** The title of the thread or draft that is open. Main has none. */
+  const threadTitle = () => threads.draftActive() ? "New thread"
+    : threadId() ? threads.items().find((thread) => thread.id === threadId())?.title ?? "Thread" : undefined;
   const memoryPanel: PanelDefinition = {
     id: "memory",
     label: "Memory",
@@ -515,10 +523,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     icon: memoryRing,
     detail: () => memoryUse() >= 0.7 ? "Getting full" : undefined,
     onOpen: () => void refreshMemory(),
-    content: () => <MemoryPanel agentName={agent()?.name ?? "the agent"}
-      data={memory()?.data} fetchedAt={memory()?.fetchedAt} loading={memoryRead.loading} error={memory()?.error}
-      loopsOf={agent() && { id: params.agentId, gateway: agent()!.gateway }}
-      retry={() => void refreshMemory()} jump={jumpToMemoryRef} openThread={(id) => void threads.open(id)} dropTopic={dropTopic} />,
+    content: () => <MemoryPanelViews access={!!memory()?.data?.contextDetails} view={memoryView()} onViewChange={setMemoryView}
+      memory={() => <MemoryPanel agentName={agent()?.name ?? "the agent"}
+        mainChat={!!memory()?.data?.contextDetails && !!threadTitle()}
+        data={memory()?.data} fetchedAt={memory()?.fetchedAt} loading={memoryRead.loading} error={memory()?.error}
+        loopsOf={agent() && { id: params.agentId, gateway: agent()!.gateway }}
+        retry={() => void refreshMemory()} jump={jumpToMemoryRef} openThread={(id) => void threads.open(id)} dropTopic={dropTopic} />}
+      context={() => <ContextTab agentId={params.agentId} agentName={agentName()} thread={threadId()}
+        title={threadTitle() ?? "Main chat"} draft={threads.draftActive()} revision={finishedReplies()}
+        onForbidden={() => void refreshMemory()} />} />,
   };
   const conversations = createMemo(on(() => shell() ? params.agentId : undefined,
     (agentId) => agentId ? createAgentConversations(agentId) : undefined));
@@ -1119,6 +1132,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     onDurableEvent: (type, id) => {
       if (!shell()) return;
       if (type === "history_updated") {
+        // Without an ID, as after a reconnect, the open chat can also have a new reply.
+        if (!id || id === (threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID)) setFinishedReplies((count) => count + 1);
         threads.refresh();
         if (id === DURABLE_MAIN_SESSION_ID) {
           window.dispatchEvent(new CustomEvent("durable-history-updated", { detail: params.agentId }));
@@ -2326,7 +2341,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
             </Show>
           }>
             {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
-              tailFirst drawBlocks scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
+              tailFirst drawBlocks controls={!impersonationStatus()?.active} scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} agentRuns={showsConversations() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               head={replyHead()} workers={!!itemPage()}
               showUserActions={shell()} onStartThread={shell() && !threadId() && !impersonationStatus()?.active ? threads.start : undefined}

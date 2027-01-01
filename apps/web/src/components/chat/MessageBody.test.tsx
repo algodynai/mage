@@ -6,17 +6,18 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MessageBody } from "./MessageBody";
 import { plainText } from "@mage/shared/plain-text";
 import { allComponentsMessage } from "../../../../../packages/shared/src/testing/all-components.fixture";
+import { controlsMessage } from "../../../../../packages/shared/src/testing/controls.fixture";
 
 let dispose: (() => void) | undefined;
 afterEach(() => { dispose?.(); document.body.replaceChildren(); });
 
 const fence = (source: string) => "```openui-lang\n" + source + "\n```";
 
-function mount(initial: string, live = false) {
+function mount(initial: string, live = false, controls = true) {
   const [text, setText] = createSignal(initial);
   const [running, setRunning] = createSignal(live);
   dispose = render(() => <MessageBody class="answer" text={text()} options={{ copyCode: true }}
-    drawing={{ live: running() }} />, document.body);
+    drawing={{ live: running(), controls }} />, document.body);
   return { element: document.querySelector<HTMLElement>(".answer")!, setText, setRunning };
 }
 
@@ -97,20 +98,28 @@ it.each([
   ["names that refer to each other", "root = Stack([a])\na = Stack([b])\nb = Stack([a])"],
   ["a name that the root does not use and that refers to itself", `${draws}\nx = [x]`],
   ["brackets too deep to check", `root = Stack(${"[".repeat(30_000)}`],
-  ["a $ variable", `$shade = "red"\n${draws}`],
-  ["a read of a $ variable", 'root = Stack([Heading($shade)])'],
-  ["an @ function", 'root = Stack([Stat("Trays", @Round(1.5))])'],
   ["a query", `${draws}\nrows = Query("list_trays", {}, [])`],
   ["a mutation", `${draws}\nsave = Mutation("save_tray", {})`],
   ["a tool call in a prop", 'root = Stack([Stat("Trays", Query("list_trays"))])'],
   ["an action", 'root = Stack([Heading("Order"), Action([@ToAssistant("go")])])'],
   ["a plain action", `${draws}\nbuy = Action([])`],
-  ["an operator", 'root = Stack([Stat("Trays", 1 + 2)])'],
-  ["a comparison", 'root = Stack([Stat("Trays", 1 > 2)])'],
-  ["a minus before a name", `${draws}\nx = -h`],
-  ["a condition", 'root = Stack([Stat("Trays", true ? 1 : 2)])'],
   ["a field of a name", `${draws}\nx = h.text`],
   ["an index of a name", `${draws}\nx = h[0]`],
+  ['@Each', `${draws}\nx = @Each([1], "v", v)`],
+  ['@Sort', `${draws}\nx = @Sort([2, 1])`],
+  ['@Filter', `${draws}\nx = @Filter([1], "v", "==", 1)`],
+  ['@First', `${draws}\nx = @First([1])`],
+  ['@Last', `${draws}\nx = @Last([1])`],
+  ['@ToAssistant', `${draws}\nx = @ToAssistant("go")`],
+  ['@Set', `${draws}\nx = @Set($a, 1)`],
+  ['@Reset', `${draws}\nx = @Reset($a)`],
+  ['@OpenUrl', `${draws}\nx = @OpenUrl("https://example.com")`],
+  ['@Run', `${draws}\nx = @Run(save)`],
+  ['@Sprout', `${draws}\nx = @Sprout(1)`],
+  ["a computed start value", `$a = true\n$b = $a ? 54 : 0\n${draws}`],
+  ["a start value that is a list", `$a = [1]\n${draws}`],
+  ["a computed option value", 'root = Stack([Choice([{value: "a" + "b", label: "A"}], $pick)])'],
+  ["a computed tab value through a name", `root = Stack([Tabs(items, $t)])\nitems = [{value: v, label: "A"}]\nv = $t`],
 ])("shows the fallback, sends nothing and still reacts for %s", async (_name, source) => {
   const request = vi.fn();
   vi.stubGlobal("fetch", request);
@@ -838,4 +847,317 @@ it("keeps a very small value in the text for screen readers", async () => {
   const { element } = mount(around('root = LineChart(["a", "b"], [{name: "N", values: [0.001, 0.025]}])'));
   await waitFor(() => expect(items(element)).toEqual(["N: a 0.001, b 0.025"]));
   expect(axis(element)).toEqual(["0.025", "0.0125", "0"]);
+});
+
+it("draws computed values with the same result as their source", async () => {
+  const text = (name: string, source: string) => `${name} = Text("${name}: " + ${source})`;
+  const { element } = mount(around([
+    "root = Stack([a, b, c, d, e, f, g])", "$n = -2", "$on = true", 'say = "a \\"quote\\""',
+    text("a", "(1 + 2 * 3)"), text("b", "((1 + 2) * 3 - 10 % 4)"), text("c", "(-$n + 5 - -1)"),
+    text("d", '($on ? $n > 0 ? "high" : "low" : "off")'), text("e", "say"),
+    text("f", '(!$on || $n <= -2 && 4 / 2 != 3 ? "yes" : "no")'),
+    text("g", "@Round(@Sum([1.25, 2]) + @Avg([2, 4]) + @Min([1, 2]) + @Max([1, 2]) + @Count([1, 2]) + @Abs(-1) + @Floor(1.5) + @Ceil(1.5), 1)"),
+  ].join("\n")));
+  await waitFor(() => getByText(element, "a: 7"));
+  for (const line of ["b: 7", "c: 8", "d: low", 'e: a "quote"', "f: yes", "g: 15.3"]) getByText(element, line);
+});
+
+it.each([
+  ["a text that doubles itself through names", `root = Text(a20)\na0 = "0123456789"\n${Array.from({ length: 20 }, (_, i) => `a${i + 1} = a${i} + a${i}`).join("\n")}`],
+  ["a text that grows through an Input variable", `root = Stack([i, l])\ni = Input("Note", $note)\nl = List([${Array(101).fill("$note").join(",")}])`],
+  ["a condition with a large hidden side", `root = Text(true ? "x" : big)\nbig = t + t\nt = "${"y".repeat(20_000)}" + u\nu = "${"z".repeat(5_000)}" + v + v + v\nv = "${"w".repeat(6_000)}" + w + w + w\nw = "${"q".repeat(3_000)}"`],
+  ["a long option inside a condition, with many uses", `root = Stack([c, l])\nc = Tabs(true ? [{value: "${"v".repeat(2_200)}", label: "A"}] : [], $t)\nl = List([${Array(100).fill("$t").join(",")}])`],
+  ["a list of numbers that becomes a text", `root = Text("got: " + [${Array(9_000).fill("n").join(",")}])\nn = -1.7976931348623157e308`],
+  ["a long text behind many conditions", `root = Stack([${Array(900).fill("c").join(",")}])\nc = true ? t : null\nt = Text("${"y".repeat(36_000)}")`],
+])("shows the fallback for %s, and still reacts", async (_name, source) => {
+  for (const live of [true, false]) {
+    const { element, setText } = mount(around(source), live);
+    await waitFor(() => getByText(element, FALLBACK));
+    setText("A later reply.");
+    expect(element.textContent).toBe("A later reply.\n");
+    dispose?.();
+    document.body.replaceChildren();
+  }
+});
+
+/** A control beside a text, a chart number and a part that the condition shows, which all read its value. */
+const page = (control: string, start: string, text: string, number: string, condition: string) => around([
+  "root = Stack([c, t, b, p])", start, `c = ${control}`, `t = Text("Now " + ${text})`,
+  `b = BarChart(["Kale"], [${number}])`, `p = ${condition} ? Text("Shown part") : null`,
+].join("\n"));
+
+it("changes a text, a chart number and a part with a Toggle, which keeps its node and the focus", async () => {
+  const { element } = mount(page('Toggle(on ? "Trash on" : "Trash off", $on)\non = $on', "$on = true", '($on ? "yes" : "no")', "$on ? 54 : 3", "$on"));
+  const toggle = await waitFor(() => getByRole<HTMLInputElement>(element, "checkbox", { name: "Trash on" }));
+  expect(toggle.checked).toBe(true);
+  getByText(element, "Now yes");
+  getByText(element, "54");
+  getByText(element, "Shown part");
+  toggle.focus();
+  toggle.click();
+  getByText(element, "Now no");
+  getByText(element, "3");
+  expect(queryByText(element, "Shown part")).toBeNull();
+  expect(queryByText(element, PARTIAL)).toBeNull();
+  expect(getByRole(element, "checkbox", { name: "Trash off" })).toBe(toggle);
+  expect(document.activeElement).toBe(toggle);
+  toggle.click();
+  getByText(element, "Shown part");
+});
+
+const slide = (input: HTMLInputElement, value: string) => {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+it("changes a text, a chart number and a part with a Slider, which gives its value with the unit", async () => {
+  const { element } = mount(page('Slider("Cap", 20, 100, $cap, 10, "$")', "$cap = 60", "$cap", "$cap", "$cap > 60"));
+  const slider = await waitFor(() => getByRole<HTMLInputElement>(element, "slider", { name: "Cap" }));
+  expect(slider.value).toBe("60");
+  expect(slider.getAttribute("aria-valuetext")).toBe("$60");
+  expect(queryByText(element, "Shown part")).toBeNull();
+  slider.focus();
+  slide(slider, "80");
+  getByText(element, "Now 80");
+  getByText(element, "80");
+  getByText(element, "Shown part");
+  expect(slider.getAttribute("aria-valuetext")).toBe("$80");
+  expect(document.activeElement).toBe(slider);
+});
+
+it.each([
+  ["no start value", "", "2"],
+  ["a start value under the range", "$n = -7", "2"],
+  ["a start value over the range", "$n = 70", "9"],
+])("gives a Slider with %s the end of its range, for itself and for a text", async (_name, start, expected) => {
+  const { element } = mount(around(`root = Stack([s, t])\n${start}\ns = Slider("Seats", 2, 9, $n)\nt = Text("Seats: " + $n)`));
+  await waitFor(() => getByText(element, `Seats: ${expected}`));
+  expect(getByRole<HTMLInputElement>(element, "slider", { name: "Seats" }).value).toBe(expected);
+});
+
+it("moves a Slider from 5 to 4 when its maximum changes to 4", async () => {
+  const { element } = mount(around('root = Stack([c, s, t])\n$small = false\n$n = 5\nc = Toggle("Small", $small)\ns = Slider("Seats", 1, $small ? 4 : 5, $n)\nt = Text("Seats: " + $n)'));
+  (await waitFor(() => getByRole(element, "checkbox", { name: "Small" }))).click();
+  getByText(element, "Seats: 4");
+  expect(getByRole<HTMLInputElement>(element, "slider", { name: "Seats" }).value).toBe("4");
+});
+
+it.each([
+  'Slider("Seats", $n == 0 ? 1 : -1, $n == 0 ? 2 : 0, $n)',
+  'Stack([$n == 0 ? Slider("Low", 1, 2, $n) : null, $n == 1 ? Slider("High", -1, 0, $n) : null])',
+])("does not freeze when a range or a place depends on the value: %s", async (control) => {
+  const { element, setText } = mount(around(`root = Stack([s])\n$n = 0\ns = ${control}`));
+  await waitFor(() => expect(getAllByRole(element, "slider").length).toBe(1));
+  setText("A later reply.");
+  expect(element.textContent).toBe("A later reply.\n");
+});
+
+it("leaves out a Slider without a range, with one line below the block", async () => {
+  const { element } = mount(around('root = Stack([h, s])\nh = Heading("Seed order")\ns = Slider("Seats", 5, 5, $n)'));
+  await waitFor(() => getByText(element, PARTIAL));
+  expect(queryByRole(element, "slider")).toBeNull();
+});
+
+const opts = '[{value: "a", label: "First"}, {value: "b", label: "Second", description: "Slow", recommended: true}]';
+const picked = (name: string, value: string) => page(name, `$v = "${value}"`, "$v", '$v == "b" ? 7 : 4', '$v == "b"');
+const both = async (element: HTMLElement) => {
+  getByText(element, "Now b");
+  getByText(element, "7");
+  getByText(element, "Shown part");
+};
+
+it("changes a text, a chart number and a part with Tabs, which keep the button and the focus", async () => {
+  const { element } = mount(picked(`Tabs(${opts}, $v)`, "a"));
+  const second = await waitFor(() => getByRole(element, "button", { name: "Second" }));
+  expect(getByRole(element, "button", { name: "First" }).getAttribute("aria-pressed")).toBe("true");
+  second.focus();
+  second.click();
+  await both(element);
+  expect(second.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(second);
+});
+
+it("changes a text, a chart number and a part with a Choice", async () => {
+  const { element } = mount(picked(`Choice(${opts}, $v)`, "a"));
+  const second = await waitFor(() => getByRole<HTMLInputElement>(element, "radio", { name: /Second/ }));
+  getByText(element, "Recommended");
+  getByText(element, "Slow");
+  second.focus();
+  second.click();
+  await both(element);
+  expect(second.checked).toBe(true);
+  expect(document.activeElement).toBe(second);
+});
+
+it("changes a text, a chart number and a part with a Select", async () => {
+  const { element } = mount(picked(`Select("Pick", ${opts}, $v)`, "a"));
+  const select = await waitFor(() => getByRole<HTMLSelectElement>(element, "combobox", { name: "Pick" }));
+  expect(select.value).toBe("a");
+  select.value = "b";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await both(element);
+});
+
+it("changes a text, a chart number and a part with an Input", async () => {
+  const { element } = mount(picked('Input("Code", $v)', "a"));
+  const input = await waitFor(() => getByRole<HTMLInputElement>(element, "textbox", { name: "Code" }));
+  expect(input.value).toBe("a");
+  expect(input.maxLength).toBe(2000);
+  input.focus();
+  slide(input, "b");
+  await both(element);
+  expect(document.activeElement).toBe(input);
+});
+
+it("gives a number from a number Input, and an empty text without a number", async () => {
+  const { element } = mount(around('root = Stack([i, t])\n$n = "abc"\ni = Input("Seats", $n, "", "number")\nt = Text("Sum: " + ($n + 5) + " [" + $n + "]")'));
+  const input = await waitFor(() => getByRole<HTMLInputElement>(element, "spinbutton", { name: "Seats" }));
+  getByText(element, "Sum: 5 []");
+  slide(input, "12");
+  getByText(element, "Sum: 17 [12]");
+  slide(input, "");
+  getByText(element, "Sum: 5 []");
+});
+
+it("gives Tabs the first item for a value that is not in the items", async () => {
+  const { element } = mount(picked(`Tabs(${opts}, $v)`, "z"));
+  await waitFor(() => getByText(element, "Now a"));
+  expect(getByRole(element, "button", { name: "First" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+it("selects nothing in a Choice for a value that is not in the options", async () => {
+  const { element } = mount(around(`root = Stack([c, t])\n$v = "z"\nc = Choice(${opts}, $v)\nt = Text($v == null ? "Nothing" : "Value " + $v)`));
+  await waitFor(() => getByText(element, "Nothing"));
+  expect(getAllByRole<HTMLInputElement>(element, "radio").filter((radio) => radio.checked)).toEqual([]);
+});
+
+it("shows the empty entry of a Select for a value that is not in the options", async () => {
+  const { element } = mount(around(`root = Stack([s, t])\n$v = "z"\ns = Select("Pick", ${opts}, $v)\nt = Text($v == null ? "Nothing" : "Value " + $v)`));
+  await waitFor(() => getByText(element, "Nothing"));
+  const select = getByRole<HTMLSelectElement>(element, "combobox", { name: "Pick" });
+  expect(select.selectedOptions[0].textContent).toBe("Choose…");
+});
+
+it("shows the same value in two controls with one variable", async () => {
+  const { element } = mount(around(`root = Stack([c, s])\n$v = "a"\nc = Choice(${opts}, $v)\ns = Select("Pick", ${opts}, $v)`));
+  (await waitFor(() => getByRole(element, "radio", { name: /Second/ }))).click();
+  expect(getByRole<HTMLSelectElement>(element, "combobox", { name: "Pick" }).value).toBe("b");
+});
+
+it("turns a control with a plain value off, and counts a Toggle without a value as off", async () => {
+  const { element } = mount(around('root = Stack([a, b, t])\na = Toggle("Plain", true)\nb = Toggle("Empty", $e)\nt = Text($e == false ? "is off" : "no value")'));
+  const plain = await waitFor(() => getByRole<HTMLInputElement>(element, "checkbox", { name: "Plain" }));
+  expect([plain.checked, plain.disabled]).toEqual([true, true]);
+  getByText(element, "is off");
+});
+
+it.each([["Tabs([], $v)"], ["Choice([], $v)"], ['Select("Pick", [], $v)']])("leaves out %s, which has no option", async (control) => {
+  const { element } = mount(around(`root = Stack([h, c])\nh = Heading("Seed order")\nc = ${control}`));
+  await waitFor(() => getByText(element, PARTIAL));
+});
+
+it("shows markup in a label, an option and an Input as text, also from a computed text", async () => {
+  const h = "<img src=x onerror=alert(1)>";
+  const { element } = mount(around(`root = Stack([c, s, i, g])\n$v = "${h}"\nc = Choice([{value: "a", label: "${h}", description: $v}], $p)\ns = Select($v + "!", [{value: "a", label: "x ${h}"}], $q)\ni = Input("Note", $v)\ng = Toggle($v, $on)`));
+  await waitFor(() => getByRole(element, "textbox", { name: "Note" }));
+  expect(element.querySelector("img")).toBeNull();
+  expect(getByRole<HTMLInputElement>(element, "textbox", { name: "Note" }).value).toBe(h);
+  getByRole(element, "checkbox", { name: h });
+});
+
+const controlsSource = [
+  "root = Stack([h, tabs, choice, pick, flag, cap, note, sum, part])", 'h = Heading("Seed order")', "$view = \"a\"", "$on = true",
+  "$cap = 60", '$note = "x"', `tabs = Tabs(${opts}, $view)`, `choice = Choice(${opts}, $view)`,
+  `pick = Select("Pick", ${opts}, $view)`, 'flag = Toggle("Flag", $on)', 'cap = Slider("Cap", 20, 100, $cap, 10, "$")',
+  'note = Input("Note", $note, "Type")', "free = $on ? @Round($cap / 3, 1) : -1", 'sum = Text("Free: " + free)',
+  'part = $on && !($cap <= 20) ? Text("Part " + $note) : null',
+].join("\n");
+
+it("never shows source or a fallback while a page with controls is written, and keeps each control off", async () => {
+  const text = `The plan.\n\n${fence(controlsSource)}\n\nDone.`;
+  const { element, setText, setRunning } = mount("", true);
+  for (let end = 1; end <= text.length; end++) {
+    setText(text.slice(0, end));
+    await Promise.resolve();
+    expect(element.textContent, text.slice(0, end)).not.toMatch(/openui|root|Stack\(|\$view|\$on|\$cap =|@Rou|could not be drawn/);
+    const on = element.querySelectorAll(".drawn-block :is(input, select, textarea, button):not(:disabled)");
+    expect(on.length, text.slice(0, end)).toBe(0);
+  }
+  await waitFor(() => getByText(element, "Free: 20"));
+  getByText(element, "Part x");
+  setRunning(false);
+  await waitFor(() => expect(getByRole<HTMLInputElement>(element, "checkbox", { name: "Flag" }).disabled).toBe(false));
+  expect(getByRole<HTMLInputElement>(element, "slider", { name: "Cap" }).disabled).toBe(false);
+  expect(queryByText(element, PARTIAL)).toBeNull();
+});
+
+it("shows the start values in the first frame", async () => {
+  const { element } = mount("", true);
+  dispose?.();
+  document.body.replaceChildren();
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    const line = [...document.querySelectorAll(".drawn-block p")].map((node) => node.textContent).join();
+    if (line) seen.push(line);
+  });
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  const next = mount(around('root = Stack([t])\n$on = true\nt = Text($on ? "on" : "off")'));
+  await waitFor(() => getByText(next.element, "on"));
+  observer.disconnect();
+  expect(new Set(seen)).toEqual(new Set(["on"]));
+  expect(element.isConnected).toBe(false);
+});
+
+it("draws the stored message with the six controls", async () => {
+  const { element } = mount(controlsMessage);
+  await waitFor(() => getByText(element, "Well below the cap."));
+  expect(getAllByRole(element, "button").map((tab) => [tab.textContent, tab.getAttribute("aria-pressed")]))
+    .toEqual([["Raised beds", "true"], ["Pots", "false"]]);
+  expect(getByRole<HTMLInputElement>(element, "radio", { name: /Kale/ }).checked).toBe(true);
+  getByText(element, "Hardy in frost.");
+  expect(getByRole<HTMLSelectElement>(element, "combobox", { name: "Label language" }).value).toBe("");
+  expect(getByRole<HTMLInputElement>(element, "checkbox", { name: "Count the rain" }).checked).toBe(true);
+  expect(getByRole<HTMLInputElement>(element, "slider", { name: "Weekly cap" }).value).toBe("60");
+  expect(getByRole<HTMLInputElement>(element, "textbox", { name: "Note" }).value).toBe("North side first");
+  getByText(element, "$30");
+  getByText(element, "Beds get water at dawn.");
+  getByText(element, "Tell me if the cap is wrong.");
+  expect(queryByText(element, PARTIAL)).toBeNull();
+});
+
+it("does not correct a value again when the message mounts again", async () => {
+  const values = new Map<string, unknown>();
+  const source = fence('root = Stack([s, t])\n$n = 0\ns = Slider("Seats", $n == 0 ? 1 : -1, $n == 0 ? 2 : 0, $n)\nt = Text("N: " + $n)');
+  for (let mounted = 0; mounted < 3; mounted++) {
+    dispose = render(() => <MessageBody class="answer" text={source} drawing={{ live: false, controls: true, values, disclosures: new Map() }} />, document.body);
+    await waitFor(() => getByText(document.body, "N: 1"));
+    dispose();
+    document.body.replaceChildren();
+  }
+});
+
+it("stays quick with a control that has many entries", async () => {
+  const { element } = mount(around(`root = Tabs([${Array(6_600).fill("a").join(",")},b], $v)\na = {value: "a", label: "A"}\nb = {value: "b", label: "Last"}`));
+  const last = await waitFor(() => getByText(element, "Last"), { timeout: 20_000 });
+  const started = performance.now();
+  last.click();
+  expect(performance.now() - started).toBeLessThan(500);
+  expect(last.getAttribute("aria-pressed")).toBe("true");
+}, 30_000);
+
+it("draws a LineChart, a Flow and a Diagram again when a control changes their values", async () => {
+  const { element } = mount(around([
+    "root = Stack([c, l, f, d])", "$big = false", 'c = Toggle("Big", $big)',
+    'l = LineChart(["Mon"], [{name: "Kale", values: [$big ? 18 : 9]}])',
+    'f = Flow([{id: "a", label: $big ? "Large shed" : "Small shed"}], [])',
+    'd = Diagram($big ? "stateDiagram-v2\\n [*] --> Closed" : "stateDiagram-v2\\n [*] --> Open")',
+  ].join("\n")));
+  await waitFor(() => expect(drawing(element)?.querySelector("svg")?.textContent).toContain("Open"), { timeout: 5_000 });
+  getByText(element, "Kale: Mon 9");
+  expect(parts(element)).toEqual(["Small shed"]);
+  getByRole<HTMLInputElement>(element, "checkbox", { name: "Big" }).click();
+  await waitFor(() => expect(drawing(element)?.querySelector("svg")?.textContent).toContain("Closed"), { timeout: 5_000 });
+  getByText(element, "Kale: Mon 18");
+  expect(parts(element)).toEqual(["Large shed"]);
+  expect(queryByText(element, PARTIAL)).toBeNull();
 });

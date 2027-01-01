@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { getByRole, queryByRole, queryByText, waitFor } from "@testing-library/dom";
+import { getByRole, queryByRole, queryByText, waitFor, fireEvent, getByText } from "@testing-library/dom";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it } from "vitest";
@@ -14,9 +14,9 @@ afterEach(() => { dispose?.(); document.body.replaceChildren(); });
 const reply = "Before.\n\n```openui-lang\nroot = Heading(\"Seed order\")\n```\n\nAfter.";
 const at = Date.UTC(2026, 9, 1, 10, 0);
 
-function mount(mode: HistoryViewMode, history: "stored" | "live") {
+function mount(mode: HistoryViewMode, history: "stored" | "live", message?: SimpleViewMessage) {
   const [text, setText] = createSignal(history === "live" ? "```openui-lang\nroot = Stack([h])\n" : "");
-  const simple: SimpleViewMessage[] = history === "stored" ? [{ id: "a", role: "assistant", content: reply, timestamp: at }] : [];
+  const simple: SimpleViewMessage[] = message ? [message] : history === "stored" ? [{ id: "a", role: "assistant", content: reply, timestamp: at }] : [];
   const full: FullHistoryMessage[] = history === "stored"
     ? [{ role: "assistant", content: [{ type: "text", text: reply }], timestamp: at }] : [];
   const session: ChatTranscriptSession = {
@@ -59,4 +59,14 @@ it.each(["simple", "full"] as const)("draws the block of a live reply in the %s 
   await waitFor(() => getByRole(document.body, "heading", { name: "Seed order" }));
   expect(document.body.textContent).not.toMatch(/root|`/);
   expect(queryByRole(document.body, "button", { name: "Copy code" })).toBeNull();
+});
+
+it("draws the controls of a stored reply off", async () => {
+  const content = '```openui-lang\nroot = Stack([c, d])\n$on = true\nc = Toggle("Trash", $on)\nd = Details([why], "Why")\nwhy = Text("Frost.")\n```';
+  const message: SimpleViewMessage = { id: "a", role: "assistant", content, timestamp: at };
+  mount("simple", "stored", message);
+  const toggle = await waitFor(() => getByRole<HTMLInputElement>(document.body, "checkbox", { name: "Trash" }));
+  expect([toggle.checked, toggle.disabled]).toEqual([true, true]);
+  fireEvent.click(getByText(document.body, "Why"));
+  await waitFor(() => expect(document.querySelector("details")!.open).toBe(true));
 });

@@ -286,6 +286,7 @@
     "apps/gateway/src/server/durable-legacy-viewer.test.ts": 4872,
     "apps/gateway/src/server/durable-memory.test.ts": 23315,
     "apps/gateway/src/server/durable-mode.test.ts": 5717,
+    "apps/gateway/src/server/durable-project-triggers.test.ts": 57000,
     "apps/gateway/src/server/durable-queue-mode.test.ts": 8651,
     "apps/gateway/src/server/durable-rollback-read.test.ts": 4763,
     "apps/gateway/src/server/durable-runtime-renewal.test.ts": 13136,

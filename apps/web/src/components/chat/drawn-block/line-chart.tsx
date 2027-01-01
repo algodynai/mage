@@ -17,9 +17,17 @@ const place = (index: number, count: number) => count < 2 ? .5 : index / (count 
 /** The labels that fit below the chart without one on another: each one, else each second one, and so on. */
 function fitting(widths: number[], width: number): { index: number; left: number }[] {
   for (let step = 1; ; step++) {
-    const picked = widths.map((size, index) => ({ index, size, left: Math.max(-OVERHANG, Math.min(place(index, widths.length) * width - size / 2, width + OVERHANG - size)) }))
-      .filter(({ index }) => index % step === 0);
-    if (step >= widths.length || picked.every(({ left }, at) => !at || left >= picked[at - 1].left + picked[at - 1].size + SPACE)) return picked;
+    const picked: { index: number; left: number }[] = [];
+    let end = -Infinity;
+    let index = 0;
+    // A step stops at its first two labels that touch, so that many labels stay quick.
+    for (; index < widths.length; index += step) {
+      const left = Math.max(-OVERHANG, Math.min(place(index, widths.length) * width - widths[index] / 2, width + OVERHANG - widths[index]));
+      if (left < end) break;
+      picked.push({ index, left });
+      end = left + widths[index] + SPACE;
+    }
+    if (index >= widths.length) return picked;
   }
 }
 
@@ -68,13 +76,14 @@ export function LineChart(component: DrawnProps) {
   const y = (value: number) => ((scale().high - value) / (scale().high - scale().low)) * 100;
   const x = (index: number) => Math.round(place(index, labels().length) * 10_000) / 100;
   const amount = (value: number) => withUnit(lineNumber(value), component.props.unit);
-  /** The top of each name at a line end, by its line. A name moves down when it would cover another one. */
+  /** The top of each name at a line end, by its line. A name moves down when it would cover another one, and up when it would leave the plot. */
   const ends = createMemo(() => {
     const placed = lines().map((line, index) => {
       const last = line.values.slice(0, labels().length).findLast((value) => value !== null);
       return { index, top: (y(last ?? scale().low) / 100) * HEIGHT };
     }).sort((a, b) => a.top - b.top);
     placed.forEach((name, at) => { if (at) name.top = Math.max(name.top, placed[at - 1].top + NAME_HEIGHT); });
+    placed.forEach((name, at) => { name.top = Math.min(name.top, HEIGHT - (placed.length - 1 - at) * NAME_HEIGHT); });
     return new Map(placed.map((name) => [name.index, name.top]));
   });
   const unit = () => component.props.unit ? ` (${shown(component.props.unit)})` : "";

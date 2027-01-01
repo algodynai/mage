@@ -675,6 +675,14 @@ it("grows a LineChart while it is written, and shows the values that are there",
   await waitFor(() => expect(items(element)).toEqual(["N: a 4, b 2"]));
 });
 
+it("keeps the names of the lines inside the chart when all lines end at the bottom", async () => {
+  const series = ["A", "B", "C", "D"].map((name) => `{name: "${name}", values: [5, 0]}`).join();
+  const { element } = mount(around(`root = LineChart(["a", "b"], [${series}])`));
+  await waitFor(() => getByText(element, "A: a 5, b 0"));
+  expect([...element.querySelectorAll<HTMLElement>(".g-ends .g-name")].map((name) => name.style.marginTop))
+    .toEqual(["132px", "148px", "164px", "180px"]);
+});
+
 const route = 'Flow([{id: "w", label: "Test widget", detail: "Customer writes here"}, {id: "z", label: "Zendesk", main: true}], [{from: "w", to: "z", label: "message"}, {from: "z", to: "w", back: true}])';
 const parts = (element: HTMLElement) => [...element.querySelectorAll(".g-node")].map((node) => node.textContent);
 
@@ -720,6 +728,7 @@ const badFlows: [string, string][] = [
   ["a link to a part that does not exist", 'Flow([{id: "a", label: "A"}], [{from: "a", to: "b"}])'],
   ["a link that is null", 'Flow([{id: "a", label: "A"}], [null])'],
   ["a link that the parser leaves out", 'Flow([{id: "a", label: "A"}], [{from: "a"}])'],
+  ["a link without a start", 'Flow([{id: "a", label: "A"}], [{to: "a"}])'],
   ["a label over 200 characters", `Flow([{id: "a", label: "${"x".repeat(201)}"}], [])`],
   ["a detail over 200 characters", `Flow([{id: "a", label: "A", detail: "${"x".repeat(201)}"}], [])`],
   ["a link label over 200 characters", `Flow([{id: "a", label: "A"}], [{from: "a", to: "a", label: "${"x".repeat(201)}"}])`],

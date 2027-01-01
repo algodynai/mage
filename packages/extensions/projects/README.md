@@ -143,6 +143,10 @@ Each active project is one row in the sidebar, with the type "Project". A click 
 
 A project with a question that waits keeps the dot until the question has its answer. The sidebar item also gives `question`, the first waiting question in the order of the list, and `tasks` (`done` and `total`). A broken task list takes away both. A failed read of the questions takes away `question` only. The owner rules above also apply here. A project has no row when you cannot use its lead agent, but `project_list` still shows it.
 
+## Projects page
+
+Each person who can use Projects has one sidebar entry, **Projects**, also without a project. It is the [list item](../../../docs/extensions.md#a-list-item) `/items/projects/list/all`: a page of Mage with all projects of all gateways. See [Page of a list](../../../docs/web-ui.md#page-of-a-list). Do not change the IDs `list` and `all`, because each saved sidebar order has them.
+
 ## Board
 
 The sidebar item of a project has a panel, **Board**, and the field `question` with the first question that waits. The page is `GET /x/projects/board/<project ID>` and has the tabs **Board** and **Files**. It is read only.

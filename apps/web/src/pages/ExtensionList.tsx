@@ -1,0 +1,118 @@
+/*
+ * The page of a list item: all items of one type of an extension, of all gateways. Mage draws it from the items
+ * that the sidebar has, so it shows nothing more than they give.
+ */
+import { A } from "@solidjs/router";
+import { createEffect, createMemo, For, on, Show } from "solid-js";
+import { fetchAgents } from "../api/agents";
+import { AgentAvatarFill } from "../components/AgentAvatarFill";
+import { ThreadWorking } from "../components/chat/ThreadWorking";
+import { ItemTitle } from "../components/ItemTitle";
+import { PageToolbar } from "../components/PageToolbar";
+import type { IconName } from "../components/ui/Icon";
+import { agentsKey } from "../lib/agent-list";
+import { createCachedRead } from "../lib/cached-read";
+import { extensionItemHref, extensionMissedRead, listedItems, type ExtensionItem } from "../lib/extension-items";
+import "./ExtensionList.css";
+
+type Row = { item: ExtensionItem; extension: string; gateway?: string };
+
+/** `away` has the gateways of this list that did not answer. The local one is undefined. */
+export function ExtensionList(props: { extension: string; type: string; title: string; icon: IconName; away: (string | undefined)[] }) {
+  const agents = createCachedRead(() => ({ key: agentsKey, read: fetchAgents }));
+  const agentOf = (id: string) => agents.data()?.find((agent) => agent.id === id);
+  // The agents of a linked gateway are not in the list while it is away. One more read when a lead is missing.
+  const missing = createMemo(() => listedItems(props.extension, props.type)
+    .flatMap(({ item }) => item.thread && agents.data() && !agentOf(item.thread.agentId) ? [item.thread.agentId] : []).join());
+  createEffect(on(missing, (ids) => { if (ids) void agents.refetch(); }));
+
+  const rows = createMemo((): Row[] => listedItems(props.extension, props.type)
+    .map(({ extension, item }) => ({ item, extension: extension.id, gateway: extension.gateway }))
+    .sort((a, b) => (b.item.activityAt ?? 0) - (a.item.activityAt ?? 0)));
+  /** The gateways that gave a row to this page. An older one has no list of its own, and its rows leave when it misses. */
+  const gave = createMemo((previous: (string | undefined)[]) => [...new Set([
+    ...rows().map(({ gateway }) => gateway),
+    ...previous.filter((gateway) => extensionMissedRead({ gateway, id: props.extension })),
+  ])], []);
+  const away = () => [...props.away, ...gave().filter((gateway) => extensionMissedRead({ gateway, id: props.extension }))];
+  const waiting = () => rows().filter(({ item }) => item.question);
+  const others = () => rows().filter(({ item }) => !item.question);
+  const many = () => props.title.toLowerCase();
+
+  /** The last message without the name of the lead. "You: " stays. */
+  const said = (item: ExtensionItem) => {
+    const name = item.thread && (item.thread.role ?? agentOf(item.thread.agentId)?.name);
+    return name && item.lastMessage?.startsWith(name + ": ") ? item.lastMessage.slice(name.length + 2) : item.lastMessage;
+  };
+
+  const progress = (item: ExtensionItem) => {
+    const { tasks, workers, working } = item;
+    const done = tasks && (tasks.total ? `${tasks.done} of ${tasks.total} tasks done` : "No tasks yet");
+    if (workers) return <><p><ThreadWorking decorative />{workers === 1 ? "1 worker" : `${workers} workers`}</p><Show when={done}><p>{done}</p></Show></>;
+    const state = working ? "Working" : workers === 0 ? "No workers running" : undefined;
+    return <><Show when={done}><p>{done}</p></Show><Show when={state}><p>{state}</p></Show></>;
+  };
+
+  const row = (key: string) => {
+    const found = () => rows().find(({ item }) => item.key === key)!;
+    const item = () => found().item;
+    const lead = () => item().thread && agentOf(item().thread!.agentId);
+    return (
+      <li>
+        <A class="list-row" href={extensionItemHref(found().extension, item(), found().gateway)}>
+          <div class="list-main">
+            <div class="list-name">
+              <Show when={item().question}><span class="list-dot" aria-hidden="true" /></Show>
+              <h3>{item().title}</h3>
+              <Show when={found().gateway}><span class="item-gateway">{"@" + found().gateway}</span></Show>
+            </div>
+            <Show when={item().question} fallback={<Show when={said(item())}><p class="list-said">{said(item())}</p></Show>}>
+              <p class="list-question">{item().question}</p>
+            </Show>
+          </div>
+          <span class="list-lead">
+            <Show when={lead()}>{(agent) => <>
+              <span class="list-face" aria-hidden="true">
+                <AgentAvatarFill agentId={agent().id} avatar={agent().avatar} class="avatar-img" emojiClass="avatar-emoji" />
+              </span>
+              <span class="list-lead-name">{agent().name}</span>
+            </>}</Show>
+          </span>
+          <div class="list-progress">{progress(item())}</div>
+        </A>
+      </li>
+    );
+  };
+
+  // Keys, not rows: a new read then keeps each row element, and the focus on it.
+  const section = (name: string, list: () => Row[]) => (
+    <section>
+      <h2>{name}<span class="list-count">{list().length}</span></h2>
+      <ul><For each={list().map(({ item }) => item.key)}>{row}</For></ul>
+    </section>
+  );
+
+  return <>
+    <PageToolbar>
+      <div class="item-toolbar">
+        <ItemTitle icon={props.icon} title={props.title} />
+        <Show when={waiting().length}>
+          <span class="item-lead list-waiting">{waiting().length} {waiting().length === 1 ? "needs" : "need"} you</span>
+        </Show>
+      </div>
+    </PageToolbar>
+    <div class="list-page">
+      <div class="list-body">
+        <Show when={!rows().length}>
+          <p class="list-empty" role="status">
+            {away().length ? `${away()[0] ?? props.title} did not answer.` : `No ${many()} yet`}
+          </p>
+        </Show>
+        <Show when={waiting().length} fallback={<Show when={rows().length}>{section(`All ${many()}`, others)}</Show>}>
+          {section("Needs you", waiting)}
+          <Show when={others().length}>{section(`Other ${many()}`, others)}</Show>
+        </Show>
+      </div>
+    </div>
+  </>;
+}

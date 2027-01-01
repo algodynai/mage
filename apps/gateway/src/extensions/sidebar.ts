@@ -92,8 +92,8 @@ function checkAnswer(id: string, name: string, gateway: string, answer: unknown)
   const inPages = ({ path }: { path: string }) =>
     (isExtensionPageUrl(path, id) && !/[?#]/.test(path) && (!gateway || (path.length <= 2048 && isSafeRemotePath(path))))
     || drop("a wrong path", { path });
-  const opensOne = (item: Item) => (item.path === undefined) !== (item.thread === undefined)
-    || drop("an item that needs exactly one of path and thread", { id: item.id });
+  const opensOne = (item: Item) => [item.path, item.thread, item.list].filter((target) => target !== undefined).length === 1
+    || drop("an item that needs exactly one of path, thread and list", { id: item.id });
   /** A linked item of a thread gets the name of its agent here. */
   function named(item: Item): Item[] {
     const { thread } = item;
@@ -118,7 +118,9 @@ function checkAnswer(id: string, name: string, gateway: string, answer: unknown)
       .flatMap(named)
       .map(withCheckedPanel)
       .filter(({ type }) => declared.has(type) || drop("an item of an unknown type", { type }))
-      .map((item) => ({ ...item, key: itemKey(gateway, id, item.type, item.id) }))
+      .filter(({ list }) => list === undefined || declared.has(list) || drop("a list of an unknown type", { type: list }))
+      // The same list of two gateways is one item of the sidebar, so its key has no gateway.
+      .map((item) => ({ ...item, key: itemKey(item.list === undefined ? gateway : "", id, item.type, item.id) }))
       .filter(({ key }) => (!seen.has(key) && !!seen.add(key)) || drop("a repeated item", { key })),
   };
 }
@@ -345,7 +347,7 @@ export function createSidebarExtensions(deps: {
       const answers = known.get(await deps.getUserId(c) ?? "local");
       const local = providers().flatMap(({ id }) => answers?.get("")?.get(id) ?? []);
       const linked = usableLinks(c).flatMap((link) => [...answers?.get(linkFingerprint(link))?.values() ?? []].flat());
-      return { items: [...local, ...linked].map((key) => ({ key })) };
+      return { items: [...new Set([...local, ...linked])].map((key) => ({ key })) };
     },
   };
 

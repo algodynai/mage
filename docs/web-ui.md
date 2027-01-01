@@ -169,6 +169,12 @@ With Natural conversations on, [items of extensions](extensions.md#sidebar-items
 
 A click opens `/items/<extension>/<type>/<id>`: the page of the item in the main area. An entry opens `/items/new?entry=<page path>&group=<group ID>`, with the group only from **Add**. For a linked gateway, the addresses are `/items/<gateway>/<extension>/<type>/<id>` and `/items/new?entry=<page path>&gateway=<name>`. The header of a linked page has the gateway name and **Reload**, for a page that expired or did not load. An item or entry that the gateway does not list shows "This item is not available". An open page stays when its extension or its gateway misses one read. While an extension does not answer, or you have linked items or a linked gateway that does not answer, Mage reads again every 15 seconds. It hides the items that do not answer. They come back to their old places.
 
+### Page of a list
+
+A [list item](extensions.md#a-list-item), such as **Projects**, is one entry for all gateways, without a gateway name. It has the dot while an item of its list has a question, also while its page is open. You pin, move and group it like each other item.
+
+Its page is at `/items/<extension>/<type>/<id>`. Mage draws it from the sidebar items, without a frame. The header says how many items need you (not on a phone). The sections are **Needs you** and **Other projects**, or **All projects** without a question. Each row has the title, `@gateway` for a linked one, the question or the last message, the lead, the tasks and the running workers. A click opens the chat. While a gateway does not answer, its rows are gone. The page stays, and with no row it says which gateway did not answer. On a phone, the back arrow of the chat of an item opens this page.
+
 ### Chat of an item
 
 A chat whose agent and thread are those of an [item that opens a thread](extensions.md#items-that-open-a-thread) is the page of that item.

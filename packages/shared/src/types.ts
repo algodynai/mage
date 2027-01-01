@@ -1908,7 +1908,7 @@ export const ExtensionSidebarSchema = z.object({
     type: sidebarId,
     id: sidebarId,
     title: z.string(),
-    /** A page of the extension. An item has exactly one of `path` and `thread`. */
+    /** A page of the extension. An item has exactly one of `path`, `thread` and `list`. */
     path: z.string().optional(),
     /**
      * A private thread that the extension made with `createPrivateThread`. The gateway fills in `lastMessage`,
@@ -1919,6 +1919,8 @@ export const ExtensionSidebarSchema = z.object({
       /** A page of the extension that opens beside the chat. The rules for `path` of an item apply. */
       panel: z.object({ name: z.string(), icon: z.string(), path: z.string() }).optional(),
     }).optional(),
+    /** A type ID. The item opens the list of all items of this type, on this gateway and on linked ones. */
+    list: z.string().optional(),
     lastMessage: z.string().optional(),
     /** Epoch milliseconds. */
     activityAt: z.number().finite().optional(),

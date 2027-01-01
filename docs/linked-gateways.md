@@ -46,6 +46,10 @@ Your order, groups and pins stay on the gateway that you open. While a linked ga
 hidden and keep their places. A read of the items can then take three seconds. The order does not wait for it.
 An older gateway has no extension items and gives no error.
 
+A [list item](extensions.md#a-list-item) of several gateways is one entry, and its page has the items of all of
+them. An older linked gateway has no list item: its projects show on the page of a newer gateway, and without one
+they stay rows in the sidebar.
+
 An [item that opens a thread](extensions.md#items-that-open-a-thread), such as a project, opens the chat of the
 linked agent. The linked gateway fills in its values. This gateway adds its name to the agent ID, and drops an agent
 ID that the relay does not support or that a local agent has. An older local gateway shows such an extension of a

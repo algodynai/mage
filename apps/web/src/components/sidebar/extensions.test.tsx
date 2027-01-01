@@ -1003,3 +1003,44 @@ describe("a run of an agent with a thread item", () => {
     }
   });
 });
+
+// ALG-1294: the entry of a list. Seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+const everyJar = { type: "list", id: "all", key: "ext//pantry/list/all", title: "Jars", list: "jar" };
+const listed = (...items: object[]) => ({ ...pantry(items),
+  types: [{ id: "list", name: "Jar list", icon: "folder-kanban" }, { id: "jar", name: "Jar", icon: "archive" }], entries: [] });
+const giveStudio = (local: object[], studio: object[]) => {
+  answer = () => Response.json({ extensions: local, linked: [{ gateway: "Mac-Studio", status: "ok", extensions: studio }] });
+};
+const jarOf = (id: string, more: object = {}) => ({ type: "jar", id, key: "ext//pantry/jar/" + id, title: id, path: "/x/pantry/jar/" + id, ...more });
+
+describe("the entry of a list", () => {
+  it("is one entry for all gateways, without a gateway, and opens the local list", async () => {
+    giveStudio([listed(everyJar)], [listed({ ...everyJar, title: "Studio jars" })]);
+    const { view, row, shown } = await mount("/items/pantry/list/all");
+    await shown("Jars");
+    expect(view.getAllByRole("link", { name: /[Jj]ars/ })).toEqual([row("Jars")]);
+    expect(row("Jars").getAttribute("href")).toBe("/items/pantry/list/all");
+    expect(row("Jars").getAttribute("aria-current")).toBe("page");
+    expect(row("Jars").textContent).toBe("Jars");
+    expect(row("Jars").querySelector(".lucide-folder-kanban")).toBeTruthy();
+  });
+
+  it("comes from a linked gateway when only that one has it, with no gateway in its name or address", async () => {
+    giveStudio([], [listed(everyJar)]);
+    const { row, shown } = await mount();
+    await shown("Jars");
+    expect(row("Jars").getAttribute("href")).toBe("/items/pantry/list/all");
+    expect(row("Jars").textContent).toBe("Jars");
+  });
+
+  it("needs you while an item of its list on any gateway has a question, also while it is open", async () => {
+    const theirs = (more: object) => giveStudio([listed(everyJar, jarOf("plum", { unread: true }))], [listed(jarOf("figs", more))]);
+    theirs({ question: "Which lid?" });
+    const { row, shown } = await mount("/items/pantry/list/all");
+    await shown("Jars");
+    expect(within(row("Jars")).getByRole("img", { name: "Needs you" })).toBeTruthy();
+    theirs({ unread: true });
+    window.dispatchEvent(new Event("sidebar-changed"));
+    await vi.waitFor(() => expect(within(row("Jars")).queryByRole("img")).toBeNull());
+  });
+});

@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Projects: a **Projects** entry in the sidebar opens one page with all your projects, also those of linked gateways. Projects that need you are first, with the question. Each row shows the lead, the tasks and the running workers. On a phone, the back arrow of a project chat goes to this page. Extensions can use this page with a `list` item. See [Page of a list](docs/web-ui.md#page-of-a-list).
 - A project with a question keeps its dot in the sidebar until the question has its answer, also after you read the chat. Its pinned tile, its group and the group page show it, and a screen reader says "Needs you".
 - Sidebar items of extensions can give `tasks`, and a thread item gives `workers`, the number of its running subagents. Projects gives its task numbers. See [Sidebar items](docs/extensions.md#sidebar-items).
 - Projects: **New → New project** and **Add** on a group page open a form with name, gateway, folder path and lead. It creates the project on that gateway and opens its chat. It shows which of your agents can lead. See [New project](docs/web-ui.md#new-project).

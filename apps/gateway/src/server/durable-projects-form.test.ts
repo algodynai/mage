@@ -68,7 +68,7 @@ it("creates the project that project_list of the person shows, and refuses a wro
     expect(registry).toContain(made.body.id);
     const sidebar = await (await gateway.request("local", "/api/me/sidebar-extensions")).json() as
       { extensions: { id: string; items: { id: string; thread: { agentId: string } }[] }[] };
-    expect(sidebar.extensions.find(({ id }) => id === "projects")!.items.map((item) => [item.id, item.thread.agentId]))
+    expect(sidebar.extensions.find(({ id }) => id === "projects")!.items.filter(({ id }) => id !== "all").map((item) => [item.id, item.thread.agentId]))
       .toEqual([[made.body.id, "project-lead"]]);
   } finally {
     await gateway.close();

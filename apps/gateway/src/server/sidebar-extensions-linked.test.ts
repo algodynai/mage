@@ -437,3 +437,35 @@ it("passes newProject of a local and a linked answer, and gives none for an olde
     await gateway.close();
   }
 }, 20_000);
+
+// ALG-1294: a list item. Seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
+const everyBed = { type: "list", id: "all", title: "Beds", list: "bed" };
+const withLists = (...items: ExtensionSidebar["items"]): ExtensionSidebar => ({
+  types: [{ id: "list", name: "Bed list", icon: "sprout" }, { id: "bed", name: "Bed", icon: "sprout" }], items,
+});
+
+it("gives the same list of two gateways one key and one place, and drops a wrong list", async () => {
+  const lists = withLists(
+    everyBed,
+    { ...everyBed, id: "unknown", list: "pot" },
+    { ...everyBed, id: "paged", path: "/x/garden/all" },
+    { ...everyBed, id: "chatty", thread: { agentId: "pilot", id: "t-1" } },
+    bed("roses", "Roses"),
+  );
+  const gateway = await startDurableTestGateway({ fixtureExtensions: [fixture("garden", { getSidebar: async () => lists })] });
+  const studio = await link("studio", items(() => ({ extensions: [{
+    id: "garden", name: "Garden", status: "ok", entries: [], ...withLists(everyBed),
+    items: [{ ...everyBed, key: "ext//garden/list/all" }],
+  }] })));
+  const shared = "ext//garden/list/all";
+  try {
+    const body = await (await gateway.request("local", read)).json();
+    expect(body.extensions[0].items).toEqual([{ ...everyBed, key: shared }, { ...bed("roses", "Roses"), key: "ext//garden/bed/roses" }]);
+    expect(body.linked[0].extensions[0].items).toEqual([{ ...everyBed, key: shared }]);
+    const order = await (await gateway.request("local", route)).json();
+    expect(order.items).toEqual(["agent/pilot", shared, "ext//garden/bed/roses"]);
+  } finally {
+    studio.close();
+    await gateway.close();
+  }
+}, 20_000);

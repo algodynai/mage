@@ -704,7 +704,7 @@ it("refuses a member a folder, a lead and a missing Projects folder before anyth
 
 const rows = async (gateway: Settled, user: User) => {
   const body = await (await gateway.request(user, "/api/me/sidebar-extensions")).json() as { extensions: { id: string; items: { id: string }[] }[] };
-  return (body.extensions.find((extension) => extension.id === "projects")?.items ?? []).map((item) => item.id);
+  return (body.extensions.find((extension) => extension.id === "projects")?.items ?? []).map((item) => item.id).filter((id) => id !== "all");
 };
 let refusals = 0;
 const refused = async (gateway: Settled, chat: { user: User; sessionId: string }) => {

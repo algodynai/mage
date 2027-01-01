@@ -190,7 +190,7 @@ section[aria-labelledby="open-loops-waiting"] .open-loops-item.read .open-loops-
 /* A question of one line: Decide stays clear of the time. */
 .open-loops-item.decide .open-loops-say { min-height: 31px; }
 .open-loops-item.decide .open-loops-place { padding-right: 76px; }
-.open-loops-item.decide:not(.read) .open-loops-when, .open-loops-item.decide .open-loops-entry:hover .open-loops-when { padding-right: 16px; }
+.open-loops-item.decide .open-loops-when { padding-right: 16px; }
 .open-loops .open-loops-item.decide .open-loops-mark { top: 6px; right: 2px; }
 /* The head of an item with a page has its whole question, in the text color also when it is read. */
 section .open-loops-item.open.page .open-loops-row .open-loops-say { display: block; overflow: visible; color: var(--ink); font-weight: 600; }
@@ -220,7 +220,7 @@ section .open-loops-item.open.page .open-loops-row .open-loops-say { display: bl
   .open-loops .open-loops-decide { position: static; grid-column: 2; justify-self: start; height: 44px; margin: -4px 0 12px 38px; padding: 0 20px; }
   .open-loops-item.decide .open-loops-say { min-height: 0; }
   .open-loops-item.decide .open-loops-place { padding-right: 0; }
-  .open-loops-item.decide:not(.read) .open-loops-when, .open-loops-item.decide .open-loops-entry:hover .open-loops-when { padding-right: 0; }
+  .open-loops-item.decide .open-loops-when { padding-right: 0; }
   .open-loops .open-loops-item.decide .open-loops-mark { top: 22px; right: 0; }
   .open-loops-detail { padding-left: 86px; }
   /* At the top, as in the mockup: a thumb does not cover it. */
@@ -281,7 +281,9 @@ section .open-loops-item.open.page .open-loops-row .open-loops-say { display: bl
 .open-loops-dock .open-loops-message { position: absolute; top: auto; bottom: calc(100% + 14px); }
 
 /* An item with a page: the question is its title, and the box is in the scroll area, below the page. */
-.open-loops-scroll.page { padding-inline: 16px; }
+.open-loops-scroll.page { padding-inline: 16px; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+/* Its dock is empty: the page runs to the edge. The dock stays, because the message is placed from it. */
+.open-loops-scroll.page + .open-loops-dock { padding-bottom: 0; }
 .open-loops-scroll.page .open-loops-who { align-items: flex-start; gap: 12px; }
 .open-loops-scroll.page .open-loops-who h2 { margin: 0; }
 /* With the keyboard open, the box stops short of the edge, so its line and focus ring show. */

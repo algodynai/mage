@@ -148,6 +148,7 @@ export function createFeedWindow(
     }
     setTail({
       ...window, live,
+      threadExtensionOff: receivedSnapshot ? tail?.threadExtensionOff : window.threadExtensionOff,
       items: window.items.slice(-FEED_PAGE_SIZE),
       hasBefore: window.hasBefore || window.items.length > FEED_PAGE_SIZE,
     });

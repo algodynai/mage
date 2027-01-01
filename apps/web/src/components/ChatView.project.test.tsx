@@ -240,21 +240,27 @@ it("shows a known lock from the cached feed while a new read is pending", async 
   expect(await view.findByRole("textbox")).toBeTruthy();
 });
 
-it("keeps Stop available when a running chat locks", async () => {
+it.each([200, 500])("keeps Stop available when a running chat locks (HTTP %i)", async (status) => {
   let off = false;
   const live = { runId: "kiln", text: "Checking the kiln.", reasoning: [], toolCalls: [] };
-  const stop = vi.fn<(body: unknown) => Response>(() => Response.json({ status: "stopped" }));
+  const stop = vi.fn<(body: unknown) => Response>(() => Response.json({ status: "stopped" }, { status }));
   const { view } = await mount({ respond: (url, init) => {
     if (url.includes("/feed?")) return Response.json({ ...projectFeed, live, ...(off ? projectsOff : {}) });
     if (url === "/api/agents/lead/stop" && init?.method === "POST") return stop(JSON.parse(String(init.body)));
   } });
   await view.findByRole("button", { name: "Stop agent" });
+  const files = [new File(["notes"], "notes.txt", { type: "text/plain" })];
+  fireEvent.drop(view.getByRole("textbox"), { dataTransfer: { types: ["Files"], files } });
+  const oldError = "Wait for the current response before attaching files.";
+  expect(await view.findByText(oldError)).toBeTruthy();
   off = true;
   changed();
   await view.findByText(readOnlyText);
   expect(view.queryByRole("textbox")).toBeNull();
   fireEvent.click(view.getByRole("button", { name: "Stop agent" }));
   await vi.waitFor(() => expect(stop).toHaveBeenCalledWith({ threadId: "t-1", runId: "kiln" }));
+  expect(view.queryByText(oldError)).toBeNull();
+  if (status === 500) expect((await view.findByRole("alert")).textContent).toBe("Failed to stop run");
 });
 
 it.each(["lead", "lead@Mac-Studio"])("keeps the draft when the sidebar signal locks and unlocks %s", async (agentId) => {
@@ -300,7 +306,8 @@ it.each(["lead", "lead@Mac-Studio"])("keeps the draft when the sidebar signal lo
 it("keeps the composer available if an older linked gateway omits the field", async () => {
   give();
   const { view } = await mount({ agentId: "lead@Mac-Studio" });
-  expect(await view.findByRole("button", { name: "Send message" })).toBeTruthy();
+  await view.findByText(reply.text);
+  expect(view.getByRole("button", { name: "Send message" })).toBeTruthy();
   expect(view.queryByText(readOnlyText)).toBeNull();
 });
 

@@ -54,6 +54,20 @@ describe("Durable feed window", () => {
   });
 });
 
+it.each([false, true])("keeps the snapshot lock in the cache after an older anchor read (locked: %s)", async (locked) => {
+  const lock = { id: "projects", name: "Projects" };
+  const anchor = Promise.withResolvers<FeedWindow>();
+  const feed = createFeedWindow(() => anchor.promise);
+  const opening = feed.openAround(answer.id);
+  feed.onFrame({ ...snapshot([user("m_10")]), ...(locked && { threadExtensionOff: lock }) });
+  anchor.resolve({ ...windowOf([answer]), ...(!locked && { threadExtensionOff: lock }) });
+  await opening;
+
+  const expected = locked ? lock : undefined;
+  expect(feed.threadExtensionOff()).toEqual(expected);
+  expect(createFeedWindow(() => anchor.promise, undefined, feed.tail()).threadExtensionOff()).toEqual(expected);
+});
+
 it("counts unique message arrivals across tail rollover after opening an older link", async () => {
   const feed = createFeedWindow(vi.fn().mockResolvedValue(windowOf([user("m_1")], false, true)));
   await feed.openAround("m_1");

@@ -1887,18 +1887,15 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       const agentId = params.agentId;
       const prefix = sessionPrefix();
       const scope = currentSession();
-      const sourceFeed = selectedThread ? feed() : undefined;
       const sendingComposer = composer();
       if (threadPosting().has(scope)) return;
       if (draft) setSendingDraft(sendingComposer);
       try {
-        const uploaded = hasFiles ? await uploadPending(currentPendingFiles, { agentId, scope }, true) : undefined;
+        const uploaded = hasFiles ? await uploadPending(currentPendingFiles, { agentId, scope }, draft) : undefined;
         if (uploaded === "failed") {
           if (!draft && scope !== currentSession()) currentPendingFiles.forEach(({ id }) => sendingComposer.files.removeFile(id));
           return;
         }
-        if (sourceFeed?.threadExtensionOff()) return;
-        if (!draft) currentPendingFiles.forEach(({ id }) => sendingComposer.files.removeFile(id));
         const files = uploaded && {
           attachments: uploaded.attachments,
           key: JSON.stringify(currentPendingFiles.map(({ file }) => [file.name, file.size, file.lastModified])),
@@ -2009,10 +2006,22 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
     }
   };
 
+  const [lockedStopError, setLockedStopError] = createSignal("");
+  createEffect(on([currentSession, composerBlocked], ([scope, blocked], previous) => {
+    if (previous?.[0] === scope && previous[1] === blocked) return;
+    setLockedStopError("");
+    if (previous?.[0] === scope && previous[1] && !blocked) setDurableSendError("");
+  }));
+
   const handleStop = async (unbound = false) => {
     if (threads.draftActive()) return;
-    const result = await session.stop(unbound || (!!threadId() && threadPosting().has(currentSession()) && !feed()?.live()));
-    if (result.error) setUploadError(result.error);
+    const scope = currentSession();
+    setLockedStopError("");
+    const result = await session.stop(unbound || (!!threadId() && threadPosting().has(scope) && !feed()?.live()));
+    if (result.error && scope === currentSession()) {
+      if (composerBlocked()) setLockedStopError(result.error);
+      else setUploadError(result.error);
+    }
     if (result.status === "already_finished") showToast("Run already finished.");
   };
 
@@ -2485,9 +2494,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           </div>
         </div>
       }</Show>
-      <Show when={!composerBlocked()}>
-        <ComposerAttachmentNotices drop={drop.isFileDragActive()} error={composer().files.uploadError() || durableSendError()} />
-      </Show>
+      <ComposerAttachmentNotices drop={!composerBlocked() && drop.isFileDragActive()}
+        error={composerBlocked() ? lockedStopError() : composer().files.uploadError() || durableSendError()} />
       <div class="input-area" style={{ display: composerBlocked() ? "none" : undefined }}>
         <input
           ref={fileInputRef}

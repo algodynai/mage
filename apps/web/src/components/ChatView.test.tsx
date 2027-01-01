@@ -4851,13 +4851,15 @@ describe("ChatView abort handling", () => {
     expect(composer.value).toBe("Keep these words");
   });
 
-  it("does not post an upload that finishes after the thread locks", async () => {
+  it("restores the draft after the gateway refuses a send that finishes uploading during a lock", async () => {
     let off = false;
     const threadExtensionOff = { id: "projects", name: "Projects" };
     const { container, post, composer } = await renderAttachmentThread(() => Response.json({
       ...feedWindow([feedMessage(1)]), ...(off && { threadExtensionOff }),
     }));
     await within(container).findByText("Orchard request 1");
+    const refusal = 'This thread belongs to the extension "projects", which is off.';
+    post.mockReturnValueOnce(Response.json({ error: refusal }, { status: 403 }));
     const upload = Promise.withResolvers<Array<{ path: string; filename: string; mimeType: string }>>();
     uploadFilesMock.mockImplementationOnce(() => upload.promise);
     fireEvent.input(composer, { target: { value: "Files for the kiln" } });
@@ -4868,12 +4870,16 @@ describe("ChatView abort handling", () => {
     window.dispatchEvent(new Event("sidebar-changed"));
     await within(container).findByText("Projects is off, so this chat is read-only.");
     upload.resolve([{ path: "/media/inbound/notes.txt", filename: "notes.txt", mimeType: "text/plain" }]);
-    await tick();
-    expect(post).not.toHaveBeenCalled();
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      sessionId: "thread:glaze", message: "Files for the kiln", attachments: [{ path: "/media/inbound/notes.txt", filename: "notes.txt", mimeType: "text/plain" }],
+    })));
+    await waitFor(() => expect(composer.value).toBe("Files for the kiln"));
     off = false;
     window.dispatchEvent(new Event("sidebar-changed"));
     await within(container).findByRole("button", { name: "Remove notes.txt" });
     expect(composer.value).toBe("Files for the kiln");
+    expect(queryByText(container, refusal)).toBeNull();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it.each([

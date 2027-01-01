@@ -305,7 +305,7 @@ In Natural conversations, the rail item **Open loops** is above **Chats**. It op
 
 **A gateway that does not answer:** the page shows the other items and a note under the header. The note names the gateway and, for up to 3 known agents, the agents whose items are missing. **Try again** reads that gateway at once. A gateway without this list shows that it needs an update. The open item and unsent text stay. An action on such a gateway says `The gateway “<name>” did not answer.` A slow gateway delays only its own items.
 
-- **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. Items with a due date come first, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies**. A loop of a disabled or deleted job stays here.
+- **Waiting for you** comes first. It has one row for each agent question that you did not answer, with a due date or the age of the question. [Unread loops come first](#read-and-unread-loops), then items with a due date, then the longest wait. After 10 rows, **Show more** shows the rest. A conversation that only waits for you is not also in **New replies**. A loop of a disabled or deleted job stays here.
 - **New replies** has one row for each conversation (Main, private thread, room, room thread) with an unread agent reply.
 - The working row names the agents with a live run. Open it to see where each agent works and on what.
 
@@ -352,9 +352,25 @@ Above phone width, a row opens in place with the last exchange and a link to its
 
 After the close of an open row, no other item opens. The focus goes to the row below in the section, which stays closed. After the last row, it goes to the first row that remains in the section. A focus that you moved elsewhere stays there. A row that you opened meanwhile stays open. The message at the bottom stays for 6 seconds and offers **Undo**, which also reopens the thread. A handled item comes back only when a new reply gives a new item.
 
-Keys: **J** and **K** move over the rows, **Enter** opens, **E** closes, **N** starts a task, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
+Keys: **J** and **K** move over the rows, **Enter** opens, **U** switches a waiting loop between read and unread, **E** closes, **N** starts a task, **Escape** collapses the open row. **Command+Z** or **Control+Z** undoes while the message shows.
 
-The header counts the questions and memory loops that wait. A dot on the **Open loops** rail icon shows on every page while one of them waits. Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
+The header counts the questions and memory loops that wait. A dot on the **Open loops** rail icon shows on every page while one of them is [unread](#read-and-unread-loops). Without a `maintenance` model, the page says that question detection is off, and the header still counts posted questions. An impersonated session marks nothing. The page reads the list again on agent or room activity, on focus and every 15 seconds while it is visible.
+
+#### Read and unread loops
+
+A loop in **Waiting for you** can be read. It stays open, in the list and in the count, but it has no dot and its question is gray. The state is yours, on the gateway, so your phone and your desktop agree.
+
+- An unread loop has its question in medium weight and an orange dot under the time.
+- Opening a loop reads it. The mark waits while the browser tab is hidden.
+- Click the dot, or press **U** on the row, to switch a loop without opening it. On a read row, a gray dot shows under the pointer or with the keyboard focus.
+- **Mark as unread** in an open loop, and **U** there, close the loop and mark it unread.
+- A read loop becomes unread again when the agent asks again or changes the question, and when its due day arrives. A longer wait does not do it.
+
+The page places the rows once for each visit: unread first, then due date, then longest wait. A mark or a new text moves no row. A loop that arrives later goes to the end. A new visit starts when you open the page, or when you come back to its browser tab with no loop open.
+
+The header says how many loops are unread, for example "5 items wait for your answer, 2 unread." or "nothing unread." The section head says **Unread first** when the rows were placed with unread loops before read ones.
+
+On a phone, a tap on the dot reads the loop. A read row has no dot there: open the loop and use **Mark as unread**.
 
 **Closed by agents** is the last row, and it is closed at each visit. It counts the items that agents and their memory keepers [closed](api.md#closed-by-agents) in the last 7 days, newest first, from this gateway and the linked ones. It also says how many were closed without your answer. Open, each item shows who closed it, when and why, with **Reopen**. **Reopen** puts a question, a posted item or a memory loop back in its section, and reopens a thread. When the item has a row in **Waiting for you** or **New replies**, the page opens it. When the reopened thread has no row, a question or a posted loop of that thread with a row opens. Else a message says where the item is, with a link:
 

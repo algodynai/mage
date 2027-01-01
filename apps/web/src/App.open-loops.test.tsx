@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { toArrangement } from "./test-arrangement";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { roomMentions } from "@mage/shared/room-mentions";
@@ -127,9 +127,9 @@ function atNow() {
   vi.setSystemTime(now);
 }
 
-// The circle of a row has a name and no text.
-const rows = (section: HTMLElement) =>
-  within(section).getAllByRole("button").map((button) => button.textContent).filter(Boolean);
+// The circle and the dot of a row have a name and no text. "Unread" has its own tests.
+const rows = (section: HTMLElement) => within(section).getAllByRole("button")
+  .map((button) => button.textContent!.replace(/Unread$/, "")).filter(Boolean);
 
 it("lists the new replies and the working agents, no quiet item, from a rail entry above Chats", async () => {
   atNow();
@@ -315,7 +315,7 @@ function atMonday() {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(monday);
 }
-const question = (n: number, age: number, due?: string) => ({ id: "q_" + n, type: "question", status: "waiting",
+const question = (n: number, age: number, due?: string) => ({ id: "q_" + n, type: "question", status: "waiting", read: false,
   agent: orla, place: { kind: "main" }, text: `Question ${n}?`, at: monday - age, href: "/chat/orla", ...(due && { due }) });
 const day = 24 * 60 * min;
 
@@ -339,7 +339,7 @@ it("shows ten questions in the server order with their due labels, and the rest 
   expect(within(page.getByRole("region", { name: "New replies 1" })).getByText("Nothing to answer")).toBeTruthy();
   fireEvent.click(within(section).getByRole("button", { name: "Show 2 more" }));
   expect(rows(section).slice(10)).toEqual(["Question 11?Orla9 d", "Question 12?Orla8 d"]);
-  expect(document.activeElement?.textContent).toBe("Question 11?Orla9 d");
+  expect(document.activeElement?.textContent).toBe("Question 11?Orla9 dUnread");
 });
 
 it.each([
@@ -398,7 +398,7 @@ it("shows the question while its exchange loads and after, marks it and keeps th
   listRead();
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(row.isConnected).toBe(true);
-  expect(page.getByText("1 item waits for your answer, the oldest for 12 minutes.")).toBeTruthy();
+  expect(page.getByText("1 item waits for your answer, nothing unread.")).toBeTruthy();
   fireEvent.click(row);
   expect(row.isConnected).toBe(false);
   expect(page.getByText("No agent is waiting for you.")).toBeTruthy();
@@ -472,18 +472,23 @@ it("waits for the read that already runs when the user tries a failed exchange a
   await page.findByText("I counted the crates.");
 });
 
-it("moves the focus to the first hidden question, also when the open row moved below the tenth", async () => {
+it("moves the focus to the first hidden question, also when the open row is below it", async () => {
   atMonday();
-  items = Array.from({ length: 12 }, (_, i) => question(i + 1, (20 - i) * day));
-  routes();
+  const questions = Array.from({ length: 12 }, (_, i) => question(i + 1, (20 - i) * day));
+  items = questions.slice(0, 11);
+  const closed = { id: "q_12", type: "question", agent: orla, place: { kind: "main" }, text: "Question 12?",
+    href: "/chat/orla", closed: { at: monday - day, by: "agent", unanswered: true } };
+  let open = false;
+  routes((url) => {
+    if (url === "/api/me/open-loops/handled") { open = true; items = questions; }
+    return url === "/api/me/open-loops" ? Response.json({ items, closed: open ? [] : [closed], questionCheck }) : undefined;
+  });
   const page = start();
-  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
-  const [first, ...rest] = items;
-  items = [...rest.slice(0, 10), first, rest[10]].map((item, i) => ({ ...(item as object), at: monday - (20 - i) * day }));
-  listRead();
-  await page.findByRole("button", { name: "Show 1 more" });
-  fireEvent.click(page.getByRole("button", { name: "Show 1 more" }));
-  expect(document.activeElement?.textContent).toMatch(/^Question 12\?/);
+  fireEvent.click(await page.findByRole("button", { name: /^Closed by agents/ }));
+  // The reopened row arrives late in the visit: it opens at the end of the section.
+  fireEvent.click(page.getByRole("button", { name: "Reopen: Question 12?" }));
+  fireEvent.click(await page.findByRole("button", { name: "Show 1 more" }));
+  expect(document.activeElement?.textContent).toMatch(/^Question 11\?/);
 });
 
 it("marks the rail on another page while a question waits", async () => {
@@ -494,8 +499,8 @@ it("marks the rail on another page while a question waits", async () => {
   await waitFor(() => expect(sockets.some((socket) => socket.onmessage)).toBe(true));
   waiting = true;
   activityFrame();
-  await waitFor(() => expect(link.getAttribute("aria-label")).toBe("Open loops, Waiting for you"));
-  expect(within(link).getByRole("img", { name: "Waiting for you" })).toBeTruthy();
+  await waitFor(() => expect(link.getAttribute("aria-label")).toBe("Open loops, unread"));
+  expect(within(link).getByRole("img", { name: "Unread" })).toBeTruthy();
   waiting = false;
   activityFrame();
   await waitFor(() => expect(link.getAttribute("aria-label")).toBe("Open loops"));
@@ -1583,10 +1588,10 @@ it("shows a posted item with its source in the row and a link to it in the open 
   closing();
   const page = start();
   const row = await page.findByRole("button", { name: /^Which gate/ });
-  expect(row.textContent).toBe("Which gate do we open?OrlaORC-7 Gate plan2 d");
-  expect(page.getByRole("button", { name: /^Which bed/ }).textContent).toBe("Which bed?Orlatracker.example.test2 d");
-  expect(page.getByRole("button", { name: /^Which day/ }).textContent).toBe("Which day?Orla2 d");
-  expect(page.getByRole("button", { name: /^Which hose/ }).textContent).toBe("Which hose?Orla2 d");
+  expect(row.textContent).toBe("Which gate do we open?OrlaORC-7 Gate plan2 dUnread");
+  expect(page.getByRole("button", { name: /^Which bed/ }).textContent).toBe("Which bed?Orlatracker.example.test2 dUnread");
+  expect(page.getByRole("button", { name: /^Which day/ }).textContent).toBe("Which day?Orla2 dUnread");
+  expect(page.getByRole("button", { name: /^Which hose/ }).textContent).toBe("Which hose?Orla2 dUnread");
 
   fireEvent.click(row);
   const source = link(page, "Open ORC-7 Gate plan")!;
@@ -4149,7 +4154,7 @@ it("stays on the phone list when a send fails late, and keeps the text and the r
   release(refused());
   expect((await page.findByRole("alert")).textContent).toBe(couldNot);
   expect(fullItem()).toBeNull();
-  expect(rowText(page, /^Question 1\?/)).toBe("Question 1?OrlaNot sent");
+  expect(rowText(page, /^Question 1\?/)).toBe("Question 1?OrlaNot sentUnread");
   fireEvent.click(row(page, /^Question 1\?/));
   expect(box().value).toBe("Yes.");
   expect(inFull().getAllByRole("alert").map((alert) => alert.textContent)).toContain(couldNot);
@@ -4184,7 +4189,7 @@ it("says that a send failed, and keeps the row closed, when the user opened anot
   release(refused());
   expect((await page.findByRole("alert")).textContent).toBe(couldNot);
   await later(700);
-  expect(rowText(page, /^Question 1\?/)).toBe("Question 1?OrlaNot sent");
+  expect(rowText(page, /^Question 1\?/)).toBe("Question 1?OrlaNot sentUnread");
   expect(page.getByRole("button", { name: /^Question 1\?/ }).getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(box());
   expect(box().value).toBe("");
@@ -4383,7 +4388,7 @@ it("shows a failed row below the tenth question at the next visit", async () => 
   release(refused());
   atPhone();
   visitAgain(page);
-  expect((await page.findByRole("button", { name: /^Question 11\?/ })).textContent).toBe("Question 11?OrlaNot sent");
+  expect((await page.findByRole("button", { name: /^Question 11\?/ })).textContent).toBe("Question 11?OrlaNot sentUnread");
 });
 
 it("keeps the place of a waiting loop without a date, when the list reorders it during the word", async () => {
@@ -4539,7 +4544,8 @@ it.each([
   await answer(page, /^Question 1\?/, "Yes.");
   await confirmsAndLeaves(page);
   focusedClosed(row(page, /^Question 2\?/));
-  expect(requests.map(({ url }) => url)).toEqual([path]);
+  // The open question is marked read, and the reply goes out.
+  expect(requests.map(({ url }) => url).sort()).toEqual(["/api/me/open-loops/read", path].sort());
 });
 
 it("holds Sent for 400 ms, then takes 250 ms to collapse the row", async () => {
@@ -4704,6 +4710,599 @@ it("keeps the unsent text of a loop that another person closed in Waiting for yo
   await waitFor(() => expect(page.queryByRole("region", { name: /Waiting for you/ })).toBeNull());
 });
 
+// Read and unread loops.
+const asked = (n: number, read: boolean, more?: object) => ({ ...question(n, (20 - n) * day), read, ...more });
+const readMarks = () => writes.filter((call) => call.url === "/api/me/open-loops/read").map((call) => call.body);
+const marked = (n: number, read: boolean) => ({ id: "q_" + n, text: `Question ${n}?`, read });
+const rail = (page: ReturnType<typeof start>) =>
+  within(page.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: /^Open loops/ });
+
+it("marks a loop as read when it opens, and the rail follows without a reload", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  waiting = true;
+  routes((url) => {
+    if (url === "/api/me/open-loops/read") waiting = false;
+    return undefined;
+  });
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Question 1\?.*Unread$/ });
+  await waitFor(() => expect(rail(page).getAttribute("aria-label")).toBe("Open loops, unread"));
+  fireEvent.click(row);
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true)]));
+  await waitFor(() => expect(rail(page).getAttribute("aria-label")).toBe("Open loops"));
+  expect(row.textContent).not.toContain("Unread");
+  expect(page.getByRole("region", { name: "Waiting for you 1" })).toBeTruthy();
+});
+
+it("marks a loop as read and unread with its dot, without opening it", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  routes();
+  const page = start();
+  const dot = await page.findByRole("button", { name: "Mark as read: Question 1?" });
+  expect(dot.getAttribute("title")).toBe("Mark as read (U)");
+  const row = page.getByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(dot);
+  expect(dot.getAttribute("aria-label")).toBe("Mark as unread: Question 1?");
+  expect(row.textContent).not.toContain("Unread");
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  await waitFor(() => expect(status(page).textContent).toBe("Marked as read"));
+  fireEvent.click(dot);
+  await waitFor(() => expect(status(page).textContent).toBe("Marked as unread"));
+  expect(row.textContent).toContain("Unread");
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true), marked(1, false)]));
+});
+
+it("puts the old state back when a mark fails, with a reason only after a click", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  let fails = true;
+  let tries = 0;
+  routes((url) => url === "/api/me/open-loops/read" && (tries++, fails)
+    ? Response.json({ error: "Gateway is busy" }, { status: 500 }) : undefined);
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Question 1\?/ });
+  // Opening says nothing about a failed mark.
+  fireEvent.click(row);
+  await waitFor(() => expect(tries).toBe(1));
+  await waitFor(() => expect(row.textContent).toContain("Unread"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(tries).toBe(1);
+  expect(page.queryByRole("alert")).toBeNull();
+  fireEvent.click(row);
+
+  fireEvent.click(page.getByRole("button", { name: "Mark as read: Question 1?" }));
+  expect((await page.findByRole("alert")).textContent).toBe("Couldn’t mark as read. Gateway is busy");
+  expect(page.getByRole("button", { name: "Mark as read: Question 1?" })).toBeTruthy();
+
+  // The next list read tries the mark of an open loop again.
+  fireEvent.click(row);
+  await waitFor(() => expect(tries).toBe(3));
+  await waitFor(() => expect(row.textContent).toContain("Unread"));
+  fails = false;
+  listRead();
+  await waitFor(() => expect(tries).toBe(4));
+  expect(row.textContent).not.toContain("Unread");
+});
+
+it("does not bring the old read state back with a list read that started before the mark", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  let held: ((response: Response) => void) | undefined;
+  let hold = false;
+  routes((url) => url === "/api/me/open-loops" && hold ? new Promise<Response>((resolve) => { held = resolve; }) : undefined);
+  const page = start();
+  const dot = await page.findByRole("button", { name: "Mark as read: Question 1?" });
+  hold = true;
+  listRead();
+  await waitFor(() => expect(held).toBeTruthy());
+  hold = false;
+  fireEvent.click(dot);
+  await waitFor(() => expect(readMarks()).toHaveLength(1));
+  items = [asked(1, true)];
+  held!(Response.json({ items: [asked(1, false)], questionCheck: true }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(dot.getAttribute("aria-label")).toBe("Mark as unread: Question 1?");
+
+  // A later read tells the state: the gateway made the loop unread again.
+  items = [asked(1, false)];
+  listRead();
+  await page.findByRole("button", { name: "Mark as read: Question 1?" });
+});
+
+it("sends the marks of one loop one after the other", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  const pending: (() => void)[] = [];
+  routes((url) => url === "/api/me/open-loops/read"
+    ? new Promise<Response>((resolve) => pending.push(() => resolve(Response.json({ ok: true })))) : undefined);
+  const page = start();
+  const dot = await page.findByRole("button", { name: "Mark as read: Question 1?" });
+  fireEvent.click(dot);
+  fireEvent.click(dot);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(readMarks()).toEqual([marked(1, true)]);
+  pending[0]!();
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true), marked(1, false)]));
+  expect(dot.getAttribute("aria-label")).toBe("Mark as read: Question 1?");
+});
+
+it("shows a loop as unread again when the agent changes the question of a pending mark", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  // The save never answers: the mark is still pending.
+  routes((url) => url === "/api/me/open-loops/read" ? new Promise<Response>(() => {}) : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Mark as read: Question 1?" }));
+  await waitFor(() => expect(readMarks()).toHaveLength(1));
+  items = [asked(1, false, { text: "Question 1 again?" })];
+  listRead();
+  await page.findByRole("button", { name: "Mark as read: Question 1 again?" });
+});
+
+it("switches the focused waiting row between read and unread with U", async () => {
+  atMonday();
+  items = [asked(1, false), main];
+  routes();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Question 1\?/ });
+  expect(root.querySelector(".open-loops-keys")!.textContent).toContain("URead or unread");
+  row.focus();
+  press("u", { repeat: true });
+  press("u", { metaKey: true });
+  expect(readMarks()).toEqual([]);
+  press("u");
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true)]));
+  expect(row.textContent).not.toContain("Unread");
+  press("u");
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true), marked(1, false)]));
+  expect(document.activeElement).toBe(row);
+
+  // Not on a reply row, and not in a text field.
+  page.getByRole("button", { name: /^Twelve crates/ }).focus();
+  press("u");
+  fireEvent.click(page.getByRole("button", { name: "New task" }));
+  const field = page.getByRole("textbox");
+  field.focus();
+  expect(fireEvent.keyDown(field, { key: "u" })).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(readMarks()).toHaveLength(2);
+});
+
+it("closes the open row and then marks it unread with U", async () => {
+  atMonday();
+  items = [asked(1, true)];
+  routes();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(row);
+  const link = await page.findByRole("link", { name: "Open chat" });
+  link.focus();
+  press("u");
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(row);
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, false)]));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(readMarks()).toHaveLength(1);
+  expect(row.textContent).toContain("Unread");
+});
+
+it("has Mark as unread as the last link of an open loop, which folds it and focuses its row", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  routes();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(row);
+  const link = await page.findByRole("button", { name: "Mark as unread" });
+  expect(link.parentElement!.lastElementChild).toBe(link);
+  expect(link.previousElementSibling!.textContent).toBe("Mark handled");
+  expect(within(row.closest("li")!).queryByRole("button", { name: /^Mark as (un)?read:/ })).toBeNull();
+  fireEvent.click(link);
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(row);
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true), marked(1, false)]));
+  await waitFor(() => expect(status(page).textContent).toBe("Marked as unread"));
+});
+
+const onPhone = () => {
+  window.matchMedia = vi.fn().mockImplementation((query: string) =>
+    ({ matches: query === "(max-width: 768px)", addEventListener() {}, removeEventListener() {} }));
+};
+
+it("on a phone, has no dot on a read row, and a tapped dot leaves the focus on the row", async () => {
+  onPhone();
+  atMonday();
+  items = [asked(1, false)];
+  routes();
+  const page = start();
+  const dot = await page.findByRole("button", { name: "Mark as read: Question 1?" });
+  dot.focus();
+  fireEvent.click(dot);
+  expect(page.queryByRole("button", { name: /^Mark as (un)?read:/ })).toBeNull();
+  const row = page.getByRole("button", { name: /^Question 1\?/ });
+  expect(document.activeElement).toBe(row);
+
+  fireEvent.click(row);
+  const full = within(await page.findByRole("dialog", { name: "Question 1?" }));
+  const link = full.getByRole("button", { name: "Mark as unread" });
+  expect(link.previousElementSibling!.textContent).toBe("Open chat");
+  fireEvent.click(link);
+  expect(page.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true), marked(1, false)]));
+  expect(document.activeElement!.textContent).toMatch(/^Question 1\?/);
+});
+
+it("shows a loop of an older linked gateway as unread, and asks for an update instead of a mark", async () => {
+  items = [];
+  // No `read`: the gateway is older.
+  linked([farQuestion]);
+  const page = start();
+  const update = "Update the gateway “homelab” to mark its items as read.";
+  const dot = await page.findByRole("button", { name: "Mark as read: Which disk?" });
+  const row = page.getByRole("button", { name: /^Which disk\?.*Unread$/ });
+  fireEvent.click(dot);
+  expect((await page.findByRole("alert")).textContent).toBe(update);
+  fireEvent.click(row);
+  await page.findByRole("link", { name: "Open chat" });
+  expect(page.queryByRole("button", { name: "Mark as unread" })).toBeNull();
+  page.getByRole("link", { name: "Open chat" }).focus();
+  press("u");
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(outgoing.filter(({ url }) => url.endsWith("/open-loops/read"))).toEqual([]);
+});
+
+it("marks a loop of a linked gateway there, with the raw ID", async () => {
+  items = [];
+  linked([{ ...farQuestion, read: false }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Mark as read: Which disk?" }));
+  await waitFor(() => expect(outgoing).toContainEqual(
+    { method: "PUT", url: `${lab}/api/me/open-loops/read`, body: { id: "q_1", text: "Which disk?", read: true } }));
+});
+
+it("sends no read mark in an impersonated session, and turns the dot off", async () => {
+  impersonating = true;
+  multiUser = true;
+  atMonday();
+  items = [asked(1, false)];
+  routes();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Question 1\?/ });
+  const dot = page.getByRole("button", { name: "Mark as read: Question 1?" }) as HTMLButtonElement;
+  await waitFor(() => expect(dot.disabled).toBe(true));
+  row.focus();
+  press("u");
+  fireEvent.click(row);
+  const link = await page.findByRole("button", { name: "Mark as unread" }) as HTMLButtonElement;
+  expect(link.disabled).toBe(true);
+  link.parentElement!.querySelector("a")!.focus();
+  press("u");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(readMarks()).toEqual([]);
+});
+
+it.each([
+  ["some read", [asked(1, false), asked(2, false), asked(3, true)],
+    "3 items wait for your answer, 2 unread."],
+  ["all read", [asked(1, true), asked(2, true)], "2 items wait for your answer, nothing unread."],
+  ["some read with a due date", [asked(1, false), asked(2, true, { due: "2027-01-08" })],
+    "2 items wait for your answer, 1 unread. 1 is due Friday."],
+  ["all read with a due date", [asked(1, true, { due: "2027-01-08" })],
+    "1 item waits for your answer, nothing unread. 1 is due Friday."],
+])("counts the unread loops in the header, %s", async (_name, list, line) => {
+  atMonday();
+  items = list;
+  routes();
+  const page = start();
+  expect(await page.findByText(line)).toBeTruthy();
+});
+
+it("counts in the header each mark at once", async () => {
+  atMonday();
+  items = [asked(1, false), asked(2, false)];
+  routes();
+  const page = start();
+  await page.findByText("2 items wait for your answer, the oldest for 19 days.");
+  fireEvent.click(page.getByRole("button", { name: "Mark as read: Question 1?" }));
+  expect(page.getByText("2 items wait for your answer, 1 unread.")).toBeTruthy();
+  fireEvent.click(page.getByRole("button", { name: "Mark as read: Question 2?" }));
+  expect(page.getByText("2 items wait for your answer, nothing unread.")).toBeTruthy();
+  expect(page.getByRole("region", { name: "Waiting for you 2" })).toBeTruthy();
+});
+
+const order = (section: HTMLElement) =>
+  within(section).getAllByRole("button", { name: /^Mark handled: / })
+    .map((circle) => circle.getAttribute("aria-label")!.replace("Mark handled: ", ""));
+
+it("puts unread loops first, and moves no row after a mark, a new text, a new date or a new loop", async () => {
+  atMonday();
+  const first = [asked(1, true), asked(2, false), asked(3, false, { due: "2027-01-08" }), asked(4, true, { due: "2027-01-05" })];
+  items = first;
+  routes();
+  const page = start();
+  const section = await page.findByRole("region", { name: "Waiting for you 4" });
+  const placed = ["Question 3?", "Question 2?", "Question 4?", "Question 1?"];
+  expect(order(section)).toEqual(placed);
+  expect(within(section).getByText("Unread first")).toBeTruthy();
+
+  fireEvent.click(page.getByRole("button", { name: "Mark as read: Question 3?" }));
+  // A new text, a new due date, and a new loop that is older than all.
+  items = [asked(1, false, { text: "Question 1 again?", due: "2027-01-04" }), first[1], first[2], first[3],
+    asked(5, false, { at: monday - 40 * day })];
+  listRead();
+  await page.findByText("Question 1 again?");
+  expect(order(section)).toEqual(["Question 3?", "Question 2?", "Question 4?", "Question 1 again?", "Question 5?"]);
+});
+
+it.each([
+  ["all unread", false], ["all read", true],
+])("keeps the words of the section head when the loops are %s", async (_name, read) => {
+  atMonday();
+  items = [asked(1, read), asked(2, read, { due: "2027-01-08" })];
+  routes();
+  const page = start();
+  const section = await page.findByRole("region", { name: "Waiting for you 2" });
+  expect(within(section).getByText("Due first, then longest wait")).toBeTruthy();
+});
+
+it("gives an item that comes back with Undo its old place", async () => {
+  atMonday();
+  items = [asked(1, true), asked(2, false), asked(3, false)];
+  closing();
+  const page = start();
+  const section = await page.findByRole("region", { name: "Waiting for you 3" });
+  fireEvent.click(page.getByRole("button", { name: "Mark handled: Question 2?" }));
+  await gone(page, /Question 2\?/);
+  fireEvent.click(await page.findByRole("button", { name: "Undo" }));
+  await page.findByRole("button", { name: "Mark handled: Question 2?" });
+  expect(order(section)).toEqual(["Question 2?", "Question 3?", "Question 1?"]);
+});
+
+it("places the rows of a slow linked gateway by the same order when its first list arrives", async () => {
+  items = [asked(1, true), asked(2, false)];
+  linked([{ ...farQuestion, read: false }]);
+  let release!: () => void;
+  far.held = new Promise<void>((resolve) => { release = resolve; });
+  const page = start();
+  const section = await page.findByRole("region", { name: "Waiting for you 2" });
+  expect(order(section)).toEqual(["Question 2?", "Question 1?"]);
+  release();
+  await page.findByText("Which disk?");
+  expect(order(section)).toEqual(["Question 2?", "Which disk?", "Question 1?"]);
+});
+
+it.each([
+  ["sorts the rows again", false, ["Question 2?", "Question 1?"]],
+  ["keeps the places under an open loop", true, ["Question 1?", "Question 2?"]],
+])("on a return to the tab, %s", async (_name, openLoop, after) => {
+  atMonday();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  items = [asked(1, false), asked(2, false)];
+  routes();
+  const page = start();
+  const section = await page.findByRole("region", { name: "Waiting for you 2" });
+  if (openLoop) fireEvent.click(page.getByRole("button", { name: /^Question 2\?/ }));
+  items = [asked(1, true), asked(2, false)];
+  listRead();
+  await page.findByRole("button", { name: "Mark as unread: Question 1?" });
+  expect(order(section)).toEqual(["Question 1?", "Question 2?"]);
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(order(section)).toEqual(after);
+});
+
+it("marks a hidden page only when it is visible, and marks the new question of an open loop", async () => {
+  atMonday();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  items = [asked(1, false)];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(readMarks()).toEqual([]);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true)]));
+
+  items = [asked(1, false, { text: "Question 1 again?" })];
+  listRead();
+  await waitFor(() => expect(readMarks().at(-1)).toEqual({ id: "q_1", text: "Question 1 again?", read: true }));
+});
+
+it("marks each loop that Next opens on a phone", async () => {
+  onPhone();
+  atMonday();
+  items = [asked(1, false), asked(2, false)];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true)]));
+  fireEvent.click(page.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true), marked(2, true)]));
+});
+
+it.each([
+  ["a posted item", { id: "l_1", type: "loop", place: { kind: "none" }, key: "gate", text: "Which gate?" }],
+  ["a memory loop", { id: "m_1", type: "loop", place: { kind: "memory", opens: "chat" }, text: "Which pallet?" }],
+])("marks %s with its dot", async (_name, more) => {
+  atMonday();
+  items = [asked(1, false, more)];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: `Mark as read: ${more.text}` }));
+  await waitFor(() => expect(readMarks()).toEqual([{ id: more.id, text: more.text, read: true }]));
+});
+
+it("keeps the last saved state when a later mark fails", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  let marks = 0;
+  routes((url) => url === "/api/me/open-loops/read" && ++marks === 2
+    ? Response.json({ error: "Gateway is busy" }, { status: 500 }) : undefined);
+  const page = start();
+  const dot = await page.findByRole("button", { name: "Mark as read: Question 1?" });
+  fireEvent.click(dot);
+  fireEvent.click(dot);
+  await page.findByRole("alert");
+  expect(dot.getAttribute("aria-label")).toBe("Mark as unread: Question 1?");
+});
+
+it("puts back the state of the newest list when a mark fails after another device changed it", async () => {
+  atMonday();
+  items = [asked(1, false)];
+  let fails = false;
+  routes((url) => url === "/api/me/open-loops/read" && fails
+    ? Response.json({ error: "Gateway is busy" }, { status: 500 }) : undefined);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: "Mark as read: Question 1?" }));
+  await waitFor(() => expect(readMarks()).toHaveLength(1));
+  items = [asked(1, true)];
+  listRead();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  // Another device marks it unread.
+  items = [asked(1, false)];
+  listRead();
+  const dot = await page.findByRole("button", { name: "Mark as read: Question 1?" });
+  fails = true;
+  fireEvent.click(dot);
+  await page.findByRole("alert");
+  expect(dot.getAttribute("aria-label")).toBe("Mark as read: Question 1?");
+});
+
+it("keeps the places of rows with the same wait when the gateway gives them in another order", async () => {
+  atMonday();
+  const memory = (n: number) => ({ id: "m_" + n, type: "loop", status: "waiting", read: false, agent: orla,
+    place: { kind: "memory", opens: "chat" }, text: `Pallet ${n}?`, href: "/chat/orla" });
+  items = [memory(1), memory(2)];
+  routes();
+  const page = start();
+  const section = await page.findByRole("region", { name: "Waiting for you 2" });
+  const circles = () => within(section).getAllByRole("button", { name: /^Close loop: / })
+    .map((circle) => circle.getAttribute("aria-label"));
+  const before = circles();
+  items = [memory(2), memory(1), asked(3, false)];
+  listRead();
+  await page.findByRole("button", { name: "Mark as read: Question 3?" });
+  expect(circles()).toEqual(before);
+});
+
+it("focuses the row of a loop marked unread on a phone, also when it is below Show more", async () => {
+  onPhone();
+  atMonday();
+  items = Array.from({ length: 11 }, (_, i) => asked(i + 1, false));
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 10\?/ }));
+  fireEvent.click(page.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(readMarks().at(-1)).toEqual(marked(11, true)));
+  fireEvent.click(page.getByRole("button", { name: "Mark as unread" }));
+  expect(document.activeElement?.textContent).toMatch(/^Question 11\?/);
+});
+
+it("types a u in the reply box of an open waiting row, and does nothing with U under a dialog", async () => {
+  atMonday();
+  items = [asked(1, true)];
+  routes();
+  const page = start();
+  const row = await page.findByRole("button", { name: /^Question 1\?/ });
+  fireEvent.click(row);
+  const field = await page.findByRole("textbox");
+  field.focus();
+  expect(fireEvent.keyDown(field, { key: "u" })).toBe(true);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(row);
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  row.focus();
+  press("u");
+  dialog.remove();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(readMarks()).toEqual([]);
+});
+
+it("gives the update message for U on a loop of an older linked gateway", async () => {
+  items = [];
+  linked([farQuestion]);
+  const page = start();
+  (await page.findByRole("button", { name: /^Which disk\?/ })).focus();
+  press("u");
+  expect((await page.findByRole("alert")).textContent)
+    .toBe("Update the gateway “homelab” to mark its items as read.");
+  expect(outgoing).toEqual([]);
+});
+
+it("marks a loop that Previous opens on a phone", async () => {
+  onPhone();
+  atMonday();
+  items = [asked(1, false), asked(2, false)];
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 2\?/ }));
+  await waitFor(() => expect(readMarks()).toEqual([marked(2, true)]));
+  fireEvent.click(page.getByRole("button", { name: "Previous" }));
+  await waitFor(() => expect(readMarks()).toEqual([marked(2, true), marked(1, true)]));
+});
+
+it("marks a loop that Reopen opens", async () => {
+  atMonday();
+  const closed = { id: "q_1", type: "question", agent: orla, place: { kind: "main" }, text: "Question 1?",
+    href: "/chat/orla", closed: { at: monday - day, by: "agent", unanswered: true } };
+  items = [];
+  let open = false;
+  routes((url) => {
+    if (url === "/api/me/open-loops/handled") { open = true; items = [asked(1, false)]; }
+    return url === "/api/me/open-loops" ? Response.json({ items, closed: open ? [] : [closed], questionCheck }) : undefined;
+  });
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Closed by agents/ }));
+  fireEvent.click(page.getByRole("button", { name: "Reopen: Question 1?" }));
+  await waitFor(() => expect(readMarks()).toEqual([marked(1, true)]));
+});
+
+it("marks the open row that Undo brings back, when it is unread again", async () => {
+  atMonday();
+  const first = { ...asked(1, false), place: thread.place };
+  items = [first];
+  closing([{ id: "th_9", closed: false, generation: 1 }]);
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 1\?/ }));
+  const marks = () => requests.filter(({ url }) => url === "/api/me/open-loops/read").length;
+  await waitFor(() => expect(marks()).toBe(1));
+  const links = page.getByRole("link", { name: "Open thread" }).parentElement!;
+  fireEvent.click(within(links).getByRole("button", { name: "Close thread" }));
+  await gone(page, /Question 1\?/);
+  // The gateway gives the reopened question as unread.
+  fireEvent.click(await page.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(marks()).toBe(2));
+});
+
+it("brings a far row into view when it is marked unread on a phone", async () => {
+  onPhone();
+  atMonday();
+  items = Array.from({ length: 13 }, (_, i) => asked(i + 1, false));
+  const seen: string[] = [];
+  HTMLElement.prototype.scrollIntoView = function () { seen.push(this.textContent!); };
+  onTestFinished(() => { delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+  routes();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Question 10\?/ }));
+  for (const n of [11, 12, 13]) {
+    fireEvent.click(page.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(readMarks().at(-1)).toEqual(marked(n, true)));
+  }
+  fireEvent.click(page.getByRole("button", { name: "Mark as unread" }));
+  expect(document.activeElement?.textContent).toMatch(/^Question 13\?/);
+  expect(seen.at(-1)).toContain("Question 13?");
+});
+
+// Last: it turns continuous sessions off.
 it("is not available without continuous sessions", async () => {
   durable = false;
   routes();

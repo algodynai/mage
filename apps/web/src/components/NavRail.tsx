@@ -107,10 +107,10 @@ export function NavRail(props: {
         <Tooltip label="Open loops" placement="right">
           <a link href={withBase(sectionHome("open-loops"))} class="nav-rail-button"
             aria-current={section() === "open-loops" ? "page" : undefined}
-            aria-label={hasWaitingQuestion() ? "Open loops, Waiting for you" : "Open loops"}>
+            aria-label={hasWaitingQuestion() ? "Open loops, unread" : "Open loops"}>
             <Icon name="inbox" size={18} aria-hidden="true" />
             <Show when={hasWaitingQuestion()}>
-              <span class="agents-nav-unread" role="img" aria-label="Waiting for you" />
+              <span class="agents-nav-unread" role="img" aria-label="Unread" />
             </Show>
           </a>
         </Tooltip>

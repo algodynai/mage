@@ -7,6 +7,8 @@ export type OpenLoop = {
   status: "waiting" | "new" | "working" | "quiet";
   /** YYYY-MM-DD, only on a question or a waiting memory loop. */
   due?: string;
+  /** Only on a waiting item. An older linked gateway sends none. */
+  read?: boolean;
   agent: { id: string; name: string; avatar?: string };
   place: {
     kind: "main" | "thread" | "room" | "room-thread" | "none" | "memory";
@@ -57,6 +59,20 @@ export async function setOpenLoopHandled(
     headers: { "Content-Type": "application/json" },
     // The gateway requires `at`, and does not use it for a memory loop.
     body: JSON.stringify({ id: rawAgentId(id, gateway), at: at ?? 0, handled, thread, reply }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error ?? "The request failed. Try again.");
+  }
+}
+
+/** Marks a waiting loop as read or unread. `text` is the text that the user saw. */
+export async function setOpenLoopRead({ id, text, gateway }: Pick<OpenLoop, "id" | "text" | "gateway">, read: boolean) {
+  const response = await apiFetch(path(gateway, "/read"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: rawAgentId(id, gateway), text, read }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {

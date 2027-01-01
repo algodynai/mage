@@ -9,6 +9,8 @@ import { refreshRooms } from "../../lib/rooms";
 import { closeItem, closeWord, inClosedThreads, reopenItem, sameThread } from "./close";
 import { createGatewayReads } from "./gateway-reads";
 import { linkLabel, roomOf } from "./linked";
+import { createPlaces } from "./places";
+import { createReadMarks } from "./read-marks";
 import { connect, createDraftFiles, drafts, drop, keepFiles, patch, post, running, seen, setDrafts, threadKey, unsent, type Draft, type Open, type Section } from "./outbox";
 import { refuseStop, type Recipient } from "./reply";
 
@@ -54,12 +56,8 @@ async function sendMark(item: OpenLoop, mark: number): Promise<boolean> {
 /** Only a multi-user gateway has impersonation. There, an unknown status sends no mark. */
 const sectionOf = ({ status }: OpenLoop): Section => status === "new" ? "replies" : "waiting";
 
-/** A memory loop can have no date. It comes after all dated items. */
-const since = ({ at }: OpenLoop) => at ?? Number.MAX_SAFE_INTEGER;
-
-/** The server order of questions: with a due date first, earliest first, then the longest wait. */
-const byDue = (a: OpenLoop, b: OpenLoop) =>
-  (a.due ?? "9999-99-99").localeCompare(b.due ?? "9999-99-99") || since(a) - since(b);
+/** An older linked gateway sends no read state: its loops take no mark. */
+const takesMarks = ({ gateway, read }: OpenLoop) => gateway === undefined || read !== undefined;
 
 const mayMark = () => !capabilities.multiUser || impersonationStatus()?.active === false;
 
@@ -102,6 +100,14 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
   const [threadClosed, setThreadClosed] = createSignal<ReadonlySet<string>>(new Set());
   createEffect(() => keepFiles([...going().values()].flatMap(({ draft }) => draft?.files ?? [])));
   onCleanup(() => keepFiles([]));
+  const marks = createReadMarks((gateway) => reads.count(gateway));
+  const places = createPlaces();
+  const listedById = createMemo(() => new Map(list().map((item) => [item.id, item])));
+  /** The item of the list, while it waits for me. A held row of a quiet item waits no more. */
+  const waitingItem = (id: string) => {
+    const item = listedById().get(id);
+    return item?.status === "waiting" ? item : undefined;
+  };
   /** A row with unsent text, or with a send that runs, stays in its section. */
   const holds = (draft: Draft) => unsent(draft) || !!draft.sending || draft.error !== undefined;
   const word = (item: OpenLoop) => closeWord(item, threadClosed().has(item.id));
@@ -150,6 +156,8 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     batch(() => {
       setClosed((current) => new Map([...current]
         .filter(([, hidden]) => hidden.gateway !== gateway || hidden.last >= read)));
+      marks.listed(gateway, read);
+      places.listed(gateway, items.filter((item) => item.status === "waiting"), read, (item) => !marks.read(item));
       setList(gateway, items);
       setClosesOf(gateway, closed);
       if (gateway === undefined) {
@@ -224,6 +232,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       new Map([...rows].filter(([, row]) => row.item.gateway !== gateway));
     setLists((current) => new Map([...current].filter(([name]) => name !== gateway)));
     setCloses((current) => new Map([...current].filter(([name]) => name !== gateway)));
+    places.forget(gateway);
     setDrafts(others);
     setKept(others);
     setGoing(others);
@@ -289,6 +298,17 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     });
   });
 
+  // An open loop is read while the page shows. A failed mark goes out again after the next list read.
+  createEffect(() => {
+    list();
+    const id = open()?.item.id;
+    if (!id || !visible() || !mayMark()) return;
+    untrack(() => {
+      const item = waitingItem(id);
+      if (item && takesMarks(item) && !marks.read(item)) void marks.save(item, true).catch(() => {});
+    });
+  });
+
   onMount(() => {
     onCleanup(connect({
       sent: (item) => {
@@ -301,7 +321,9 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     // The sends that failed while the page was away.
     for (const draft of drafts().values()) if (draft.error !== undefined && !draft.sending) comeBack(draft);
     let burst: ReturnType<typeof setTimeout> | undefined;
-    const update = () => {
+    const update = (event: Event) => {
+      // The user comes back to the tab: a new visit. The places stay under an open loop.
+      if (event.type === "visibilitychange" && !document.hidden && !untrack(open)) places.revisit(reads.count);
       setVisible(!document.hidden);
       if (!document.hidden) void refresh();
     };
@@ -350,7 +372,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
       }
     }
     for (const { item, section } of left.values()) sections[section].push(item);
-    waiting.sort(byDue);
+    waiting.sort(places.compare);
     replies.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     for (const [id, { section, above }] of going()) {
       const ids = sections[section].map((item) => item.id);
@@ -373,6 +395,22 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     // The same words twice must be announced twice.
     setAnnouncement("");
     if (!next.failed) queueMicrotask(() => setAnnouncement(next.text));
+  };
+
+  /** Switches a waiting loop between read and unread. An open loop is always read: `close` folds it first. */
+  const toggleRead = (id: string, close: () => void) => {
+    const item = waitingItem(id);
+    if (!item || going().has(id) || !mayMark()) return;
+    if (!takesMarks(item)) {
+      return show({ text: `Update the gateway “${item.gateway}” to mark its items as read.`, failed: true });
+    }
+    const isOpen = open()?.item.id === id;
+    const read = !isOpen && !marks.read(item);
+    if (isOpen) close();
+    setAnnouncement("");
+    queueMicrotask(() => setAnnouncement(`Marked as ${read ? "read" : "unread"}`));
+    void marks.save(item, read)
+      .catch((error) => show({ text: `Couldn’t mark as ${read ? "read" : "unread"}. ${reason(error)}`, failed: true }));
   };
 
   const closedElsewhere = (item: OpenLoop) => item.status === "quiet" ? seen.get(item.id) : undefined;
@@ -665,6 +703,17 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     waitingIds: () => rows().waiting.map((item) => item.id),
     replyIds: () => rows().replies.map((item) => item.id),
     item: (id: string) => rows().byId.get(id),
+    /** Undefined on a row that is not a waiting loop. */
+    toggleRead,
+    unreadFirst: () => places.unreadFirst(rows().waiting),
+    markable: (id: string) => {
+      const item = waitingItem(id);
+      return !!item && takesMarks(item);
+    },
+    unread: (id: string) => {
+      const item = waitingItem(id);
+      return item && !marks.read(item);
+    },
     working: () => rows().working,
     agentClosed,
     reopen,

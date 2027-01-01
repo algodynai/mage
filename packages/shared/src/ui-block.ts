@@ -27,7 +27,7 @@ const RUNTIME_KEY = /^(k|type|steps|__.*)$/;
 const SENTENCE_CALL = "ToAssistant";
 const ACTING_CALLS = new Set(["Query", "Mutation", "Action"]);
 /** A list of these components holds data only, never a component. */
-const DATA_COMPONENTS = new Set(["BarChart", "Compare", "Table"]);
+const DATA_COMPONENTS = new Set(["BarChart", "Compare", "Flow", "LineChart", "Table"]);
 
 /** `text` is the length of the value when an operator turns it into a text. */
 type Measure = { nodes: number; depth: number; characters: number; text: number };
@@ -402,12 +402,12 @@ export function lostParts(meta: ParseResult["meta"] | undefined): boolean {
 }
 
 /** An entry that the parser left out moves values: one of the list that gives them their places, or a value of a row. */
-const LOST_PLACE = /^\/(options\/\d+|columns\/\d+|labels\/\d+|rows\/\d+\/values\/\d+)$/;
+const LOST_PLACE = /^\/(options\/\d+|columns\/\d+|labels\/\d+|rows\/\d+\/values\/\d+|series\/\d+(\/(name|values)(\/\d+)?)?|links\/\d+(\/(from|to))?)$/;
 
 /** The statement of a component. An inline one has only its component ID, which starts with the statement. */
 const statementOf = (element: ElementNode) => element.componentId?.split(".")[0] ?? element.statementId;
 
-/** Whether the values of a Compare, Table or BarChart can stand at a wrong place, by the errors of the parser. */
+/** Whether the entries of a Compare, Table, BarChart, LineChart or Flow can stand at a wrong place, by the errors of the parser. */
 export function movedPlaces(meta: ParseResult["meta"] | undefined): (element: ElementNode) => boolean {
   const moved = new Set(meta?.errors.filter((error) => LOST_PLACE.test(error.path))
     .map((error) => `${error.component}:${error.statementId}`));

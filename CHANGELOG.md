@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Web chat: a drawn block can hold three more components: **LineChart** (1 to 4 lines over time), **Flow** (parts and links, which Mage lays out) and **Diagram** (a Mermaid sequence or state diagram). Their libraries load only when a block needs them. No agent is told about them yet. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - Web chat: a drawn block can hold a `Button` that answers in the chat with one sentence and the values of the page. An answered page folds to **You answered**, and **Show the page** opens it again. Other places show the button as its label in brackets. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - Web chat: the Memory panel has a Context tab with what fills the context of Main or a thread, the cache hit rate and the cost. Superadmins choose who sees it in Admin → Agent management.
 - The gateway gives the context, cache and cost of Main or a private thread, since the last memory refresh (`GET /api/agents/:id/context`). On a multi-user gateway, superadmins can read it by default. `contextDetails.multiUser` changes who can. See [Context details](docs/api.md#context-details).

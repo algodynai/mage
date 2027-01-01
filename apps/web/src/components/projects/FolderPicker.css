@@ -1,0 +1,90 @@
+/* The folder picker: 520 by 572 px on a desktop, and a full-height bottom sheet on a phone. */
+.ui-modal.ui-modal--sheet.folder-picker { width: min(520px, 100%); height: min(572px, calc(100dvh - 120px)); }
+.folder-picker .ui-modal__header { padding: 20px 24px 12px; }
+.folder-picker .ui-modal__header h2 { font: 600 18px/24px var(--font); }
+.folder-picker .ui-modal__body { display: flex; flex: 1; flex-direction: column; gap: 0; overflow: hidden; padding: 0; }
+.folder-picker .ui-modal__footer { flex-wrap: wrap; min-height: 64px; padding: 12px 24px 16px; box-shadow: inset 0 1px var(--line); }
+.folder-picker .ui-button { height: 36px; border: 0; }
+.folder-picker .ui-button--secondary { background: var(--field); }
+.folder-picker .ui-button--secondary:hover:not(:disabled) { background: var(--selected); }
+.folder-picker .ui-button--primary { min-width: 0; background: var(--ink); color: var(--on-ink); }
+.folder-picker .fp-use span { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-picker .ui-modal__footer .fp-new { padding-left: 0; background: none; color: var(--ink-muted); }
+.fp-space { flex: 1; }
+.fp-hint { color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.fp-error { flex-basis: 100%; margin: 0; color: var(--danger); font: 400 13px/18px var(--font); }
+
+.fp-field { position: relative; flex: none; margin: 0 24px; }
+.fp-field > .lucide { position: absolute; top: 12px; left: 12px; color: var(--ink-faint); pointer-events: none; }
+.fp-field input {
+  box-sizing: border-box; width: 100%; height: 40px; padding: 0 40px 0 37px;
+  border: 0; border-radius: var(--r-md); background: var(--field); color: var(--ink); font: 400 14px/20px var(--font);
+}
+.fp-field input::placeholder { color: var(--ink-faint); }
+.fp-field input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.fp-field button {
+  position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 32px; height: 32px;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-muted); cursor: pointer;
+}
+
+.fp-way { display: flex; flex: none; align-items: center; gap: 2px; min-height: 30px; margin: 10px 18px 0; overflow-x: auto; scrollbar-width: none; color: var(--ink-muted); }
+.fp-way button {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: inherit; font: 400 13px/18px var(--font); white-space: nowrap; cursor: pointer;
+}
+.fp-way button:hover { background: var(--hover); color: var(--ink); }
+.fp-way button[aria-current] { color: var(--ink); font-weight: 500; }
+.fp-way .lucide { flex: none; width: 14px; height: 14px; }
+
+/* A gateway with no answer shows no way. Its message keeps the place that it has below the way. */
+.fp-field + .fp-list { margin-top: 40px; }
+.fp-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 12px; overscroll-behavior: contain; scrollbar-width: thin; }
+.fp-list h3 { margin: 0; padding: 10px 10px 4px; color: var(--ink-muted); font: 600 12px/16px var(--font); }
+.fp-row {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 11px; align-items: center;
+  min-height: 40px; padding: 4px 10px; border-radius: var(--r-md); cursor: pointer;
+}
+.fp-row--two { min-height: 50px; }
+.fp-row[aria-selected="true"], .fp-row:active { background: var(--selected); }
+.fp-row > .lucide { color: var(--ink-muted); }
+.fp-names { min-width: 0; }
+.fp-name, .fp-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-name { font: 400 14px/20px var(--font); }
+.fp-row--two .fp-name { font-weight: 500; }
+.fp-name b { font-weight: 700; }
+.fp-path { color: var(--ink-muted); font: 400 13px/17px var(--font); }
+.fp-meta { display: flex; align-items: center; gap: 8px; color: var(--ink-faint); font: 400 12px/16px var(--font); }
+
+.fp-note { max-width: 46ch; margin: 0; padding: 14px 10px; color: var(--ink-muted); font: 400 14px/21px var(--font); }
+.fp-note b { display: block; color: var(--ink); font-weight: 500; }
+.fp-note p { margin: 0; }
+.fp-note .ui-button { margin-top: 12px; }
+
+.fp-naming { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 11px; align-items: center; padding: 4px 10px; }
+.fp-naming > .lucide { color: var(--ink-muted); }
+.fp-naming input { min-width: 0; height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--field); color: var(--ink); font: 400 14px/20px var(--font); }
+.fp-naming [role="alert"] { grid-column: 2 / 4; color: var(--danger); font: 400 13px/18px var(--font); }
+
+/* The grey rows show only when the answer is not there at once, so a fast answer does not flash. */
+.fp-slow { animation: fp-appear 0s 150ms both; }
+@keyframes fp-appear { from { visibility: hidden; } to { visibility: visible; } }
+.fp-slow div { display: flex; align-items: center; gap: 11px; height: 40px; padding: 0 10px; }
+.fp-slow i { height: 10px; border-radius: var(--r-xs); background: var(--selected); }
+.fp-slow i:first-child { width: 16px; height: 14px; }
+
+@media (max-width: 760px) {
+  .ui-modal.ui-modal--sheet.folder-picker { width: 100%; height: 100dvh; border-radius: 0; }
+  .folder-picker .ui-modal__header { padding: 20px 16px 12px; }
+  .folder-picker .ui-modal__footer { padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .folder-picker .ui-button { height: 44px; min-height: 44px; }
+  .fp-field { margin: 0 16px; }
+  .fp-field input, .fp-naming input { height: 44px; font-size: 16px; }
+  .fp-field > .lucide { top: 14px; }
+  .fp-field button { top: 0; right: 0; width: 44px; height: 44px; }
+  .fp-way { margin: 10px 10px 0; }
+  .fp-way button { height: 44px; }
+  .fp-list { padding-inline: 6px; }
+  .fp-row { min-height: 48px; }
+  .fp-row--two { min-height: 56px; }
+  .fp-row[aria-selected="true"]:not(:active) { background: none; }
+}

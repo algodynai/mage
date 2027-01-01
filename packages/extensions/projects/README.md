@@ -39,6 +39,17 @@ Each agent of a person can read the messages of the person's projects and write 
 
 Known limits: in a shared room, the text of other members is in the context of the agent and can influence what it sends for the member who started the turn. In a private chat, a retry with other words, or after Stop, is a new message. In a room, a second instruction to the same project needs a new message of the person, after the turn.
 
+## Folder picker
+
+The gateway gives the folder picker its folder names, never files. It writes nothing, and a new folder is made only at the create of a project.
+
+- `GET /api/projects/folders` is for a person who can choose any folder. `GET /api/admin/projects/folders` is for the superadmin, who chooses the Projects folder. Both refuse an admin who views Mage as another person.
+- **Private:** recent folders, their names and the mark "a project works here" come only from the runs and projects of the person who asks. The folder names of the server are not private for a person who can choose any folder. This includes the folders of other people in the Projects folder.
+- All reads run in a short child process (`folder-reader.ts`), which the gateway stops after 5 seconds. A read that hangs does not stop the gateway.
+- On macOS, a search does not go into Desktop, Documents, Downloads, Movies, Music, Pictures, Public, Library or a drive, unless it starts inside one. A list looks for no `.git` on these folders.
+
+See [API](../../../docs/api.md#folder-picker).
+
 ## Permissions
 
 A superadmin of a multi-user gateway sets three keys on **Settings → Administration → Projects**, or with `/api/admin/projects`. A change applies at once, without a restart. A single-user gateway ignores them: everything is open.

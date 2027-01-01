@@ -10,6 +10,7 @@ import { ExtensionOperationBusyError, isExtensionLoaded } from "../extensions/re
 import { notifySidebarChanged } from "../extensions/sidebar.js";
 import { createAdminSettingsRouter } from "./admin-routes.js";
 import { writeConfig } from "./config-writer.js";
+import { answerFolders, type FolderDeps } from "./projects-new.js";
 
 const ChangeSchema = z.object({ use: LevelSchema, chooseFolder: LevelSchema, projectsFolder: z.string().trim().min(1) })
   .partial().strict().refine((change) => Object.keys(change).length > 0);
@@ -67,7 +68,7 @@ async function saveSettings(c: Context) {
   }
 }
 
-export function createProjectsSettingsRoutes(deps: {
+export function createProjectsSettingsRoutes(deps: FolderDeps & {
   isSuperadmin: (c: Context) => Promise<boolean>;
   checkWriteOrigin: MiddlewareHandler;
 }) {
@@ -78,6 +79,8 @@ export function createProjectsSettingsRoutes(deps: {
     await next();
   });
   routes.get("/", (c) => c.json(readSettings()));
+  // The folder picker for the Projects folder. A superadmin can save any path, also when nobody can choose a folder.
+  routes.get("/folders", (c) => answerFolders(c, deps));
   routes.put("/", (c) => saveSettings(c));
   return routes;
 }

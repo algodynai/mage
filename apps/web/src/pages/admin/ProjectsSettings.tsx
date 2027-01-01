@@ -2,7 +2,8 @@ import { Navigate } from "@solidjs/router";
 import { Show, createSignal, createUniqueId, type Accessor } from "solid-js";
 import type { GatewayName } from "../../api/gateway";
 import { saveProjectsSettings, type ProjectsSettingsData } from "../../api/projects-settings";
-import { FolderBox, FolderPathDialog } from "../../components/projects/Folder";
+import { FolderBox } from "../../components/projects/Folder";
+import { FolderPicker } from "../../components/projects/FolderPicker";
 import { PermissionRow, permissionRank, SettingsPage, SettingsSection, type PermissionLevel } from "../../components/settings";
 import { Icon } from "../../components/ui/Icon";
 import { Notice } from "../../components/ui/Notice";
@@ -66,7 +67,7 @@ function Settings(props: { gateway: GatewayName }) {
           value={current().chooseFolder} disabled={current().use === "off"} save={(chooseFolder) => save({ chooseFolder })}
           levelLine={(level) => current().use === "off" ? "Nobody uses Projects now." : chooseFolderLines[lower(level, current().use)]} />
       </SettingsSection>
-      <ProjectsFolder settings={current()} choose={(projectsFolder) => save({ projectsFolder })} />
+      <ProjectsFolder gateway={props.gateway} settings={current()} choose={(projectsFolder) => save({ projectsFolder })} />
     </>}</Show>
   </>;
 }
@@ -79,7 +80,7 @@ function blocked({ use, chooseFolder }: ProjectsSettingsData) {
   return use === "admin" ? "Admins" : "Admins and team members";
 }
 
-function ProjectsFolder(props: { settings: ProjectsSettingsData; choose(path: string): Promise<void> }) {
+function ProjectsFolder(props: { gateway: GatewayName; settings: ProjectsSettingsData; choose(path: string): Promise<void> }) {
   const noteId = createUniqueId();
   const [choosing, setChoosing] = createSignal(false);
   const short = () => props.settings.projectsFolderShort ?? props.settings.projectsFolder;
@@ -98,7 +99,9 @@ function ProjectsFolder(props: { settings: ProjectsSettingsData; choose(path: st
       </p>
     }</Show>
     <Show when={choosing()}>
-      <FolderPathDialog title="Choose the Projects folder" folder={props.settings.projectsFolder} choose={props.choose} onClose={() => setChoosing(false)} />
+      {/* Without a folder, it opens at Home with `projects` highlighted. */}
+      <FolderPicker gateway={props.gateway} endpoint="/api/admin/projects/folders" title="Choose the Projects folder"
+        folder={short() ?? "~/projects"} choose={props.choose} onClose={() => setChoosing(false)} />
     </Show>
   </SettingsSection>;
 }

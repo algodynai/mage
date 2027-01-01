@@ -26,6 +26,7 @@ type Setting = { use: string; chooseFolder: string; projectsFolder?: string; pro
 function open(path = "/settings/admin/projects", options: {
   setting?: Partial<Setting>; role?: string; multiUser?: boolean; projects?: boolean;
   put?: (body: Partial<Setting>) => Response | undefined;
+  folders?: (url: URL) => Response | Promise<Response>;
 } = {}) {
   const multiUser = options.multiUser ?? true;
   const user = multiUser ? { id: "mira", name: "Mira", approved: true, role: options.role ?? "superadmin" } : undefined;
@@ -48,6 +49,12 @@ function open(path = "/settings/admin/projects", options: {
         : { version: 2, multiUser: true, extensions, user: { id: "operator", role: "superadmin" } });
     }
     if (resource === "/api/relay/gateways") return Response.json({ gateways: multiUser ? [] : [{ name: "Harbor" }] });
+    if (resource === "/api/admin/projects/folders") {
+      if (options.folders) return options.folders(new URL(String(input), location.origin));
+      const path = new URL(String(input), location.origin).searchParams.get("path");
+      if (path === null) return Response.json({ recent: [], places: [{ path: "~" }] });
+      return Response.json({ path, found: true, folders: path === "~" ? [{ path: "~/notes" }, { path: "~/projects" }] : [] });
+    }
     if (resource === "/api/admin/features") return Response.json({}, { status: 500 });
     if (resource === "/api/admin/projects") {
       if (init?.method !== "PUT") return Response.json(setting);
@@ -132,33 +139,153 @@ it.each([
   expect(!!note.querySelector(".lucide-triangle-alert")).toBe(!!who);
 });
 
-it("sets and changes the Projects folder in a dialog, with the gateway's refusal at the field", async () => {
-  const { writes } = open(undefined, { put: (body) => body.projectsFolder === "/nope"
-    ? Response.json({ error: "That folder does not exist." }, { status: 400 }) : undefined });
+it("chooses the Projects folder with the picker, which stays with the refusal of the gateway", async () => {
+  const { writes, calls } = open(undefined, { put: (body) => body.projectsFolder === "~/notes"
+    ? Response.json({ error: "Mage cannot use that folder." }, { status: 400 }) : undefined });
+  fireEvent.click(await folderButton());
+  const dialog = () => within(scope().getByRole("dialog", { name: "Choose the Projects folder" }));
+  const option = (name: string) => waitFor(() => dialog().getByRole("option", { name }));
+  // Without a current folder it opens at Home, with `projects` highlighted.
+  expect((await option("projects")).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(await option("notes"));
+  fireEvent.click(await waitFor(() => dialog().getByRole("button", { name: "Use “notes”" })));
+  const error = await waitFor(() => dialog().getByRole("alert"));
+  expect(error.textContent).toBe("Mage cannot use that folder.");
+  fireEvent.click(dialog().getByRole("button", { name: "Home" }));
+  fireEvent.click(await option("projects"));
+  fireEvent.click(await waitFor(() => dialog().getByRole("button", { name: "Use “projects”" })));
+  await waitFor(() => expect(queryByRole(document.body, "dialog")).toBeNull());
+  const section = await folderSection();
+  expect(within(section).getByRole("button", { name: "Change the Projects folder, now ~/projects" })).toBeTruthy();
+  expect(writes).toEqual([{ projectsFolder: "~/notes" }, { projectsFolder: "~/projects" }]);
+  expect(calls).toContain("GET /api/admin/projects/folders");
+  expect(location.pathname).toBe("/settings/admin/projects");
+});
+
+it("shows only the check of the computer when the gateway of the settings does not answer", async () => {
+  open("/settings/admin/projects?gateway=Harbor", { multiUser: false, folders: () => Response.json({ error: "gateway_offline" }, { status: 502 }) });
   fireEvent.click(await folderButton());
   const dialog = within(await scope().findByRole("dialog", { name: "Choose the Projects folder" }));
-  const field = dialog.getByRole("textbox", { name: "Folder path" }) as HTMLInputElement;
-  fireEvent.input(field, { target: { value: "/nope" } });
-  fireEvent.click(dialog.getByRole("button", { name: "Use this folder" }));
-  const error = await dialog.findByRole("alert");
-  expect(error.textContent).toBe("That folder does not exist.");
-  expect(field.getAttribute("aria-invalid")).toBe("true");
-  expect(field.getAttribute("aria-describedby")).toBe(error.id);
-  fireEvent.input(field, { target: { value: "/Users/mira/work/projects" } });
-  fireEvent.click(dialog.getByRole("button", { name: "Use this folder" }));
-  await waitFor(() => expect(queryByRole(document.body, "dialog")).toBeNull());
+  expect((await dialog.findByText("Harbor isn’t answering.")).nextElementSibling!.textContent).toBe("Check that it’s awake and online.");
+});
 
-  const section = await folderSection();
-  const change = within(section).getByRole("button", { name: "Change the Projects folder, now ~/work/projects" });
-  expect(change.textContent).toBe("projects~/work/projectsChange");
-  expect(section.textContent).toContain("A project called Pricing page, started by Maria, goes in ~/work/projects/maria/pricing-page. If you change the folder, existing projects stay where they are.");
-  expect(section.textContent).not.toContain("until you choose one");
-  fireEvent.click(change);
-  const again = within(await scope().findByRole("dialog", { name: "Choose the Projects folder" }));
-  expect((again.getByRole("textbox", { name: "Folder path" }) as HTMLInputElement).value).toBe("/Users/mira/work/projects");
-  fireEvent.click(again.getByRole("button", { name: "Cancel" }));
-  expect(queryByRole(document.body, "dialog")).toBeNull();
-  expect(writes).toEqual([{ projectsFolder: "/nope" }, { projectsFolder: "/Users/mira/work/projects" }]);
+const drive = (input: URL) => {
+  const path = input.searchParams.get("path");
+  if (path === null) return Response.json({ recent: [], places: [{ path: "~" }, { path: "/Volumes/Archive" }] });
+  if (path === "~/notes") return Response.json({ path, found: true, folders: [], problem: "permission" });
+  return Response.json({ path, found: true, folders: path === "~" ? [{ path: "~/notes" }] : [{ path: "/Volumes/Archive/projects" }] });
+};
+const picker = async () => {
+  fireEvent.click(await folderButton());
+  return within(await scope().findByRole("dialog", { name: "Choose the Projects folder" }));
+};
+
+it("offers no choice of a drive, also when the picker opens below the start", async () => {
+  open(undefined, { setting: { projectsFolder: "/Volumes/Archive/projects", projectsFolderShort: "/Volumes/Archive/projects" }, folders: drive });
+  const dialog = await picker();
+  await dialog.findByRole("option", { name: "projects" });
+  expect(await dialog.findByText("Pick a folder inside")).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: /^Use/ })).toBeNull();
+});
+
+it("offers no choice of a folder with a known problem, also for its typed path", async () => {
+  open(undefined, { folders: drive });
+  const dialog = await picker();
+  const field = dialog.getByRole("combobox");
+  fireEvent.input(field, { target: { value: "~/notes/" } });
+  await dialog.findByText("Mage has no permission to look in notes.");
+  fireEvent.input(field, { target: { value: "~/notes" } });
+  await dialog.findByRole("option", { name: "notes" });
+  expect(dialog.queryByRole("button", { name: "Use “notes”" })).toBeNull();
+});
+
+it("keeps the Enter of the New folder field from the page behind the picker", async () => {
+  const { writes } = open();
+  const dialog = await picker();
+  await dialog.findByRole("option", { name: "projects" });
+  fireEvent.click(dialog.getByRole("button", { name: "New folder" }));
+  const name = dialog.getByRole("textbox", { name: "New folder name" });
+  fireEvent.input(name, { target: { value: "fresh" } });
+  // The picker closes on this key. The default action would then press the control that gets the focus.
+  expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(false);
+  await waitFor(() => expect(writes).toEqual([{ projectsFolder: "~/fresh" }]));
+});
+
+it("does not give Home a new name in New folder, also from the folder above it", async () => {
+  const { writes } = open(undefined, { folders: (url) => {
+    const path = url.searchParams.get("path");
+    if (path === null) return Response.json({ recent: [], places: [{ path: "~" }] });
+    if (path === "/Users/mira") return Response.json({ path: "~", found: true, folders: [] });
+    return Response.json({ path, found: true, folders: path === "/Users" ? [{ path: "~" }] : [] });
+  } });
+  const dialog = await picker();
+  fireEvent.input(dialog.getByRole("combobox"), { target: { value: "/Users/" } });
+  fireEvent.click(await dialog.findByRole("button", { name: "New folder" }));
+  fireEvent.input(dialog.getByRole("textbox", { name: "New folder name" }), { target: { value: "mira" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
+  expect((await dialog.findByRole("alert")).textContent).toBe("Users already has a folder called “mira”.");
+  expect(writes).toEqual([]);
+});
+
+/** `/Users`, where Home is after the 1,000 folders that show. The answer for Home waits for `home()`. */
+function cutUsers() {
+  let home!: () => void;
+  const answered = new Promise<void>((resolve) => { home = resolve; });
+  const folders = async (url: URL) => {
+    const path = url.searchParams.get("path");
+    if (path === null) return Response.json({ recent: [], places: [{ path: "~" }] });
+    if (path === "/Users/mira") {
+      await answered;
+      return Response.json({ path: "~", found: true, folders: [] });
+    }
+    if (path === "/Users/new") {
+      await answered;
+      return Response.json({ path, found: false, folders: [] });
+    }
+    return Response.json({ path, found: true, folders: [], cut: true });
+  };
+  return { home, folders };
+}
+const nameIn = async (dialog: Awaited<ReturnType<typeof picker>>, name: string) => {
+  fireEvent.input(dialog.getByRole("combobox"), { target: { value: "/Users/" } });
+  fireEvent.click(await dialog.findByRole("button", { name: "New folder" }));
+  fireEvent.input(dialog.getByRole("textbox", { name: "New folder name" }), { target: { value: name } });
+  fireEvent.click(dialog.getByRole("button", { name: "Create" }));
+};
+
+it("does not give Home a new name when the list above it is cut", async () => {
+  const users = cutUsers();
+  const { writes } = open(undefined, { folders: users.folders });
+  const dialog = await picker();
+  await nameIn(dialog, "mira");
+  users.home();
+  expect((await dialog.findByRole("alert")).textContent).toBe("Users already has a folder called “mira”.");
+  expect(writes).toEqual([]);
+});
+
+it("saves nothing when the person cancels the new folder before the check ends", async () => {
+  const users = cutUsers();
+  const { writes } = open(undefined, { folders: users.folders });
+  const dialog = await picker();
+  await nameIn(dialog, "new");
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  users.home();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(writes).toEqual([]);
+  expect(dialog.getByRole("button", { name: "Back" })).toBeTruthy();
+});
+
+it("saves nothing when the person types the same name again after a cancel", async () => {
+  const users = cutUsers();
+  const { writes } = open(undefined, { folders: users.folders });
+  const dialog = await picker();
+  await nameIn(dialog, "new");
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await dialog.findByRole("button", { name: "New folder" }));
+  fireEvent.input(await dialog.findByRole("textbox", { name: "New folder name" }), { target: { value: "new" } });
+  users.home();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(writes).toEqual([]);
 });
 
 it("reads and saves on the linked gateway of the page", async () => {

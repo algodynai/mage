@@ -1,16 +1,38 @@
-// The two routes of the New project form. The person comes from the request only.
-import { createProjectFor, newProjectOptions, newProjectRefusal } from "@mage/extension-projects";
+// The routes of the New project form and of its folder picker. The person comes from the request only.
+import {
+  canChooseFolder, createProjectFor, newProjectOptions, newProjectRefusal, readPickerFolders,
+} from "@mage/extension-projects";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
+import { loadConfig } from "../config/index.js";
 import { durableModeEnabledFor } from "../durable-mode/resolve.js";
 import { isExtensionLoaded } from "../extensions/registry.js";
 
 const CreateSchema = z.object({ title: z.string(), lead: z.string().min(1), folder: z.string().optional() }).strict();
 
-export function createProjectFormRoutes(deps: {
+/** What both addresses of the folder picker need. */
+export type FolderDeps = {
   getUserId: (c: Context) => Promise<string | undefined>;
-  checkWriteOrigin: MiddlewareHandler;
-}) {
+  /** True while an admin views the app as another person. */
+  isImpersonating: (c: Context) => Promise<boolean>;
+};
+
+/** The answer of the folder picker, for both of its addresses. The caller checks the rule of its address. */
+export async function answerFolders(c: Context, deps: FolderDeps) {
+  c.header("Cache-Control", "no-store");
+  if (await deps.isImpersonating(c)) {
+    return c.json({ error: "You cannot choose folders while you view Mage as another person." }, 403);
+  }
+  const userId = await deps.getUserId(c);
+  try {
+    const query = { path: c.req.query("path"), search: c.req.query("search") };
+    return c.json(await readPickerFolders(userId, query, c.req.raw.signal));
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+  }
+}
+
+export function createProjectFormRoutes(deps: FolderDeps & { checkWriteOrigin: MiddlewareHandler }) {
   const routes = new Hono();
 
   /** The account of the request, or the refusal for it. A single-user gateway needs no account. */
@@ -26,6 +48,14 @@ export function createProjectFormRoutes(deps: {
     }
     return { userId };
   }
+
+  routes.get("/projects/folders", async (c) => {
+    const userId = await deps.getUserId(c);
+    if (isExtensionLoaded("multiUser") && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
+    if (!isExtensionLoaded("projects")) return c.json({ error: "not_found" }, 404);
+    if (!await canChooseFolder(loadConfig(), userId)) return c.json({ error: "You cannot choose folders on this gateway." }, 403);
+    return answerFolders(c, deps);
+  });
 
   routes.get("/projects/new", async (c) => {
     const found = await person(c);

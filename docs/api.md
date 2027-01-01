@@ -147,6 +147,8 @@ For a superadmin of a multi-user gateway with the `projects` extension on. Other
 - `GET /api/admin/projects` returns `{ use, chooseFolder, projectsFolder?, projectsFolderShort? }`. The short form uses `~` for the home folder.
 - `PUT /api/admin/projects` takes one or more of `use`, `chooseFolder` and `projectsFolder`, and returns the same shape. Mage checks the folder, creates it when it is missing and saves its real path. A folder that it cannot use gives 400 `{ error }` with a message for the person. The change is in the settings audit (`projects.update`).
 
+- `GET /api/admin/projects/folders` is the [folder picker](#folder-picker) for the Projects folder.
+
 ### Subagent settings
 
 - `GET /api/admin/subagents` returns `{ available, builtinModels, profiles, builtin, editablePicks, clis }`. `builtin` has a row `{ provider, fast?, strong? }` for each provider with a credential and a model, and for each provider with a saved pick. A pick is `{ model, name }`. A pick that is not in the model list also has `missing: true`, and its `name` is the model ID. `editablePicks: true` says that the gateway can save picks. The hop limit is on the [Agent Conversations](#agent-conversations-settings) routes.
@@ -573,6 +575,16 @@ The New project form uses two routes. The account comes from the request only. B
 - `POST /api/projects` takes `{ title, lead, folder? }` and returns the result of `project_create`. A refusal is 400 `{ error }` with a message for the person. The route needs a trusted `Origin`.
 
 Both give 401 without a needed account, 404 with Projects off, and 403 `{ error }` for a person who cannot create a project or has Natural conversations off.
+
+### Folder picker
+
+`GET /api/projects/folders` is for a person who can choose any folder (both `use` and `chooseFolder` allow it). `GET /api/admin/projects/folders` is for the superadmin of a multi-user gateway. Both take the same query and answer the same way. Both give 401 and 404 as the routes next to them do. Else a refusal is 403 with no folder, also while an admin views Mage as another person. Both pass to a linked gateway.
+
+A `Folder` is `{ path, git?: true, blocked?: true }`. Each `path` is absolute, with `~` in place of the home folder of the gateway. The create of a project and the Projects settings accept this form. `git` says that the folder has a `.git`. `blocked` says that Mage cannot read a recent folder.
+
+- No query: `{ recent, places }`. `recent` has at most 4 folders of the caller's runs and projects, newest first, each with `at` and sometimes `by` (the project title or the agent name). `places` is the home folder, then the drives.
+- `?path=~/code`: `{ path, found, git?: { branch? }, project?, folders, cut?, problem? }`. `folders` has the folders and folder links, without hidden ones, at most 1,000 (then `cut`). `git` also counts a repo around the folder. `project` is the title of an active project of the caller in this folder. `problem` is `macos`, `permission` or `timeout`. A path that is not absolute and does not start with `~` gives 400.
+- `?search=bill&path=~/code` (`path` is optional): `{ folders, cut? }`. At most 50 folders whose name contains the text, without a difference between capital and small letters. `cut` says that the search stopped after 3 seconds.
 
 ### Sidebar items of extensions
 

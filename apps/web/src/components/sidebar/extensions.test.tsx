@@ -533,62 +533,313 @@ describe("New project with a linked gateway", () => {
   });
 });
 
+const folders = "/api/projects/folders";
+const start = { recent: [{ path: "~/code/orchard", git: true, by: "Design QA", at: new Date(Date.now() - 6 * 60_000).toISOString() }],
+  places: [{ path: "~" }, { path: "/Volumes/Archive" }] };
+const picker = (name = "Choose a folder") => within(within(document.body).getByRole("dialog", { name }));
+const newProject = () => within(within(document.body).getByRole("dialog", { name: "New project" }));
+const option = (name: RegExp) => vi.waitFor(() => picker().getByRole("option", { name }));
+
 describe("New project with a folder", () => {
-  it("keeps one folder for each gateway, takes the name from it and never sends the folder of another one", async () => {
-    two();
-    const sent = formRoutes({
-      [local]: offers(lead), [studioNew]: offers(lead),
-      "/api/projects": () => Response.json({ id: "p1", leadAgentId: "project-lead", threadId: "t-1" }),
-    });
-    const { form } = await openForm();
-    const box = () => form.getByRole("button", { name: /Choose a folder/ }) as HTMLButtonElement;
-    expect(box().disabled).toBe(true);
-    expect(form.getByText("Pick a gateway first.")).toBeTruthy();
-    form.getByRole("radio", { name: "studio" }).click();
-    await vi.waitFor(() => expect(form.getByText("Folder on studio")).toBeTruthy());
-    box().click();
-    const path = within(document.body).getByRole("dialog", { name: "Choose a folder" });
-    expect(within(document.body).queryByRole("dialog", { name: "New project" })).toBeNull();
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    expect(path.isConnected).toBe(false);
-    const again = () => within(within(document.body).getByRole("dialog", { name: "New project" }));
-    again().getByRole("button", { name: /Choose a folder/ }).click();
-    const field = within(within(document.body).getByRole("dialog", { name: "Choose a folder" }));
-    fireEvent.input(field.getByRole("textbox", { name: "Folder path" }), { target: { value: "/srv/repos/website/" } });
-    field.getByRole("button", { name: "Use this folder" }).click();
-    await vi.waitFor(() => expect(within(document.body).getByRole("dialog", { name: "New project" })).toBeTruthy());
-    expect((again().getByLabelText("Name") as HTMLInputElement).value).toBe("website");
-    expect(again().getByRole("button", { name: "Change folder, now /srv/repos/website/" }).textContent).toContain("Change");
-
-    again().getByRole("radio", { name: "This computer" }).click();
-    await vi.waitFor(() => expect(again().getByText("Folder on this computer")).toBeTruthy());
-    await vi.waitFor(() => expect((again().getByRole("button", { name: "Create project" }) as HTMLButtonElement).disabled).toBe(false));
-    expect(again().queryByRole("button", { name: /Change folder/ })).toBeNull();
-    again().getByRole("button", { name: "Create project" }).click();
-    await vi.waitFor(() => expect(sent).toEqual([["/api/projects", { title: "website", lead: "project-lead" }]]));
-  });
-
-  it("sends the folder, and drops it after Remove", async () => {
+  it("offers the recent folders, and sends the clicked one until Remove", async () => {
     give(projects());
-    const sent = formRoutes({ [local]: offers(lead), "/api/projects": () => Response.json({ error: "Choose an absolute folder." }, { status: 400 }) });
-    const { type } = await openForm();
-    const form = () => within(within(document.body).getByRole("dialog", { name: "New project" }));
-    const submit = () => form().getByRole("button", { name: "Create project" }) as HTMLButtonElement;
-    type("Name", "Orchard");
-    const choose = await vi.waitFor(() => form().getByRole("button", { name: /Choose a folder/ }));
-    expect(form().getByText("Folder")).toBeTruthy();
-    choose.click();
-    const field = within(within(document.body).getByRole("dialog", { name: "Choose a folder" }));
-    fireEvent.input(field.getByRole("textbox", { name: "Folder path" }), { target: { value: "~/code/orchard" } });
-    field.getByRole("button", { name: "Use this folder" }).click();
+    const sent = formRoutes({ [local]: offers(lead), [folders]: () => Response.json(start),
+      "/api/projects": () => Response.json({ error: "Choose an absolute folder." }, { status: 400 }) });
+    await openForm();
+    (await vi.waitFor(() => newProject().getByRole("button", { name: /Choose a folder/ }))).click();
+    const recent = await option(/orchard/);
+    expect(recent.textContent).toBe("orchard~/code/orchardDesign QA, 6m ago");
+    expect(picker().getByRole("option", { name: /Home/ })).toBeTruthy();
+    expect(picker().getByRole("option", { name: /Archive/ })).toBeTruthy();
+    recent.click();
+    await vi.waitFor(() => expect((newProject().getByLabelText("Name") as HTMLInputElement).value).toBe("orchard"));
+    const submit = () => newProject().getByRole("button", { name: "Create project" }) as HTMLButtonElement;
     await vi.waitFor(() => expect(submit().disabled).toBe(false));
     submit().click();
-    await vi.waitFor(() => expect(form().getByRole("alert").textContent).toBe("Choose an absolute folder."));
-    form().getByRole("button", { name: "Remove folder" }).click();
+    await vi.waitFor(() => expect(newProject().getByRole("alert").textContent).toBe("Choose an absolute folder."));
+    newProject().getByRole("button", { name: "Remove folder" }).click();
     submit().click();
     await vi.waitFor(() => expect(sent.map(([, body]) => body)).toEqual([
-      { title: "Orchard", lead: "project-lead", folder: "~/code/orchard" }, { title: "Orchard", lead: "project-lead" },
+      { title: "orchard", lead: "project-lead", folder: "~/code/orchard" }, { title: "orchard", lead: "project-lead" },
     ]));
+  });
+
+  const at = (path: string) => `${folders}?${new URLSearchParams({ path })}`;
+  const listing = (path: string, ...rows: object[]) => () => Response.json({ path, found: true, folders: rows });
+  /** Home with one Git repo `code`, which holds `docs`. */
+  const tree = () => ({ [local]: offers(lead), [folders]: () => Response.json(start),
+    [at("~")]: listing("~", { path: "~/code", git: true }, { path: "~/notes" }),
+    [at("~/code")]: listing("~/code", { path: "~/code/docs" }), [at("~/notes")]: listing("~/notes") });
+  async function openPicker(routes: Parameters<typeof formRoutes>[0] = tree()) {
+    give(projects());
+    const sent = formRoutes(routes);
+    await openForm();
+    (await vi.waitFor(() => newProject().getByRole("button", { name: /Choose a folder/ }))).click();
+    return sent;
+  }
+  const way = () => picker().getByRole("navigation", { name: "Location" }).textContent;
+  const chosen = (path: string) => vi.waitFor(() => expect(newProject().getByRole("button", { name: `Change folder, now ${path}` })).toBeTruthy());
+
+  it("opens folders, goes back by the way above the list, and uses the open folder", async () => {
+    await openPicker();
+    (await option(/Home/)).click();
+    expect((await option(/code/)).textContent).toBe("codeGit repo");
+    expect(way()).toBe("This computerHome");
+    expect(picker().getByText("Pick a folder inside")).toBeTruthy();
+    expect(picker().queryByRole("button", { name: /^Use/ })).toBeNull();
+    picker().getByRole("option", { name: /code/ }).click();
+    await option(/docs/);
+    expect(way()).toBe("This computerHomecode");
+    picker().getByRole("button", { name: "Home" }).click();
+    (await option(/code/)).click();
+    await option(/docs/);
+    picker().getByRole("button", { name: "Use “code”" }).click();
+    await chosen("~/code");
+  });
+
+  it("checks the name of a new folder, and chooses the new path without a write", async () => {
+    const sent = await openPicker();
+    (await option(/Home/)).click();
+    await option(/notes/);
+    picker().getByRole("button", { name: "New folder" }).click();
+    const field = picker().getByRole("textbox", { name: "New folder name" });
+    const create = (name: string) => {
+      fireEvent.input(field, { target: { value: name } });
+      picker().getByRole("button", { name: "Create" }).click();
+    };
+    const refusal = () => picker().getByRole("alert").textContent;
+    create(" ");
+    expect(refusal()).toBe("Type a name.");
+    create("a:b");
+    expect(refusal()).toBe("A folder name can’t contain / or :");
+    for (const name of [".", ".."]) {
+      create("a:b");
+      create(" ");
+      create(name);
+      expect(refusal()).toBe("A folder name can’t contain / or :");
+    }
+    create("Notes");
+    expect(refusal()).toBe("Home already has a folder called “Notes”.");
+    create("orchard");
+    await chosen("~/orchard");
+    expect(sent).toEqual([]);
+  });
+
+  const field = () => picker().getByRole("combobox", { name: "Search folders or type a path" }) as HTMLInputElement;
+  const write = (value: string) => fireEvent.input(field(), { target: { value } });
+  const search = (text: string, path?: string) => `${folders}?${new URLSearchParams({ search: text, ...(path && { path }) })}`;
+  const options = () => picker().queryAllByRole("option").map((row) => row.textContent);
+  const shows = (...rows: string[]) => vi.waitFor(() => expect(options()).toEqual(rows));
+  const button = (name: string) => picker().queryByRole("button", { name });
+
+  it("searches from the open folder in two groups, and ignores a late answer", async () => {
+    let answer!: (response: Response) => void;
+    let cancelled: AbortSignal | null | undefined;
+    await openPicker({ ...tree(),
+      [search("bil", "~/code")]: () => new Promise<Response>((resolve) => { answer = resolve; }),
+      [search("bill", "~/code")]: () => Response.json({ cut: true, folders: [{ path: "~/code/billing", git: true }, { path: "~/old/Billing" }] }),
+      [search("zz", "~/code")]: () => Response.json({ folders: [] }) });
+    const held = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === search("bil", "~/code")) cancelled = init?.signal;
+      return held(input, init);
+    }));
+    (await option(/Home/)).click();
+    (await option(/code/)).click();
+    await option(/docs/);
+    write("bil");
+    await vi.waitFor(() => expect(answer).toBeTruthy());
+    write("bill");
+    await shows("billing~/code/billingGit repo", "Billing~/old/Billing");
+    expect(cancelled?.aborted).toBe(true);
+    answer(Response.json({ folders: [{ path: "~/late" }] }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(options()).toHaveLength(2);
+    expect(picker().getByRole("group", { name: "In code" }).textContent).toContain("billing");
+    expect(picker().getByRole("group", { name: "Elsewhere on this computer" }).textContent).toContain("~/old/Billing");
+    expect(picker().getAllByRole("option")[1]!.querySelector("b")!.textContent).toBe("Bill");
+    expect(picker().getByText("The search stopped early. Type more of the name, or the full path.")).toBeTruthy();
+    picker().getByRole("button", { name: "Clear" }).click();
+    await shows("docs");
+    write("zz");
+    await vi.waitFor(() => expect(picker().getByText("No folder name contains “zz”.")).toBeTruthy());
+    expect(picker().getByText("Try a shorter word, or type the full path.")).toBeTruthy();
+  });
+
+  /** `/srv/repos` holds `website`. `.cache` is hidden, so it is in no list. */
+  const server = () => ({ ...tree(),
+    [at("/srv/repos")]: listing("/srv/repos", { path: "/srv/repos/website", git: true }, { path: "/srv/repos/api" }),
+    [at("/srv/repos/website")]: listing("/srv/repos/website"),
+    [at("/srv/repos/.cache")]: listing("/srv/repos/.cache"),
+    ...Object.fromEntries(["websit", "wbsite", "fresh", "web"].map((name) =>
+      [at(`/srv/repos/${name}`), () => Response.json({ path: `/srv/repos/${name}`, found: false, folders: [] })])),
+    [at("/no/where")]: () => Response.json({ path: "/no/where", found: false, folders: [] }),
+    [at("/no")]: () => Response.json({ path: "/no", found: false, folders: [] }) });
+
+  it("reads a typed or pasted path, also in quotes, with a slash, or of a hidden folder", async () => {
+    await openPicker(server());
+    await option(/Home/);
+    write("'/srv/repos/'");
+    await shows("websiteGit repo", "api");
+    expect(way()).toBe("This computer/srvrepos");
+    write("/srv/repos/web");
+    await shows("websiteGit repo");
+    expect(button("Use “web”")).toBeNull();
+    write("/srv/repos/.cache");
+    await vi.waitFor(() => expect(button("Use “.cache”")).toBeTruthy());
+    write("\"/srv/repos/website\"");
+    await vi.waitFor(() => expect(button("Use “website”")).toBeTruthy());
+    button("Use “website”")!.click();
+    await chosen("/srv/repos/website");
+  });
+
+  it("offers near names and to create a missing folder, and says when a path has nothing", async () => {
+    const sent = await openPicker(server());
+    await option(/Home/);
+    write("/no/where");
+    await vi.waitFor(() => expect(picker().getByText("Nothing at /no/where.")).toBeTruthy());
+    expect(picker().getByText("Start with ~ for your home folder.")).toBeTruthy();
+    write("/srv/repos/wbsite");
+    await vi.waitFor(() => expect(picker().getByText("There’s no “wbsite” in repos.")).toBeTruthy());
+    expect(picker().getByRole("group", { name: "Did you mean" }).textContent).toContain("/srv/repos/website");
+    write("/srv/repos/fresh");
+    await vi.waitFor(() => expect(picker().getByText("There’s no “fresh” in repos.")).toBeTruthy());
+    picker().getByRole("button", { name: "Create it" }).click();
+    await chosen("/srv/repos/fresh");
+    expect(sent).toEqual([]);
+  });
+
+  const press = (key: string, more: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement!, { key, ...more });
+  const highlighted = () => document.getElementById(field().getAttribute("aria-activedescendant") ?? "")?.textContent;
+
+  it("works with the keys: highlight, open, go up, complete a path and use a folder", async () => {
+    await openPicker();
+    await option(/Home/);
+    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    expect(highlighted()).toContain("orchard");
+    press("ArrowDown");
+    expect(highlighted()).toBe("Home");
+    press("ArrowUp");
+    press("ArrowUp");
+    expect(highlighted()).toBe("Archive");
+    fireEvent.pointerMove(picker().getByRole("option", { name: /Home/ }), { pointerType: "mouse" });
+    expect(highlighted()).toBe("Home");
+    press("Enter");
+    await shows("codeGit repo", "notes");
+    press("ArrowRight");
+    await shows("docs");
+    press("Backspace");
+    await shows("codeGit repo", "notes");
+    expect(highlighted()).toBe("codeGit repo");
+    press("ArrowLeft");
+    await option(/Home/);
+    expect(highlighted()).toBe("Home");
+    write("~/co");
+    await shows("codeGit repo");
+    press("Tab");
+    await shows("docs");
+    expect(field().value).toBe("~/code/");
+    press("Enter");
+    await chosen("~/code");
+
+    // A chosen folder opens its parent, with the folder highlighted.
+    newProject().getByRole("button", { name: "Change folder, now ~/code" }).click();
+    await shows("codeGit repo", "notes");
+    expect(highlighted()).toBe("codeGit repo");
+    press("ArrowDown");
+    press("Enter");
+    await vi.waitFor(() => expect(picker().getByText("No folders in here.")).toBeTruthy());
+    expect(way()).toBe("This computerHomenotes");
+    press("Enter", { metaKey: true });
+    await chosen("~/notes");
+  });
+
+  it("closes the name field, then clears the text, then closes the picker with Escape, never the form", async () => {
+    await openPicker();
+    (await option(/Home/)).click();
+    await option(/notes/);
+    picker().getByRole("button", { name: "New folder" }).click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(picker().getByRole("textbox", { name: "New folder name" })));
+    press("Escape");
+    expect(picker().queryByRole("textbox", { name: "New folder name" })).toBeNull();
+    write("~/co");
+    press("Escape");
+    expect(field().value).toBe("");
+    press("Escape");
+    expect(newProject().getByRole("button", { name: "Choose a folder" })).toBeTruthy();
+  });
+
+  it("does not focus the field on a touch screen, so no keyboard opens", async () => {
+    const media = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => ({ ...media?.(query), matches: query.includes("pointer: coarse"), addEventListener() {}, removeEventListener() {} }));
+    await openPicker();
+    await option(/Home/);
+    expect(document.activeElement).toBe(picker().getByRole("button", { name: "Back" }));
+    picker().getByRole("option", { name: /Home/ }).click();
+    await option(/notes/);
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  it("shows a slow gateway, then no folder at all when it does not answer, until Try again", async () => {
+    let reply!: (response: Response) => void;
+    await openPicker({ ...tree(), [at("~")]: () => new Promise<Response>((resolve) => { reply = resolve; }) });
+    (await option(/Home/)).click();
+    await vi.waitFor(() => expect(picker().getByRole("status", { name: "Loading folders" })).toBeTruthy());
+    expect(way()).toBe("This computerHome");
+    expect(field()).toBeTruthy();
+    await vi.waitFor(() => expect(reply).toBeTruthy());
+    reply(Response.json({ error: "gateway_offline" }, { status: 502 }));
+    await vi.waitFor(() => expect(picker().getByText("Mage isn’t answering.")).toBeTruthy());
+    expect(picker().getByText("Check that it’s awake and online. You can also go back and leave the folder empty.")).toBeTruthy();
+    expect(options()).toEqual([]);
+    expect(picker().queryByRole("navigation", { name: "Location" })).toBeNull();
+    picker().getByRole("button", { name: "Try again" }).click();
+    await vi.waitFor(() => expect(picker().getByRole("status", { name: "Loading folders" })).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    reply(Response.json({ path: "~", found: true, folders: [{ path: "~/code" }] }));
+    await shows("code");
+  });
+
+  it.each([
+    [403, "You can’t choose folders on this gateway.", false],
+    [500, "Couldn’t load the folders.", true],
+  ])("says why after a %s", async (status, text, retry) => {
+    await openPicker({ [local]: offers(lead), [folders]: () => Response.json({ error: "no" }, { status }) });
+    await vi.waitFor(() => expect(picker().getByText(text)).toBeTruthy());
+    expect(!!button("Try again")).toBe(retry);
+  });
+
+  it.each([
+    ["macos", "macOS won’t let Mage look in Documents.", false],
+    ["permission", "Mage has no permission to look in Documents.", false],
+    ["timeout", "Documents isn’t answering.", true],
+  ])("shows a folder with the problem %s, which cannot be used", async (problem, text, retry) => {
+    await openPicker({ ...tree(), [at("~")]: listing("~", { path: "~/Documents" }),
+      [at("~/Documents")]: () => Response.json({ path: "~/Documents", found: true, folders: [], problem }) });
+    (await option(/Home/)).click();
+    (await option(/Documents/)).click();
+    await vi.waitFor(() => expect(picker().getByText(text)).toBeTruthy());
+    expect(button("Use “Documents”")).toBeNull();
+    expect(button("New folder")).toBeNull();
+    expect(!!button("Try again")).toBe(retry);
+    picker().getByRole("button", { name: "Home" }).click();
+    expect((await option(/Documents/)).querySelector(".lucide-folder-lock") !== null).toBe(problem !== "timeout");
+  });
+
+  it.each([
+    [{ found: false }, "New folder. Mage makes it with the project."],
+    [{ found: true, project: "Design QA", git: { branch: "main" } }, "Design QA works in this folder too."],
+    [{ found: true, git: { branch: "main" } }, "Git repo, on main."],
+    [{ found: true, git: {} }, "Git repo."],
+    [{ found: true }, "Not a Git repo, so workers can’t open PRs from here."],
+    [{ found: true, problem: "timeout" }, ""],
+  ])("tells below the chosen folder about %j", async (facts, text) => {
+    await openPicker({ ...tree(), [at("~/code/orchard")]: () => Response.json({ path: "~/code/orchard", folders: [], ...facts }) });
+    (await option(/orchard/)).click();
+    const line = () => document.getElementById(newProject().getByRole("button", { name: /Change folder/ }).getAttribute("aria-describedby")!)!;
+    await chosen("~/code/orchard");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(line().textContent).toBe(text);
   });
 });
 

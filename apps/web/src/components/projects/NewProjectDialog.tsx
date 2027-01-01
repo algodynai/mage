@@ -1,6 +1,7 @@
 /* New → New project. One dialog for the New menu and for Add on a group page. */
 import { createResource, createSignal, createUniqueId, For, Show } from "solid-js";
 import { createProject, fetchNewProject, NoAnswer, Refused } from "../../api/new-project";
+import { fetchFolderListing } from "../../api/folders";
 import { qualifiedAgentId, type GatewayName } from "../../api/gateway";
 import { knownAgents, loadAgents } from "../../lib/agent-list";
 import { gatewayAgents } from "../../lib/room-agents";
@@ -9,7 +10,8 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Modal } from "../ui/Modal";
 import { Select } from "../ui/Select";
-import { FolderBox, folderName, FolderPathDialog } from "./Folder";
+import { FolderBox, folderName } from "./Folder";
+import { FolderPicker } from "./FolderPicker";
 import "./NewProjectDialog.css";
 
 const LEAD = "project-lead";
@@ -73,6 +75,19 @@ export function NewProjectDialog(props: {
     setFolders(next);
     if (path !== undefined && !name().trim()) setName(folderName(path).slice(0, 120));
   }
+  // The line below the chosen folder. While it loads, after an error and with a problem, there is none.
+  const chosenFolder = () => options()?.chooseFolder && folder() ? { gateway: picked()!.gateway, path: folder()! } : undefined;
+  const [facts] = createResource(chosenFolder, async ({ gateway, path }) =>
+    ({ gateway, path, listing: await fetchFolderListing(gateway, "/api/projects/folders", path, AbortSignal.timeout(15_000)).catch(() => undefined) }));
+  function folderLine() {
+    const answer = facts.loading ? undefined : facts();
+    const listing = answer && answer.gateway === picked()?.gateway && answer.path === folder() ? answer.listing : undefined;
+    if (!listing || listing.problem) return "";
+    if (!listing.found) return "New folder. Mage makes it with the project.";
+    if (listing.project) return `${listing.project} works in this folder too.`;
+    if (listing.git) return listing.git.branch ? `Git repo, on ${listing.git.branch}.` : "Git repo.";
+    return "Not a Git repo, so workers can’t open PRs from here.";
+  }
   const linked = () => props.gateways.length > 1 || props.gateways[0] !== undefined;
   const folderLabel = () => !linked() || !picked() ? "Folder" : `Folder on ${picked()!.gateway ?? "this computer"}`;
   const ready = () => !!name().trim() && !!picked() && !!lead() && !saving();
@@ -96,9 +111,10 @@ export function NewProjectDialog(props: {
     }
   }
 
-  // The form is away while the path field is open, so Escape closes only that one. The values stay here.
+  // The form is away while the picker is open, so Escape closes only that one. The values stay here.
   return <Show when={!choosing()} fallback={
-    <FolderPathDialog title="Choose a folder" folder={folder()} choose={setFolder} onClose={() => setChoosing(false)} />
+    <FolderPicker gateway={picked()!.gateway} endpoint="/api/projects/folders" title="Choose a folder" folder={folder()} optional
+      choose={setFolder} onClose={() => setChoosing(false)} />
   }><Modal sheet title="New project" class="new-project-dialog" initialFocus={nameInput()} onClose={props.onClose}
     dismissible={!saving()} footer={<>
       <Button size="lg" disabled={saving()} onClick={props.onClose}>Cancel</Button>
@@ -145,7 +161,7 @@ export function NewProjectDialog(props: {
               </Show>
             </div>
             <p id={`${id}-folder`} class="np-help">
-              {picked() ? "The code or documents the workers will use. Leave it empty if there are none." : "Pick a gateway first."}
+              {folder() ? folderLine() : picked() ? "The code or documents the workers will use. Leave it empty if there are none." : "Pick a gateway first."}
             </p>
           </div>
         </Show>

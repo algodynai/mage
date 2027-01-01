@@ -1,4 +1,4 @@
-import type { AgentMemory, FileAttachment, InTurnMode } from "@mage/shared/types";
+import type { AgentContextDetails, AgentMemory, FileAttachment, InTurnMode } from "@mage/shared/types";
 import { refreshingActivity } from "../lib/agent-activity";
 import { API_BASE, apiFetch } from "./core";
 
@@ -68,6 +68,9 @@ export const startThreadWithMessage = (
   message, clientSendId, ...(attachments?.length ? { attachments } : {}),
 }, 5 * 60_000);
 export const fetchMemory = (agentId: string) => request<AgentMemory>(agentId, "/memory");
+/** What fills the context of Main or of a private thread, and what the chat cost since the last memory refresh. */
+export const fetchContextDetails = (agentId: string, thread?: string) =>
+  request<AgentContextDetails>(agentId, `/context${thread ? `?thread=${encodeURIComponent(thread)}` : ""}`);
 
 export async function dropMemoryTopic(agentId: string, topicId: string, title: string) {
   const response = await apiFetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/memory/topics/${encodeURIComponent(topicId)}/drop`, {

@@ -104,5 +104,8 @@ export const savePersonalSkills = (agentId: string, ids: string[], gateway?: Gat
 export const fetchManagementMode = (gateway?: GatewayName) => request<ManagementModeSetting>("/api/admin/agent-management", gateway);
 export const saveManagementMode = (mode: ManagementMode, gateway?: GatewayName) => request<ManagementModeSetting>("/api/admin/agent-management", gateway, body("PUT", { mode }));
 export const fetchCliRuntimes = (gateway?: GatewayName) => request<ManagementModeSetting>("/api/admin/cli-runtimes", gateway);
+export const fetchContextAccess = (gateway?: GatewayName) => request<ManagementModeSetting>("/api/admin/context-details", gateway);
+export const saveContextAccess = (level: ManagementMode, gateway?: GatewayName) =>
+  request<ManagementModeSetting>("/api/admin/context-details", gateway, body("PUT", { level }));
 export const saveCliRuntimes = (level: ManagementMode, gateway?: GatewayName, warningAccepted?: boolean) =>
   request<ManagementModeSetting>("/api/admin/cli-runtimes", gateway, body("PUT", warningAccepted ? { level, warningAccepted } : { level }));

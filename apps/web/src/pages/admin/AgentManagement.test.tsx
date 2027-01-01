@@ -128,6 +128,7 @@ it.each([
   expect(permissions.getAllByRole("radiogroup")).toEqual([
     permissions.getByRole("radiogroup", { name: "Who can create and edit agents" }),
     group,
+    permissions.getByRole("radiogroup", { name: "Who can see context and cost" }),
   ]);
   expect(permissions.queryByRole("button", { name: "Save" })).toBeNull();
   fireEvent.click(within(group).getByRole("radio", { name: pick }));
@@ -398,4 +399,73 @@ it("updates the Subagents Device choices when local CLI access changes on the pa
   await waitFor(() => expect(scope.getByRole("radiogroup", { name: "Who can use the server's CLIs" }).getAttribute("aria-busy")).not.toBe("true"));
   dialog = await openPicker();
   expect(dialog.queryByRole("tab", { name: "Codex CLI" })).toBeNull();
+});
+
+const contextPath = "/api/admin/context-details";
+const contextName = "Who can see context and cost";
+/** The page with the context level answered by `answer`; the two other settings answer as usual. */
+function renderContextRow(answer: (method: string) => Response, address = "/admin/agent-management") {
+  setCapabilitiesForTests({ multiUser: true, extensions: {}, user: { id: "mira", role: "superadmin", name: "Mira" } });
+  history.replaceState(null, "", address);
+  const writes: [string, unknown][] = [];
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const path = new URL(input, location.origin).pathname;
+    if (path.endsWith("/capabilities")) return Response.json({ multiUser: true, extensions: {}, user: { id: "operator", role: "superadmin" } });
+    if (path.endsWith(contextPath)) {
+      if (init?.method === "PUT") writes.push([path, JSON.parse(String(init.body))]);
+      return answer(init?.method ?? "GET");
+    }
+    return Response.json({ mode: "off", locked: false, source: "default" });
+  });
+  dispose = render(() => <Router><Route path="/admin/agent-management" component={AgentManagement} /></Router>, document.body);
+  return writes;
+}
+const described = (group: Element) => group.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent);
+
+it.each([
+  ["/admin/agent-management", contextPath, "the gateway's server"],
+  ["/admin/agent-management?gateway=Harbor", `/api/relay/gateways/Harbor${contextPath}`, "Harbor"],
+])("saves who sees context and cost with one click and no dialog (%s)", async (address, path) => {
+  const writes = renderContextRow((method) => Response.json(method === "PUT"
+    ? { mode: "anyone", locked: false, source: "ui" } : { mode: "superadmin", locked: false, source: "default" }), address);
+  const scope = within(document.body);
+  const group = await scope.findByRole("radiogroup", { name: contextName });
+  expect(scope.getAllByRole("radiogroup").indexOf(group)).toBe(2);
+  expect(described(group)).toEqual([
+    "Adds a Context tab to the Memory panel of agent chats: what fills the context, the cache hit rate and the cost at list prices. People see it for their own chats only.",
+    "Only superadmins see the Context tab.",
+  ]);
+  expect(within(group).getByRole("radio", { name: "Superadmins", checked: true })).toBeTruthy();
+  fireEvent.click(within(group).getByRole("radio", { name: "Anyone" }));
+  await scope.findByText("Every approved user sees the Context tab.");
+  expect(warning()).toBeNull();
+  expect(writes).toEqual([[path, { level: "anyone" }]]);
+});
+
+it("shows that mage.json locks who sees context and cost", async () => {
+  const writes = renderContextRow(() => Response.json({ mode: "admin", locked: true, source: "config" }));
+  const group = await within(document.body).findByRole("radiogroup", { name: contextName });
+  expect(described(group)).toContain("Set in mage.json. Remove contextDetails.multiUser there to change it here.");
+  fireEvent.click(within(group).getByRole("radio", { name: "Anyone" }));
+  expect(writes).toEqual([]);
+});
+
+it("shows no row and no error for an older linked gateway without the setting", async () => {
+  renderContextRow(() => Response.json({ error: "not_found" }, { status: 404 }), "/admin/agent-management?gateway=Harbor");
+  const scope = within(document.body);
+  await cliControls();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(scope.queryByRole("radiogroup", { name: contextName })).toBeNull();
+  expect(scope.queryByRole("alert")).toBeNull();
+});
+
+it("says so and offers Retry when who sees context and cost cannot be loaded", async () => {
+  let failing = true;
+  renderContextRow(() => failing ? Response.json({ error: "x" }, { status: 500 })
+    : Response.json({ mode: "superadmin", locked: false, source: "default" }));
+  const alert = await waitFor(() => getByRole(document.body, "alert"));
+  expect(alert.textContent).toContain("Couldn't load who can see context and cost.");
+  failing = false;
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await within(document.body).findByRole("radiogroup", { name: contextName })).toBeTruthy();
 });

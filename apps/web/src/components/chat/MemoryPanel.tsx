@@ -41,6 +41,8 @@ export function memoryFraction(gauge?: AgentMemory["gauge"]) {
 export function MemoryPanel(props: {
   agentName: string;
   data?: AgentMemory;
+  /** Says that the gauge reads Main, when another chat is open next to it. */
+  mainChat?: boolean;
   fetchedAt?: number;
   loading: boolean;
   error?: boolean;
@@ -170,6 +172,7 @@ export function MemoryPanel(props: {
       <Show when={!props.data && !busy() && props.loading}><p role="status">Loading memory…</p></Show>
       <Show when={props.data}>
         <div class="memory-gauge" classList={{ "memory-full": full() }}>
+          <Show when={props.mainChat}><p class="memory-gauge-scope">Main chat</p></Show>
           <div class="memory-gauge-top">
             <strong>{full() ? "Getting full" : "Plenty of room"}</strong>
             <Show when={props.fetchedAt}>{(time) => <time dateTime={new Date(time()).toISOString()}>Updated {shortTime.format(time())}</time>}</Show>

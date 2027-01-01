@@ -489,7 +489,7 @@ it("keeps a question that its agent withdrew for 7 days, and reopens it as it wa
   const complete = vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ system, prompt }) =>
     system.startsWith("You read the last turn of a chat") && prompt.includes("Shall I order seeds?")
       && !prompt.includes("Tidy up")
-      ? JSON.stringify({ kind: "question", question: "Should the agent order seeds?", due: "2027-03-01", answered: [] }) : null);
+      ? JSON.stringify({ kind: "question", question: "Should the agent order seeds?", due: "2999-03-01", answered: [] }) : null);
   try {
     await loops(gateway);
     gateway.script("Shall I order seeds?");

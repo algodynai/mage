@@ -14,7 +14,9 @@ type Loop = { id: string; type: string; status: string; text: string; at: number
 type CheckInput = { agent: string; person: string; today: string; openQuestions: { id: string; question: string }[];
   messagesBeforeReply: string; agentReply: string };
 /** What the model says about one reply. `answers` names open questions by their text. */
-type Verdict = { kind?: "question" | "offer" | "none"; question?: string; due?: string; answers?: string[] };
+type Verdict = { kind?: "question" | "offer" | "none"; question?: string; due?: string; answers?: string[];
+  /** Names an open question by its text. Another value goes to the gateway as an ID. */
+  repeats?: string | null };
 
 const maintenance = { provider: "anthropic", model: "claude-sonnet-5-5" };
 
@@ -47,8 +49,9 @@ async function stubCheck(verdict: (input: CheckInput) => Verdict | string | null
     const result = await verdict(input);
     if (result === null || typeof result === "string") return result;
     const { kind = "none", question = null, due = null, answers = [] } = result;
+    const repeats = input.openQuestions.find((open) => open.question === result.repeats)?.id ?? result.repeats ?? null;
     const answered = input.openQuestions.filter((open) => answers.includes(open.question)).map(({ id }) => id);
-    return "```json\n" + JSON.stringify({ kind, question, due, answered }) + "\n```";
+    return "```json\n" + JSON.stringify({ kind, question, repeats, due, answered }) + "\n```";
   });
   const checked = (reply: string, count = 1) => vi.waitFor(() =>
     expect(inputs.filter(({ agentReply }) => agentReply === reply).length).toBeGreaterThanOrEqual(count));
@@ -74,11 +77,11 @@ it("lists a question of Main and of a private thread, with the exchange that ask
     const nursery = await thread(gateway, "Nursery");
     const check = await stubCheck(({ agentReply }) =>
       agentReply.startsWith("Which colour") ? { kind: "question", question: "Which colour should the shed get?" }
-        : agentReply.startsWith("Shall I order") ? { kind: "question", question: "Should the agent order seeds?", due: "2027-03-01" }
+        : agentReply.startsWith("Shall I order") ? { kind: "question", question: "Should the agent order seeds?", due: "2999-03-01" }
           : agentReply.startsWith("Done") ? { kind: "offer", question: "Do you want more detail?" }
             : {});
     await ask(gateway, "Paint the shed.", "Which colour do you want?");
-    await ask(gateway, "Restock the nursery.", "Shall I order seeds by 1 March 2027?", nursery);
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds by 1 March 2999?", nursery);
     await ask(gateway, "Count the jars.", "Done. Want more detail?");
 
     const items = await vi.waitFor(async () => {
@@ -88,7 +91,7 @@ it("lists a question of Main and of a private thread, with the exchange that ask
     });
     await check.checked("Done. Want more detail?");
     expect(items.map(({ type, text, due, place, href }) => [type, text, due, place.kind, href])).toEqual([
-      ["question", "Should the agent order seeds?", "2027-03-01", "thread", "/chat/pilot?thread=" + nursery],
+      ["question", "Should the agent order seeds?", "2999-03-01", "thread", "/chat/pilot?thread=" + nursery],
       ["question", "Which colour should the shed get?", undefined, "main", "/chat/pilot"],
     ]);
     expect(items[0]).toMatchObject({ agent: { id: "pilot" }, place: { thread: { id: nursery, title: "Nursery" } } });
@@ -179,6 +182,88 @@ it("keeps a question through a change of subject and a restart, and removes only
     // No agent closed an answered question.
     expect((await call(gateway, "local", "/api/me/open-loops")).closed).toEqual([]);
   } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+const greener = "Which colour should the shed and the gate get?";
+
+it("updates the item of a question that its agent asks again with other words", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(({ agentReply }) =>
+      agentReply.startsWith("Which colour do") ? { kind: "question", question: colour, due: "2999-03-01" }
+        : agentReply.startsWith("And the gate") ? { kind: "question", question: greener, repeats: colour }
+          : agentReply === "Noted." ? { answers: [greener] } : {});
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    const [first] = await waiting(gateway);
+    expect(first!.due).toBe("2999-03-01");
+
+    await ask(gateway, "Check the gate first.", "And the gate: which colour for both?");
+    await settled(gateway, [greener]);
+    const [updated] = await waiting(gateway);
+    expect([updated!.id, updated!.at, updated!.due]).toEqual([first!.id, first!.at, undefined]);
+    expect(await (await exchange(gateway, first!.id)).json()).toMatchObject({
+      request: { text: "Check the gate first." }, reply: { text: "And the gate: which colour for both?" },
+    });
+
+    await ask(gateway, "Green.", "Noted.");
+    await settled(gateway, []);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps a second item when the check names no open question as repeated", async () => {
+  const gateway = await start();
+  try {
+    await stubCheck(({ agentReply }) =>
+      agentReply.startsWith("Which colour") ? { kind: "question", question: colour }
+        : agentReply.startsWith("And the gate") ? { kind: "question", question: greener, repeats: null }
+          : { kind: "question", question: seeds, repeats: "q_unknown" });
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    await ask(gateway, "Check the gate first.", "And the gate: which colour for both?");
+    await settled(gateway, [colour, greener]);
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [colour, greener, seeds]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps the question of each agent of a room, also when the check names the other one as repeated", async () => {
+  const gateway = await start({ additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }] });
+  try {
+    await stubCheck(({ agentReply }) => agentReply.startsWith("Which colour")
+      ? { kind: "question", question: colour } : { kind: "question", question: greener, repeats: colour });
+    const room = await createRoom(gateway);
+    await call(gateway, "local", room.path + "/agents", "POST", { agentId: "scout" });
+    await turn(gateway, room.path, "@pilot Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    await turn(gateway, room.path, "@scout And the gate?", "And the gate: which colour for both?");
+    await settled(gateway, [colour, greener]);
+    expect((await waiting(gateway)).map(({ agent }) => agent.id)).toEqual(["pilot", "scout"]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("drops a due date before the day of the check, and keeps one of that day", async () => {
+  const gateway = await start();
+  try {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 31, 12, 0));
+    await stubCheck(({ agentReply }) => agentReply.startsWith("Which colour")
+      ? { kind: "question", question: colour, due: "2026-12-30" } : { kind: "question", question: seeds, due: "2026-12-31" });
+    await ask(gateway, "Paint the shed.", "Which colour do you want?");
+    await settled(gateway, [colour]);
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    await vi.waitFor(async () => expect((await waiting(gateway)).map(({ text, due }) => [text, due]).sort())
+      .toEqual([[seeds, "2026-12-31"], [colour, undefined]]));
+  } finally {
+    vi.useRealTimers();
     await gateway.close();
   }
 }, 60_000);
@@ -1048,6 +1133,46 @@ it("gives the memory keeper no posted item of a room, and no posted loop that do
     await turn(gateway, room.path, "@pilot Count the pears.", "Eight pears.");
     expect((await keeperSaw("Count the pears.")).openQuestions).toBeUndefined();
     expect((await items(gateway)).map(({ text }) => text)).toContain("Private gate code 4417?");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("keeps the words of a posted item that its agent asks again with other words", async () => {
+  const gateway = await posting();
+  try {
+    const check = await stubCheck(({ agentReply }) => agentReply.startsWith("And which")
+      ? { kind: "question", question: "Which gate opens, and when?", due: "2999-03-01", repeats: gate.question } : {});
+    await list(gateway);
+    gateway.script({ tool: "open_loops_post", args: gate }, "Posted.");
+    expect((await gateway.send("local", "Open a gate.", { clientSendId: "open" })).status).toBe(202);
+    await settled(gateway, [gate.question]);
+    const [posted] = await waiting(gateway);
+
+    await ask(gateway, "Count the jars first.", "And which gate, and when?");
+    // A later check in the same queue shows that the repeat ended.
+    await ask(gateway, "Water the herbs.", "Herbs watered.");
+    await check.checked("Herbs watered.");
+    expect((await waiting(gateway)).map(({ id, key, text, due }) => [id, key, text, due]))
+      .toEqual([[posted!.id, "ORC-1", gate.question, undefined]]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("lists a question that repeats a posted loop that does not wait", async () => {
+  const gateway = await posting();
+  try {
+    const late = "Private seeds are late.";
+    const check = await stubCheck(({ agentReply }) => agentReply.startsWith("Shall I")
+      ? { kind: "question", question: seeds, repeats: late } : {});
+    await list(gateway);
+    gateway.script({ tool: "open_loops_post", args: { key: "seeds", question: late, context: "", waiting: false } }, "Noted.");
+    expect((await gateway.send("local", "Note the seeds.", { clientSendId: "note" })).status).toBe(202);
+    await check.checked("Noted.");
+
+    await ask(gateway, "Restock the nursery.", "Shall I order seeds?");
+    await settled(gateway, [seeds]);
   } finally {
     await gateway.close();
   }

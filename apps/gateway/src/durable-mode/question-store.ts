@@ -300,8 +300,12 @@ export async function applyQuestionCheck(
       const posted = next.filter((item) => !item.handled && item.count === undefined && item.agentId === reply.agentId && item.waiting !== false &&
         same(item.where, where) && postedIn(item, reply)).sort((a, b) => a.postedAt! - b.postedAt!);
       const mine = posted.find(matches) ?? posted.at(-1);
-      const index = mine ? next.indexOf(mine) : next.findIndex((item) => !item.handled && item.count === undefined && same(item.where, where) && matches(item) &&
+      const open = (item: Question) => !item.handled && item.count === undefined && same(item.where, where);
+      let index = mine ? next.indexOf(mine) : next.findIndex((item) => open(item) && matches(item) &&
         (item.key === undefined || item.agentId === reply.agentId));
+      // The check can name the open question that the agent asked again with other words.
+      if (index < 0) index = next.findIndex((item) => open(item) && item.id === question.repeats &&
+        item.agentId === reply.agentId && item.waiting !== false);
       const old = next[index];
       const item: Question = old?.key !== undefined
         ? { ...old, replyKey: asking.replyKey, exchange: asking.exchange }

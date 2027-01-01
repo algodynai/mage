@@ -835,7 +835,8 @@ older replies in Main, private threads and room threads are not `new`.
 `questionCheck` is `true` when a `maintenance` model is set. Then that model checks
 each agent reply in Main, private threads and hosted rooms, after the reply is saved.
 A question stays until the check of a later reply in that chat finds it answered, or
-until the person handles it. A person who closes a thread handles their questions in
+until the person handles it. A question that its agent asks again with other words updates its item. The item keeps its
+`id` and `at`. A person who closes a thread handles their questions in
 it, and a delete removes them. A thread that closes by itself keeps them. A room question shows only to the person it is for, and
 only while that person can open the room. When the questions of a person change, that
 person gets an `agent_activity` frame. A failed check changes nothing.

@@ -257,6 +257,15 @@
 :is(#drawn-block-weight, .message-visual) > .g-locked { margin-top: 12px; opacity: .6; }
 /* The page already fades, so its button does not fade two times. */
 :is(#drawn-block-weight, .message-visual) > .g-locked .g-btn[aria-disabled="true"] { opacity: 1; }
+/* The ticked boxes show what the person chose, so a disabled box here keeps a strong tick. */
+:is(#drawn-block-weight, .message-visual) > .g-locked {
+  & .g-toggle input:disabled { appearance: none; box-sizing: border-box; border: 1px solid var(--line-control); border-radius: 3px; }
+  & .g-toggle input:disabled:checked { border-color: var(--ink); background: var(--ink); }
+  & .g-toggle input:disabled:checked::before {
+    content: ""; display: block; width: 4px; height: 8px; margin: 0 auto;
+    border: solid var(--on-ink); border-width: 0 2px 2px 0; transform: translateY(1px) rotate(45deg);
+  }
+}
 
 @media (max-width: 560px), (pointer: coarse) {
   :is(#drawn-block-weight, .message-visual) :is(.g-btn, .g-answered) { min-height: 44px; }

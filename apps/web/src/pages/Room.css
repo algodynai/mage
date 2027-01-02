@@ -210,6 +210,11 @@
 }
 
 .room-view .message .markdown-content > p { margin: 2px 0 0; }
+.room-view .message .markdown-content > * + p { margin-top: 12px; }
+.room-view .message .room-mention-pill { background: var(--accent-wash); color: var(--accent-ink); }
+.room-view .message .room-mention-pill .room-mention-at { color: inherit; }
+.room-view .message .room-mention-pill:is([data-state="ended"], [data-state="refused"]) { color: var(--ink-muted); }
+.room-view .message .room-mention-pill:is(:hover, :focus-visible, [aria-expanded="true"]) { background: color-mix(in oklch, var(--accent) 18%, var(--accent-wash)); }
 .room-view .message.assistant .message-time { margin: 2px 0 0; }
 
 .room-view .feed-row > :is(.feed-user-actions, .feed-reply-actions) {
@@ -250,6 +255,8 @@
 @media (hover: none), (max-width: 720px) {
   .room-view .feed-row.feed-row-actions-open > :is(.feed-user-actions, .feed-reply-actions) { opacity: 1; pointer-events: auto; }
   .room-view .feed-row > :is(.feed-user-actions, .feed-reply-actions) .copy-button { width: 44px; height: 44px; }
+  /* The toolbar is at the right edge. A tooltip that opens to the left does not widen the feed. */
+  .room-view .feed-row > :is(.feed-user-actions, .feed-reply-actions) .icon-tip[data-tip]::after { inset-inline: auto 0; }
 }
 
 .room-messages > .room-empty { flex: 1; }
@@ -358,6 +365,11 @@
 
 @media (max-width: 720px) {
   .room-view .messages { padding: 20px 16px 30px; }
+  /* The avatar sits in the name line, so the message takes the full width. */
+  .room-view .feed-row:has(> .message.user, > .room-assistant-attribution) { padding-left: 12px; }
+  .room-view .message.user .message-time,
+  .room-view .room-assistant-attribution { min-height: 32px; padding-left: 40px; align-content: center; }
+  .room-view .room-feed-avatar { top: 0; left: 0; }
 }
 
 .room-ended-trace {

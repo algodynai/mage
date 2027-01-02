@@ -9,6 +9,7 @@ import { registerNova } from "../../lib/nova";
 import type { RoomAgentProfile } from "../../lib/room-agents";
 import { renderMarkdownCached } from "../../lib/markdown";
 import { renderUserMarkdown } from "../chat/ChatBlocks";
+import { MessageBody, type Drawing } from "../chat/MessageBody";
 import { RoomAgentAvatar } from "./RoomAgentAvatar";
 import { activityLiveLabel } from "@mage/shared/activity-summary";
 import { createLiveClock } from "../../lib/live-clock";
@@ -330,6 +331,8 @@ export function RoomMessageContent(props: {
   owner: boolean;
   preferAbove?: boolean;
   onOpenRun: (selection: RoomRunSelection) => void;
+  /** How the blocks of an agent message draw: `false` keeps them as text. Without it, their controls are off. */
+  drawing?: Drawing | false;
 }) {
   const [refreshed, setRefreshed] = createSignal<{ source: Message; message: Message; verified: Map<string, string> }>();
   const currentRefresh = () => {
@@ -402,89 +405,108 @@ export function RoomMessageContent(props: {
   const agentIds = createMemo(() => [...mentions().keys()], undefined, {
     equals: (previous, next) => previous.length === next.length && previous.every((id, index) => id === next[index]),
   });
-  const body = createMemo(on([text, agentIds], ([source, ids]) => {
-    const fromAgent = props.item.role === "assistant";
-    // The shared parser says which tokens of an agent message count.
-    const tokens: { agentId: string; literal: string }[] = [];
-    let marked = "";
-    // Stands for a mention while the Markdown renders. A message cannot guess it, also not with HTML entities.
-    const mark = "\uE000" + Math.random().toString(36).slice(2);
-    if (fromAgent) {
-      const seen = new Set<string>();
-      let end = 0;
-      for (const { agentId, index } of agentRoomMentionTokens(source, ids)) {
-        if (seen.has(agentId)) continue;
-        seen.add(agentId);
-        marked += source.slice(end, index) + `${mark}-${tokens.length}\uE001`;
-        end = index + roomMentionId(agentId).length + 1;
-        tokens.push({ agentId, literal: source.slice(index, end) });
-      }
-      marked += source.slice(end);
-    }
-    const markdown = document.createElement("div");
-    markdown.className = "markdown-content";
-    markdown.innerHTML = fromAgent ? renderMarkdownCached(marked, { copyCode: true }) : renderUserMarkdown(source);
-    const remaining = new Set(ids);
-    const pill = (agentId: string, literal: string) => {
-      const run = () => runFor(agentId);
-      const mention = () => {
-        const current = mentions().get(agentId)!;
-        return !current.live && current.state === "working" && runIds().get(agentId) && !run()
-          ? { ...current, state: "ended" as const } : current;
-      };
-      const mount = document.createElement("span");
-      const name = agentOf(agentId)?.name ?? roomMentionId(agentId);
-      insert(mount, <MentionPill room={props.room} token={fromAgent ? "@" + name : literal}
-        agent={agentOf(agentId)} name={name}
-        requestedAt={props.item.timestamp} mention={mention()} messageId={props.item.id} run={run()}
-        canStop={props.owner || (!!props.viewerId && props.viewerId === (mention().live?.startedBy.id ?? run()?.startedBy.id))}
-        canCancel={props.owner || (!!props.viewerId && (props.viewerId === mention().cancelBy ||
-          (props.item.role === "user" && props.viewerId === props.item.senderId)))}
-        preferAbove={props.preferAbove}
-        onOpenRun={props.onOpenRun} />);
-      return mount;
+  const pill = (agentId: string, literal: string) => {
+    const run = () => runFor(agentId);
+    const mention = () => {
+      const current = mentions().get(agentId)!;
+      return !current.live && current.state === "working" && runIds().get(agentId) && !run()
+        ? { ...current, state: "ended" as const } : current;
     };
-    if (!remaining.size) return markdown;
-    if (fromAgent) {
+    const mount = document.createElement("span");
+    const name = agentOf(agentId)?.name ?? roomMentionId(agentId);
+    insert(mount, <MentionPill room={props.room} token={props.item.role === "assistant" ? "@" + name : literal}
+      agent={agentOf(agentId)} name={name}
+      requestedAt={props.item.timestamp} mention={mention()} messageId={props.item.id} run={run()}
+      canStop={props.owner || (!!props.viewerId && props.viewerId === (mention().live?.startedBy.id ?? run()?.startedBy.id))}
+      canCancel={props.owner || (!!props.viewerId && (props.viewerId === mention().cancelBy ||
+        (props.item.role === "user" && props.viewerId === props.item.senderId)))}
+      preferAbove={props.preferAbove}
+      onOpenRun={props.onOpenRun} />);
+    return mount;
+  };
+
+  // Stands for a mention while the Markdown renders. A message cannot guess it, also not with HTML entities.
+  const mark = "\uE000" + Math.random().toString(36).slice(2);
+  /** An agent message with a mark at each mention that gets a pill. The shared parser says which tokens count. */
+  const agentText = createMemo(on([text, agentIds], ([source, ids]) => {
+    const tokens: { agentId: string; literal: string }[] = [];
+    const seen = new Set<string>();
+    let marked = "";
+    let end = 0;
+    for (const { agentId, index } of agentRoomMentionTokens(source, ids)) {
+      if (seen.has(agentId)) continue;
+      seen.add(agentId);
+      marked += source.slice(end, index) + `${mark}-${tokens.length}\uE001`;
+      end = index + roomMentionId(agentId).length + 1;
+      tokens.push({ agentId, literal: source.slice(index, end) });
+    }
+    return { marked: marked + source.slice(end), tokens };
+  }));
+
+  /** One text part between two blocks of an agent message, with its pills. */
+  function AgentTextPart(part: { text: string }) {
+    const content = createMemo(() => {
+      const markdown = document.createElement("div");
+      markdown.className = "markdown-content";
+      markdown.innerHTML = renderMarkdownCached(part.text, { copyCode: true });
       const walker = document.createTreeWalker(markdown, NodeFilter.SHOW_TEXT);
       const marks: Text[] = [];
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if ((node as Text).data.includes(mark)) marks.push(node as Text);
       }
+      const { tokens } = untrack(agentText);
       for (const node of marks) {
-        const parts = node.data.split(new RegExp(mark + "-(\\d+)\uE001"));
-        node.replaceWith(...parts.map((part, index) => index % 2 ? pill(tokens[Number(part)].agentId, tokens[Number(part)].literal) : part));
+        const pieces = node.data.split(new RegExp(mark + "-(\\d+)\uE001"));
+        node.replaceWith(...pieces.map((piece, index) => index % 2
+          ? untrack(() => pill(tokens[Number(piece)].agentId, tokens[Number(piece)].literal)) : piece));
       }
       return markdown;
-    }
-
-    // Collect the original text nodes before inserting any live pill content.
-    const walker = document.createTreeWalker(markdown, NodeFilter.SHOW_TEXT, {
-      acceptNode: (node) => node.parentElement?.closest("code, pre, a")
-        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
-    const textNodes: Text[] = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) textNodes.push(node as Text);
-    for (const node of textNodes) {
-      if (!remaining.size) break;
-      const replacement = document.createDocumentFragment();
-      let end = 0;
-      for (const { agentId, index } of roomMentionTokens(node.data, ids)) {
-        if (!remaining.delete(agentId)) continue;
-        const literal = node.data.slice(index, index + roomMentionId(agentId).length + 1);
-        replacement.append(node.data.slice(end, index), pill(agentId, literal));
-        end = index + literal.length;
+    return <>{content()}</>;
+  }
+
+  /** The Markdown of a message of a person, with its pills. */
+  function PersonMessage() {
+    const body = createMemo(on([text, agentIds], ([source, ids]) => {
+      const markdown = document.createElement("div");
+      markdown.className = "markdown-content";
+      markdown.innerHTML = renderUserMarkdown(source);
+      const remaining = new Set(ids);
+      if (!remaining.size) return markdown;
+
+      // Collect the original text nodes before inserting any live pill content.
+      const walker = document.createTreeWalker(markdown, NodeFilter.SHOW_TEXT, {
+        acceptNode: (node) => node.parentElement?.closest("code, pre, a")
+          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      });
+      const textNodes: Text[] = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) textNodes.push(node as Text);
+      for (const node of textNodes) {
+        if (!remaining.size) break;
+        const replacement = document.createDocumentFragment();
+        let end = 0;
+        for (const { agentId, index } of roomMentionTokens(node.data, ids)) {
+          if (!remaining.delete(agentId)) continue;
+          const literal = node.data.slice(index, index + roomMentionId(agentId).length + 1);
+          replacement.append(node.data.slice(end, index), pill(agentId, literal));
+          end = index + literal.length;
+        }
+        if (!end) continue;
+        replacement.append(node.data.slice(end));
+        node.replaceWith(replacement);
       }
-      if (!end) continue;
-      replacement.append(node.data.slice(end));
-      node.replaceWith(replacement);
-    }
-    for (const agentId of remaining) {
-      const line = document.createElement("p");
-      line.append(pill(agentId, "@" + roomMentionId(agentId)));
-      markdown.append(line);
-    }
-    return markdown;
-  }));
-  return <>{body()}</>;
+      for (const agentId of remaining) {
+        const line = document.createElement("p");
+        line.append(pill(agentId, "@" + roomMentionId(agentId)));
+        markdown.append(line);
+      }
+      return markdown;
+    }));
+    return <>{body()}</>;
+  }
+
+  return <Show when={props.item.role === "assistant"} fallback={<PersonMessage />}>
+    <MessageBody class="markdown-content" text={agentText().marked} drawing={props.drawing === false ? undefined : props.drawing ?? { live: false }}
+      renderText={(part) => <AgentTextPart text={part()} />} />
+  </Show>;
 }

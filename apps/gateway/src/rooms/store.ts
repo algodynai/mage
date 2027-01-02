@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { isNoReply, NO_REPLY_TOKEN, roomMentionId, roomMentions, type ChannelAddress, type ChannelMessage, type ChannelSurface, type FeedDetail, type FeedWindow, type RoomMention, type RoomRunStatus, type SubagentCompletion } from "@mage/shared";
+import { isNoReply, NO_REPLY_TOKEN, roomMentionId, roomMentions, type Answered, type AnswerValues, type ChannelAddress, type ChannelMessage, type ChannelSurface, type FeedDetail, type FeedWindow, type RoomMention, type RoomRunStatus, type SubagentCompletion } from "@mage/shared";
 import { activityExcerpt, type FeedSelector } from "../durable/feed.js";
 import type { RoomDeliveryRoute } from "../durable/delivery.js";
 import { snapshotDatabase } from "../durable-mode/backup.js";
@@ -19,6 +19,7 @@ import { getAgent } from "../config/index.js";
 import { roomAgentsBlock } from "../durable/prompt.js";
 import { agentConversationsOn, configuredHopLimit } from "../durable/hop-limit.js";
 import { plainText, previewText } from "@mage/shared/plain-text";
+import { ThreadError } from "../durable/contract.js";
 import { digestLine, firstLine, SURFACE_THREAD_IDLE_MS } from "../durable/threads.js";
 
 export type RoomChannelBinding = ChannelAddress & { id: string; roomId: string; boundBy: string; createdAt: number };
@@ -85,6 +86,8 @@ type ChannelMention = { agentId: string; delivery: RoomDeliveryRoute; message: C
 
 type RoomAuthor =
   | { kind: "user"; attachments?: RoomMessageAttachment[]; mentions?: string[]; surface?: ChannelSurface; channel?: ChannelMention;
+    /** This message answers the drawn block of the message `to`. */
+    answer?: { to: string; values: AnswerValues; asker: { id: string; name: string } };
     /** An agent posted this for a user. The message shows the agent, and the user started its mentions. */
     agentPost?: { agentId: string; starter: WebSender } }
   | { kind: "agent"; agentId: string; ref?: NonNullable<RoomMessage["ref"]>; replyTo?: string[]; report?: true;
@@ -95,7 +98,9 @@ type RoomAuthor =
   | { kind: "subagent"; agentId: string; completion: SubagentCompletion }
   | { kind: "digest" };
 
-type StoredMessage = Omit<RoomMessage, "mentions" | "ref" | "mentionStates" | "replyTo" | "completion" | "attachments"> & {
+type StoredMessage = Omit<RoomMessage, "mentions" | "ref" | "mentionStates" | "replyTo" | "completion" | "attachments" | "answered"> & {
+  /** On the row of an answered page: its `RoomAnswerRecord` as JSON. */
+  answered?: string | null;
   anchor?: string | null;
   starter?: string | null;
   waiting?: number | null;
@@ -107,6 +112,14 @@ type StoredMessage = Omit<RoomMessage, "mentions" | "ref" | "mentionStates" | "r
   mentionStates?: string;
   replyTo?: string;
 };
+
+/** The `Answered` value of a page, and the ID of the message that answered it. */
+type RoomAnswerRecord = Answered & { message: string };
+
+function publicAnswered(record: string): Answered {
+  const { by, at, values } = JSON.parse(record) as RoomAnswerRecord;
+  return { by, at, values };
+}
 
 // A room scope reads room_log by room id. A thread scope reads room_thread_log by thread id.
 const ROOM_SCOPE = { log: "room_log", mentions: "room_mentions", key: "roomId" } as const;
@@ -145,14 +158,14 @@ export type RoomEvent =
   | { type: "resume"; roomId: string; threadId?: string; agentId: string };
 
 /** A room row as a linked gateway gets it: it also names a channel starter, so the mirror knows the origin. */
-export type PeerRoomMessage = RoomMessage & { starter?: RunStarter };
+export type PeerRoomMessage = Omit<RoomMessage, "answered"> & { starter?: RunStarter };
 
 type StoredMention = RoomMention & { reason?: NonNullable<RoomMention["notStarted"]>["reason"]; note?: string; pending?: number };
 
-function decode({ mentions, ref, mentionStates, replyTo, completion, attachments, anchor, starter: _starter, waiting: _waiting, notice: _notice, ...row }: StoredMessage): RoomMessage {
+function decode({ mentions, ref, mentionStates, replyTo, completion, attachments, anchor, starter: _starter, waiting: _waiting, notice: _notice, answered, ...row }: StoredMessage): RoomMessage {
   const states = mentionStates ? JSON.parse(mentionStates) as StoredMention[] : undefined;
   return {
-    ...row, ...(attachments && { attachments: JSON.parse(attachments) }), ...(completion && { completion: JSON.parse(completion) }), mentions: JSON.parse(mentions), ref: ref === null ? null : JSON.parse(ref),
+    ...row, ...(answered && { answered: publicAnswered(answered) }), ...(attachments && { attachments: JSON.parse(attachments) }), ...(completion && { completion: JSON.parse(completion) }), mentions: JSON.parse(mentions), ref: ref === null ? null : JSON.parse(ref),
     ...(anchor && { anchor }),
     mentionStates: states?.map(({ agentId, state, replyId, runId, reason, note, pending }) => ({
       agentId, state, ...(replyId && { replyId }), ...(state === "ended" && runId && { runId }),
@@ -176,6 +189,7 @@ function migrate(db: Database.Database) {
       const columns = db.pragma(`table_info(${log})`) as { name: string }[];
       if (!columns.some(({ name }) => name === "completion")) db.exec(`ALTER TABLE ${log} ADD COLUMN completion TEXT`);
       if (!columns.some(({ name }) => name === "attachments")) db.exec(`ALTER TABLE ${log} ADD COLUMN attachments TEXT`);
+      if (!columns.some(({ name }) => name === "answered")) db.exec(`ALTER TABLE ${log} ADD COLUMN answered TEXT`);
     }
     for (const mentions of ["room_mentions", "room_thread_mentions"]) {
       const columns = db.pragma(`table_info(${mentions})`) as { name: string }[];
@@ -729,7 +743,9 @@ export class RoomStore {
 
   peerRow(row: RoomMessage, threadId?: string): PeerRoomMessage {
     const starter = this.mentionLog.starterOf(row.roomId, threadId, row.id);
-    return starter?.surface ? { ...row, starter } : row;
+    // Only the gateway that holds the room reads the record of an answer.
+    const peer = { ...row, answered: undefined };
+    return starter?.surface ? { ...peer, starter } : peer;
   }
 
   setPinned(roomId: string, userId: string, pinned: boolean) {
@@ -1241,7 +1257,21 @@ export class RoomStore {
     const result = db.transaction(() => {
       const existing = db.prepare(`SELECT * FROM ${log} WHERE ${key} = ? AND producerId = ?`)
         .get(scopeId, producerId) as StoredMessage | undefined;
-      if (existing) return { row: decode(existing), duplicate: true };
+      const answer = metadata.kind === "user" ? metadata.answer : undefined;
+      const saved = answer && db.prepare(`SELECT answered FROM ${log} WHERE ${key} = ? AND id = ?`)
+        .pluck().get(scopeId, answer.to) as string | null | undefined;
+      if (existing) {
+        if (answer && (!saved || (JSON.parse(saved) as RoomAnswerRecord).message !== existing.id)) {
+          throw new ThreadError(409, "This send ID was used for another message");
+        }
+        return { row: decode(existing), duplicate: true };
+      }
+      if (saved) throw new ThreadError(409, "This block already has an answer", publicAnswered(saved));
+      if (answer) {
+        // A typed message to an absent agent wakes nobody, so an answer to it would get lost.
+        const asker = this.membership(roomId, answer.asker.id);
+        if (!asker || !this.present(asker)) throw new ThreadError(409, `${answer.asker.name} is not available in this room now.`);
+      }
 
       const agentTurn = metadata.kind === "agent" ? this.mentionLog.agentTurn({
         roomId, threadId, agentId: metadata.agentId, text, replyTo: metadata.replyTo ?? [], failed: metadata.failed,
@@ -1271,6 +1301,10 @@ export class RoomStore {
               (member.peer || !member.agentId.includes("@"))).map(({ agentId }) => agentId)) : agentTurn?.mentions ?? []),
       };
       this.insertLog(row, threadId);
+      if (metadata.kind === "user" && metadata.answer) {
+        const record: RoomAnswerRecord = { by: { id: author.id, name: author.name }, at: timestamp, values: metadata.answer.values, message: row.id };
+        db.prepare(`UPDATE ${log} SET answered = ? WHERE ${key} = ? AND id = ?`).run(JSON.stringify(record), scopeId, metadata.answer.to);
+      }
       if (metadata.kind === "user" && metadata.agentPost) {
         db.prepare(`UPDATE ${log} SET starter = ? WHERE ${key} = ? AND id = ?`)
           .run(JSON.stringify(metadata.agentPost.starter), scopeId, row.id);
@@ -1405,7 +1439,7 @@ export class RoomStore {
       if (fromMessageId !== undefined && !source) return;
       const now = this.clock();
       const thread: StoredThread = {
-        id: randomUUID(), roomId, title: source ? firstLine(source.text, 80) || null : null, startedById: starter.id,
+        id: randomUUID(), roomId, title: source ? firstLine(previewText(source.text), 80) || null : null, startedById: starter.id,
         startedByName: starter.name, createdAt: now, lastActivityAt: now, closed: 0, generation: 1,
         forkSeq: source?.seq ?? this.lastSeq(roomId), forkedFrom: fromMessageId ?? null, digestedGeneration: 0,
       };

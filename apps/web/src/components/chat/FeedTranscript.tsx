@@ -3,12 +3,13 @@ import { ProjectSendRows } from "./ProjectSendRows";
 import { AgentMessage } from "./AgentMessage";
 import { AgentReportRows, AskedRows, handedOffRuns } from "./AgentHandoff";
 import { Icon, type IconName } from "../ui/Icon";
+import type { Drawing } from "./MessageBody";
 import type { Answering } from "./drawn-block/open-state";
 import { UserImageThumbnails, createUserImages, type UserAttachmentUrl } from "./UserImageThumbnails";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { A } from "@solidjs/router";
 import { isNoReply } from "@mage/shared/no-reply";
-import type { FeedDetail, ChatAnswer, FeedItem, FeedLive, FeedPart, FeedToolCall, InTurnMode, TurnPlan } from "@mage/shared/types";
+import type { FeedDetail, Answered, ChatAnswer, FeedItem, FeedLive, FeedPart, FeedToolCall, InTurnMode, TurnPlan } from "@mage/shared/types";
 import type { FullToolResultMessage, HistoryViewMode } from "../../api/types";
 import { writeReplyClipboard } from "../../lib/clipboard";
 import { formatReplyClipboard } from "../../lib/reply-clipboard";
@@ -880,8 +881,11 @@ export function FeedTranscript(props: TranscriptProps & {
   controls?: boolean;
   /** Sends the answer of a `Button`. It rejects with the text to show below the button. */
   onAnswer?: (answer: ChatAnswer, sentence: string, clientSendId: string) => Promise<void>;
+  /** In a room: the name on the line of an answered page, when another member answered. */
+  answeredBy?: (answered: Answered) => string | undefined;
   /** Room feeds: draws the text of a reply that mentions agents. */
-  assistantContent?: (item: Extract<FeedItem, { role: "assistant" }>, text: string) => JSX.Element;
+  /** Accessors, so a change of the reply does not draw its blocks again. */
+  assistantContent?: (item: () => Extract<FeedItem, { role: "assistant" }>, text: () => string, drawing: () => Drawing | false | undefined) => JSX.Element;
   isViewer?: (item: Extract<FeedItem, { role: "user" }>) => boolean;
   assistantAvatar?: (item: Extract<FeedItem, { role: "assistant" }>) => JSX.Element;
   /** Room reply action, immediately after Copy. */
@@ -1038,6 +1042,10 @@ export function FeedTranscript(props: TranscriptProps & {
       const settled = () => !isRunning() && !interrupted();
       const answering: Answering = {
         record: () => assistant()?.answered,
+        otherName: () => {
+          const record = assistant()?.answered;
+          return record && props.answeredBy?.(record);
+        },
         open: () => !!props.onAnswer && settled() && !!assistant() && !assistant()!.answered,
         pending: () => !!press()?.pending,
         error: (button) => press()?.button === button ? press()!.error : undefined,
@@ -1161,15 +1169,17 @@ export function FeedTranscript(props: TranscriptProps & {
         const Time = () => <Show when={!quiet(bubble) && !assistantSender() && replyTime() !== undefined}>
           <FeedTime timestamp={replyTime()!} sender={direct() ? assistant()?.sender || props.agentName : undefined} />
         </Show>;
+        /** In a room, only the reply draws. The steps of its run stay text (`false`). */
+        const drawing = (): Drawing | false | undefined => !direct() && !bubble.footer ? false : props.drawBlocks
+          ? { live: !!bubble.streaming, controls: props.controls, answer: answering, disclosures, values, textPart: bubble.textPart } : undefined;
         return <div class="message assistant no-anim" classList={{ "full-message": props.mode === "full", streaming: bubble.streaming }}>
           <Show when={quiet(bubble)} fallback={
             <Show when={bubble.text}>{(content) =>
               <Show when={assistant()?.mentions?.length ? props.assistantContent : undefined} fallback={
                 <AssistantText class="content markdown-content" text={content()} options={{ copyCode: true }}
-                  drawing={props.drawBlocks
-                    ? { live: !!bubble.streaming, controls: props.controls, answer: answering, disclosures, values, textPart: bubble.textPart } : undefined} />
+                  drawing={drawing() || undefined} />
               }>
-                {(draw) => <div class="content markdown-content">{draw()(assistant()!, content())}</div>}
+                {(draw) => <div class="content markdown-content">{draw()(() => assistant()!, content, drawing)}</div>}
               </Show>
             }</Show>
           }>

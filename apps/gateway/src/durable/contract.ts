@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { marked } from "marked";
+import { visualSource } from "@mage/shared/ui-fence";
 import { localUserName } from "../local-user/profile.js";
 import { FileAttachmentSchema, SendMessageRequestSchema, type Answered, type ChatAnswer, type FileAttachment } from "@mage/shared";
 export { isDurableChatId, targetsDurableMain } from "@mage/shared";
@@ -79,4 +81,9 @@ export class ThreadError extends Error {
   ) {
     super(message);
   }
+}
+
+/** The web app draws a fence of the top level only, so a quoted or listed one is an example. */
+export function hasDrawnBlock(text: string) {
+  return marked.lexer(text).some((token) => visualSource(token) !== undefined);
 }

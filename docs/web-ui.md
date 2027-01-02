@@ -142,19 +142,21 @@ Full tool/thinking/model view is restricted in multi-user mode. Canonical transc
 
 ### Drawn blocks
 
-A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, and on the page of a job run. Rooms, user messages, subagent reports and compaction summaries keep it as a code block.
+A reply can hold a top-level code fence with the language `openui-lang`. The chat draws it at that place, also while the agent writes. It draws in private chats, private threads, project chats, shared and older read-only chats, on the page of a job run, and in agent messages of rooms and room threads. User messages, subagent reports and compaction summaries keep it as a code block.
 
 The components are Stack, Grid, Panel, Heading, Text, List, Badge, Divider, Code, Stat, Table, Compare, BarChart, Meter, Timeline, Details, LineChart, Flow, Diagram and Mockup, the Button, and the controls Tabs, Choice, Select, Toggle, Slider and Input.
 
 A control writes a variable such as `$trash`. A statement gives its start value, which is a plain text, number, boolean or `null`. Other parts can compute with it: `+ - * / %`, comparisons, `&& || !`, `? :`, brackets, and `@Count`, `@Sum`, `@Avg`, `@Min`, `@Max`, `@Round`, `@Abs`, `@Floor` and `@Ceil`. A computed value is a name without `$`.
 
-The controls work in a private Durable chat: Main, private threads and project chats. They are off while the block is written, during impersonation and in all other places. A new message keeps the values. A reload gives the start values again.
+The controls work in a private Durable chat (Main, private threads and project chats) and in rooms and room threads. They are off while the block is written, during impersonation and in all other places. A new message keeps the values. A reload gives the start values again.
 
 `Button(label, action, kind)` answers in the chat. The action is `@ToAssistant("sentence")`. Without an action, the label is the sentence. The kind is `primary` (default) or `secondary`. A button without a label, or with another action, is left out. A button with an empty sentence is off.
 
 A button works where the controls work, and after the reply is complete. A press sends the sentence as a message of the person, with the values of all variables. While the send waits, the buttons and controls of the reply are off. If the send fails, the error shows below the button and the choices stay. A retry of the same answer uses the same send ID.
 
-The first answer counts. Then each block with a button in that reply folds to **You answered**. **Show the page** opens it with the saved values, with buttons and controls off. **Hide the page** closes it. A typed message is not an answer, so the page stays open. Other places show a button as its label in brackets, for example `[Order the seeds]`.
+The first answer counts. Then each block with a button in that reply folds to **You answered**. **Show the page** opens it with the saved values, with buttons and controls off. **Hide the page** closes it. A typed message is not an answer, so the page stays open.
+
+**In a room,** any member who can send a message can answer a page. The first answer counts for the whole room. The answer is a message of that member, and it mentions only the agent who wrote the page. The page then folds for every member: the person who answered sees **You answered**, and all others see **Answered by <name>**. If the agent left the room or its gateway is offline, the error shows below the button and nothing is saved. The live feed folds a page in the newest 50 messages at once. An older open page folds after a reload, and a press on it shows the saved answer. The controls are off in an archived room, during impersonation and in the reply of the run panel. Agents in a room are not yet told to draw. Other places show a button as its label in brackets, for example `[Order the seeds]`.
 
 A block shows **This visual could not be drawn.** in these cases:
 

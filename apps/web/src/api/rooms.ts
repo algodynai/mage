@@ -1,4 +1,4 @@
-import type { AgentRun, AgentRunDetail, FeedDetail, FeedItem, FeedWindow, RoomRunTrace } from "@mage/shared/types";
+import type { AgentRun, AgentRunDetail, Answered, ChatAnswer, FeedDetail, FeedItem, FeedWindow, RoomRunTrace } from "@mage/shared/types";
 import { roomMentionId } from "@mage/shared/room-mentions";
 import type { ChatProjectFile } from "./chat-projects";
 import type { DashboardRecipient, DashboardShare } from "./dashboards";
@@ -35,8 +35,9 @@ function scopedPath(scope: RoomScope, suffix: string) {
 async function roomRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await apiFetch(path, { signal: AbortSignal.timeout(15_000), ...init });
   if (!response.ok) {
-    const body = await response.json().catch(() => undefined) as { error?: string; message?: string } | undefined;
-    throw Object.assign(new Error(body?.message ?? body?.error ?? `Room request failed (${response.status})`), { status: response.status });
+    const body = await response.json().catch(() => undefined) as { error?: string; message?: string; answered?: Answered } | undefined;
+    throw Object.assign(new Error(body?.message ?? body?.error ?? `Room request failed (${response.status})`),
+      { status: response.status, answered: body?.answered, refusal: body?.error });
   }
   return response.json();
 }
@@ -180,8 +181,9 @@ export const markRoomRead = (room: RoomScope, seq: number) =>
     noteRoomRead(qualifiedAgentId(room.id, room.gateway), room.threadId);
     return saved;
   });
-export const postRoomMessage = (room: RoomScope, clientSendId: string, message: string, attachments?: { fileId: string }[]) =>
-  roomRequest<{ id: string; seq: number; duplicate: boolean }>(scopedPath(room, "/messages"), json("POST", { clientSendId, message, attachments }));
+export const postRoomMessage = (room: RoomScope, clientSendId: string, message: string, attachments?: { fileId: string }[], answer?: ChatAnswer) =>
+  roomRequest<{ id: string; seq: number; duplicate: boolean; answered?: Answered }>(scopedPath(room, "/messages"),
+    json("POST", { clientSendId, message, attachments, answer }));
 export const fetchRoomRun = (room: RoomScope, agentId: string, runId: string, signal: AbortSignal) =>
   roomRequest<RoomRunTrace>(scopedPath(room, `/agents/${encodeURIComponent(roomAgentWireId(agentId, room.gateway))}/run?runId=${encodeURIComponent(runId)}`), { signal });
 export const stopRoomRun = (room: RoomScope, agentId: string, runId: string) =>

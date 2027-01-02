@@ -873,3 +873,17 @@ it("leaves a plain text line in the room when a thread with a block reply closes
     await gateway.close();
   }
 }, 30_000);
+
+it("names a thread from a room message that starts with a block after its text, not its code", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: false });
+  try {
+    const room = await roomFor(gateway, "local", true);
+    gateway.script("```openui-lang\nroot = Card([])\n```\n\nPick a glaze.");
+    await post(gateway, "local", room.path + "/messages", { clientSendId: "ask", message: "@pilot show the glazes" });
+    await vi.waitFor(async () => expect((await feed(gateway, "local", room.path)).items).toHaveLength(2));
+    const page = (await feed(gateway, "local", room.path)).items[1]!.id;
+    expect(await post(gateway, "local", room.path + "/threads", { messageId: page }, 201)).toMatchObject({ title: "Pick a glaze." });
+  } finally {
+    await gateway.close();
+  }
+}, 20_000);

@@ -1,4 +1,4 @@
-import type { ChannelSurface, FeedItem, RoomMention, SubagentCompletion } from "@mage/shared";
+import type { Answered, ChannelSurface, FeedItem, RoomMention, SubagentCompletion } from "@mage/shared";
 
 export type RoomMessageAttachment = { fileId: string; filename: string; mimeType: string };
 
@@ -22,6 +22,8 @@ export type RoomMessage = {
   /** `pending`: not accepted or refused yet. */
   mentionStates?: (RoomMention & { pending?: true })[];
   replyTo?: string[];
+  /** Set on an agent message with a drawn block, after the one answer to it. */
+  answered?: Answered;
   /** Set on an agent message: the message of the mention that started its run. */
   anchor?: string;
 };
@@ -43,7 +45,8 @@ export function projectRoomMessage(row: RoomMessage): FeedItem {
       ...((row.ref?.hasTrace || toolCallCount > 0) && { hasTrace: true }),
       ...(row.agentId && { agentId: row.agentId }),
       ...(row.mentionStates?.length && { mentions: publicMentions(row) }),
-      ...(row.replyTo?.length && { replyTo: row.replyTo }) };
+      ...(row.replyTo?.length && { replyTo: row.replyTo }),
+      ...(row.answered && { answered: row.answered }) };
   }
   if (row.authorKind === "digest") {
     return { id, role: "user", text, timestamp, sender: row.authorName };

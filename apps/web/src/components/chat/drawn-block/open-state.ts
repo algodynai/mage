@@ -4,6 +4,8 @@ import { createContext } from "solid-js";
 /** The answer of one reply through a `Button`. Each accessor is reactive, because a block is its own Solid root. */
 export type Answering = {
   record: () => Answered | undefined;
+  /** The name of the person who answered, when this is another person. */
+  otherName?: () => string | undefined;
   /** A press can send now. */
   open: () => boolean;
   pending: () => boolean;

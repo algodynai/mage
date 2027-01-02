@@ -5,7 +5,7 @@ import { fileListItem, uploadProjectFile } from "../chat-projects/file-http.js";
 import { deleteChatProject, validName } from "../chat-projects/routes.js";
 import { getAgent, getAgents } from "../config/index.js";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
-import { parseDurableWebSend, type WebSender } from "../durable/contract.js";
+import { parseDurableWebSend, ThreadError, type WebSender } from "../durable/contract.js";
 import { firstLine } from "../durable/threads.js";
 import { ingressFence } from "../durable-mode/fence.js";
 import type { DurableWeb } from "../durable/web.js";
@@ -393,7 +393,7 @@ export function createRoomRoutes(deps: {
     const { attachments: fileRefs, ...send } = body;
     const refs = roomFileRefs.optional().safeParse(fileRefs);
     if (!refs.success) return c.json({ error: "Invalid room file references" }, 400);
-    const parsed = parseDurableWebSend(send, { allowAttachments: false });
+    const parsed = parseDurableWebSend(send, { allowAttachments: false, allowAnswer: true });
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     if ("stop" in parsed) return c.json({ error: "Rooms do not support stop commands" }, 400);
     const attachments: RoomMessageAttachment[] = [];
@@ -414,7 +414,7 @@ export function createRoomRoutes(deps: {
     const author = await deps.getSender(c);
     if (!rooms.mayAccess(room.id, userId)) return notFound(c);
     if (rooms.isArchived(room.id)) return c.json({ error: "Room is archived" }, 409);
-    return { author, producerId: "web:" + author.id + ":" + parsed.input.clientSendId, message: parsed.input.message, attachments };
+    return { author, producerId: "web:" + author.id + ":" + parsed.input.clientSendId, message: parsed.input.message, answer: parsed.input.answer, attachments };
   }
 
   async function submitMessage(c: Context, rooms: RoomStore, room: RoomSummary, userId: string, threadId?: string) {
@@ -424,9 +424,10 @@ export function createRoomRoutes(deps: {
       if (input instanceof Response) return input;
       const { row, duplicate } = await postRoomMessage(rooms, {
         roomId: room.id, userId, text: input.message, producerId: input.producerId, author: input.author,
-        attachments: input.attachments, threadId,
+        attachments: input.attachments, threadId, answer: input.answer,
       });
-      return c.json({ id: row.id, seq: row.seq, duplicate });
+      const answered = input.answer && rooms.message(room.id, input.answer.to.message, threadId)?.answered;
+      return c.json({ id: row.id, seq: row.seq, duplicate, ...(answered && { answered }) });
     } catch (error) {
       return refused(c, error);
     } finally {
@@ -562,5 +563,6 @@ function notFound(c: Context) {
 
 function refused(c: Context, error: unknown) {
   if (error instanceof RoomOperationError) return c.json({ error: error.message }, error.status);
+  if (error instanceof ThreadError) return c.json({ error: error.message, ...(error.answered && { answered: error.answered }) }, error.status);
   throw error;
 }

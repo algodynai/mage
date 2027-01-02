@@ -77,7 +77,8 @@ const subscriptions: Readonly<Record<string, string>> = { anthropic: "Claude", "
 const subscriptionUnavailable = (name: string) => ` can’t use your ${name} subscription. Sign in again, or pick another model.`;
 const ownedMessages = [ownedCredentialUnavailable, ...Object.values(subscriptions).map(subscriptionUnavailable)];
 const ownedMessage = (suffix: string) => platformName(getLoadedConfig()?.branding) + suffix;
-const isOwnedMessage = (message: string) => ownedMessages.some((suffix) => message === ownedMessage(suffix));
+// The suffix test comes first: the platform name is read only for a message that can match.
+const isOwnedMessage = (message: string) => ownedMessages.some((suffix) => message.endsWith(suffix) && message === ownedMessage(suffix));
 
 function unavailable(source: ModelSource, provider?: string, saved?: AuthMode): string {
   if (source === "owned") {

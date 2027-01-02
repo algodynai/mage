@@ -50,7 +50,7 @@ Existing chat and media routes keep their contracts.
 | PATCH, DELETE | `/schedules/:agentId/:jobId` | Path `agentId` |
 | POST | `/schedules/:agentId/:jobId/run` | Path `agentId` |
 | GET | `/schedules/:agentId/:jobId/runs` and `/schedules/:agentId/:jobId/runs/:runId/trace` | Path `agentId` |
-| GET | `/model-access` and `/model-access/oauth/attempts/:handle` | Gateway prefix. Settings > Providers; the remote admits a superadmin's link key only ([rule](api.md#multi-user-gateways)). A signed-in device is refused. |
+| GET | `/model-access` and `/model-access/oauth/attempts/:handle` | Gateway prefix. Settings > Providers; the remote admits a superadmin's link key only ([rule](api.md#multi-user-gateways)). A signed-in device passes, as the computer does. |
 | POST | `/model-access/oauth/:provider`, `/model-access/oauth/attempts/:handle/answer` and `/model-access/api-key` | Gateway prefix. JSON inside the 1 MiB bound. |
 | POST | `/model-access/oauth/attempts/:handle/cancel` (no body) | Gateway prefix |
 | DELETE | `/model-access/:provider` (no body) | Gateway prefix |

@@ -417,22 +417,15 @@ it("keeps webhook management on the computer", async () => {
   expect((await call("DELETE", `${base}/triage`)).status).toBe(200);
 }, 30_000);
 
-it("keeps the logins of a linked gateway from a device", async () => {
+it("lets a device reach the logins of a linked gateway, and keeps those of this computer", async () => {
   await start();
   await setHost();
   const cookie = await signedIn();
   const prefix = "/api/relay/gateways/orchard/api";
-  const actions: [string, string][] = [
-    ["GET", `${prefix}/model-access`], ["GET", `${prefix}/model%2Daccess`], ["POST", `${prefix}/model-access/oauth/anthropic`],
-    ["GET", `${prefix}/model-access/oauth/attempts/h1`], ["POST", `${prefix}/model-access/oauth/attempts/h1/answer`],
-    ["POST", `${prefix}/model-access/oauth/attempts/h1/cancel`], ["POST", `${prefix}/model-access/api-key`], ["DELETE", `${prefix}/model-access/openai`],
-  ];
-  for (const [method, target] of actions) {
-    const reply = await call(method, target, proxied(cookie), method === "GET" ? undefined : {});
-    expect([method, target, reply.status, reply.body]).toEqual([method, target, 403, { error: "computer_only" }]);
-    // This computer passes the request check: no gateway of that name is linked here.
-    expect((await call(method, target, {}, method === "GET" ? undefined : {})).body).not.toEqual({ error: "computer_only" });
+  for (const [method, target] of [["GET", `${prefix}/model-access`], ["DELETE", `${prefix}/model-access/openai`]]) {
+    expect((await call(method, target, proxied(cookie))).body).not.toEqual({ error: "computer_only" });
   }
+  expect((await call("GET", "/api/model-access", proxied(cookie))).body).toEqual({ error: "computer_only" });
 }, 30_000);
 
 it("keeps skill import tokens on the computer", async () => {

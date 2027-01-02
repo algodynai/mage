@@ -271,14 +271,12 @@ it("shows and polls nothing of the gateway that the user left", async () => {
   expect(requests.filter((row) => row.includes("/Harbor/api/model-access"))).toEqual([]);
 });
 
-it("gives a signed-in device no Providers of a linked gateway", async () => {
+it("gives a signed-in device the Providers of a linked gateway", async () => {
   linkHarbor();
   capabilities.remoteAccess = "device";
   open(linkedProviders);
-  await waitFor(() => expect(location.pathname).toBe("/settings/general"));
-  await waitFor(() => expect(settingsNav().getByRole("link", { name: "Agent management" })).toBeTruthy());
-  expect(settingsNav().queryByRole("link", { name: "Providers" })).toBeNull();
-  expect(requests.filter((row) => row.includes("/api/model-access"))).toEqual([]);
+  await waitFor(() => expect(getByRole(root, "region", { name: "OpenRouter API key" })).toBeTruthy());
+  expect(settingsNav().getByRole("link", { name: "Providers" }).getAttribute("href")).toBe(linkedProviders);
 });
 
 it.each([

@@ -37,7 +37,7 @@ that gateway, with you as the actor. A sign-in that you start through the link i
 
 The linked gateway needs a version with this page. An older one, and a gateway where you are an admin or a member,
 has no menu item and no button. A device that is signed in with [Remote access](self-hosting.md#remote-access-single-user)
-has no page and gets `403 computer_only`. The relay forwards only the routes of this page, and not the CLI
+has the page of a linked gateway, as the computer does. The relay forwards only the routes of this page, and not the CLI
 switches, the model list or the model check.
 
 When the key of the link ends, the page says "You do not have access to this page.", as the other linked

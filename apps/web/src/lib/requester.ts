@@ -105,8 +105,7 @@ export function useRequester(gateway: Accessor<GatewayName>, linkRevision: Acces
       unknown: loaded && !caps,
       multiUser: caps?.multiUser === true,
       localClis: caps?.localClis === true,
-      // A signed-in device of this computer does not reach the logins of a linked gateway.
-      modelAccess: caps?.modelAccess === true && capabilities.remoteAccess !== "device",
+      modelAccess: caps?.modelAccess === true,
       gatewayUpdate: caps?.gatewayUpdate === true,
       enableCronMonitoring: caps?.enableCronMonitoring === true,
       user: caps?.user,

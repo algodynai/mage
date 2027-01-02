@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { getOAuthProvider, platformName, type CredentialScope, type OAuthAuthorizationStart } from "@mage/shared";
 import { getOAuthService, OAuthCallbackError, type OAuthService } from "./service.js";
-import { escapeHtml } from "../server/escape-html.js";
+import { renderReturnPage } from "@mage/shared/page";
 import { loadConfig } from "../config/index.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 
@@ -70,7 +70,8 @@ export function createOAuthRoutes(
         400
       );
     }
-    if (!getOAuthProvider(provider)) {
+    const registered = getOAuthProvider(provider);
+    if (!registered) {
       return c.json({ error: "unknown_provider", provider }, 404);
     }
     const denied = await requireAgentAccess(c, agentId);
@@ -79,7 +80,7 @@ export function createOAuthRoutes(
     const jsonStart = c.req.header("accept") === "application/json";
     if (scope === undefined && jsonStart) return c.json({ error: "missing_scope" }, 400);
     if (scope === undefined && multiUser()) {
-      return c.html(renderScopePage(provider, agentId, c.req.query("scopes"), !!(await getRequesterUserId(c)), await canConfigureTeam(c, agentId), c.req.query("returnTo")));
+      return c.html(renderScopePage(provider, registered.displayName, agentId, c.req.query("scopes"), !!(await getRequesterUserId(c)), await canConfigureTeam(c, agentId), c.req.query("returnTo")));
     }
     const resolved = await resolveRequestedScope(c, scope ?? "team", agentId, {
       teamRequiresAdmin: true,
@@ -244,27 +245,36 @@ function oauthReturnUrl(returnTo: string, scope: "personal" | "team", error?: st
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-function renderScopePage(provider: string, agentId: string, scopes: string | undefined, personalAvailable: boolean, teamAvailable: boolean, returnTo?: string): string {
+function renderScopePage(provider: string, displayName: string, agentId: string, scopes: string | undefined, personalAvailable: boolean, teamAvailable: boolean, returnTo?: string): string {
   const query = new URLSearchParams({ agent: agentId });
   if (scopes) query.set("scopes", scopes);
   if (returnTo) query.set("returnTo", returnTo);
   const base = `/api/oauth/${encodeURIComponent(provider)}/authorize?${query.toString()}`;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Connect ${escapeHtml(provider)}</title></head>
-<body><h1>Who is this connection for?</h1>
-${personalAvailable ? `<p><a href="${escapeHtml(base)}&amp;scope=personal">Just me</a></p>` : `<p>Sign in with a ${escapeHtml(platformName(loadConfig().branding))} user account to connect just for yourself.</p>`}
-${teamAvailable ? `<p><a href="${escapeHtml(base)}&amp;scope=team">Whole team</a></p>` : ""}</body></html>`;
+  const branding = loadConfig().branding;
+  const signIn = personalAvailable ? undefined : `Sign in with a ${platformName(branding)} user account to connect just for yourself.`;
+  if (signIn && !teamAvailable) return renderResultPage(false, signIn);
+  return renderReturnPage({
+    branding,
+    icon: "none",
+    heading: "Who is this connection for?",
+    message: `You’re connecting ${displayName}.`,
+    note: signIn,
+    choices: [
+      ...(personalAvailable ? [{ label: "Just me", href: `${base}&scope=personal` }] : []),
+      ...(teamAvailable ? [{ label: "Whole team", href: `${base}&scope=team` }] : []),
+    ],
+  });
 }
 
 function renderResultPage(success: boolean, message: string): string {
-  const title = success ? "Connected" : "Connection failed";
-  const color = success ? "#137333" : "#c5221f";
-  return `<!doctype html>
-<html><head><meta charset="utf-8"><title>${title}</title>
-<style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f8f9fa}
-.card{max-width:420px;padding:32px;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.12);text-align:center}
-h1{color:${color};font-size:20px;margin:0 0 12px}p{color:#3c4043;margin:0}</style></head>
-<body><div class="card"><h1>${title}</h1><p>${escapeHtml(message)}</p>
-<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${escapeHtml(platformName(loadConfig().branding))}.</p></div>
-<script>try{window.opener&&window.opener.postMessage({type:"mage-oauth",success:${success}},"*")}catch(e){}</script>
-</body></html>`;
+  const branding = loadConfig().branding;
+  return renderReturnPage({
+    branding,
+    icon: success ? "ok" : "bad",
+    heading: success ? "Connected" : "Connection failed",
+    message,
+    note: `You can close this window and return to ${platformName(branding)}.`,
+    // The settings page that opened this window waits for the message.
+    script: `try{window.opener&&window.opener.postMessage({type:"mage-oauth",success:${success}},"*")}catch(e){}`,
+  });
 }

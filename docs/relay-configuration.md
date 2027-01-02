@@ -500,7 +500,7 @@ In a browser, the standalone Connections page keeps the redirect flow for local 
 1. The user starts a link on the page or with the CLI. The local gateway checks the address, asks the remote for `GET /api/capabilities`, and posts a request to `POST /api/auth/gateway-link/requests` with the S256 challenge, a random `state`, the callback address, and the device label (the host name of this computer).
 2. The local gateway gives the user the consent address `<remote>/gateway-link?request=<id>`. The local gateway builds it from the checked origin and the request ID. It never trusts an address from the remote.
 3. The user signs in on the remote gateway and approves. The remote gateway sends the browser to `http://127.0.0.1:<gateway port>/api/relay/link/callback#code=<code>&state=<state>`.
-4. The fixed callback page removes the fragment with `history.replaceState` before any request. Then it posts `{ code, state }` (or `{ error: "access_denied", state }`) to `POST /api/relay/link/complete`.
+4. The fixed callback page removes the fragment with `history.replaceState` before it posts the result. The logo request can start before that, and it is safe: a browser never sends a fragment, and the page has no referrer. It posts `{ code, state }` (or `{ error: "access_denied", state }`) to `POST /api/relay/link/complete`.
 5. The local gateway exchanges the code and the verifier at `POST /api/auth/gateway-link/token`, stores the key in `remote-gateways.json` (mode 0600), and ends the attempt as `linked`.
 
 The verifier and the key never reach the browser. A remote with `multiUser: false` (a valid capability answer) links at once with no page, no key, and no token, after `GET /api/agents` returns a list. A timeout, a redirect, a malformed answer, a 401, or a 403 never counts as a single-user remote. A multi-user remote with no `gatewayLink` capability needs `--token`.
@@ -522,7 +522,7 @@ All routes live in `relay/link-routes.ts`. `packages/shared/src/secret-paths.ts`
 | `POST /api/relay/link/start` | Body `{ remote, name? }`. Answers `201 { attemptId, controlToken, expiresAt, consentUrl, recoveryNote? }`, or `200 { status: "linked", name }` for a remote with no sign-in. |
 | `GET /api/relay/link/status/:attemptId` | Header `x-link-control: <controlToken>`. Answers the safe state of the attempt. |
 | `POST /api/relay/link/cancel` | Body `{ attemptId }` with the control header. |
-| `GET /api/relay/link/callback` | The fixed page. It changes no state. CSP by script hash, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. |
+| `GET /api/relay/link/callback` | The fixed page. It changes no state. CSP allows the script and the style by hash, and images from the gateway for the configured logo. `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. |
 | `POST /api/relay/link/complete` | Body `{ code, state }` or `{ error: "access_denied", state }`. Only the callback origin. |
 | `POST /api/relay/link/metadata` | Body `{}`. Answers the saved links. It uses POST so the normal write policy applies. |
 | `POST /api/relay/link/disconnect` | Body `{ name, localOnly? }`. |

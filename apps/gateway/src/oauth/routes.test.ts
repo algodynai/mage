@@ -523,4 +523,83 @@ describe("oauth routes", () => {
       expect(await status.json()).toMatchObject({ connected: false });
     }
   });
+
+  const read = async (response: Response) => {
+    const html = await response.text();
+    const document = new JSDOM(html).window.document;
+    return {
+      html,
+      title: document.title,
+      icon: document.querySelector("main")?.getAttribute("data-icon"),
+      heading: document.querySelector("h1")?.textContent,
+      message: document.querySelector('[role="status"]')?.textContent,
+      note: document.querySelector(".note")?.textContent,
+      choices: Array.from(document.links, (link) => link.textContent),
+    };
+  };
+
+  /** Runs the page script in a window with an opener and gives back what the opener receives. */
+  const posted = (html: string) => {
+    const messages: unknown[] = [];
+    new JSDOM(html, { runScripts: "dangerously", beforeParse: (window) => { window.opener = { postMessage: (data: unknown) => messages.push(data) }; } }).window.close();
+    return messages;
+  };
+
+  it("shows the connected account and tells the opener", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => Response.json(
+      String(input).includes("token") ? { access_token: "A1", expires_in: 3600 } : { email: "sam@example.com" }
+    ));
+    const app = createOAuthRoutes(new OAuthService({ store, fetchImpl, loadConfig: makeConfig }));
+    const authorization = await app.request("/oauth/google/authorize?agent=a1&scope=team");
+    const state = new URL(authorization.headers.get("location")!).searchParams.get("state");
+    const response = await app.request(`/oauth/google/callback?code=code-1&state=${state}`);
+    expect(response.status).toBe(200);
+    const page = await read(response);
+    expect(page).toMatchObject({ title: "Connected · Mage", icon: "ok", heading: "Connected", message: "Connected as sam@example.com.", note: "You can close this window and return to Mage." });
+    expect(page.html).not.toContain(state);
+    expect(page.html).not.toContain("code-1");
+    expect(posted(page.html)).toEqual([{ type: "mage-oauth", success: true }]);
+  });
+
+  it("shows a provider error with HTML as text and tells the opener", async () => {
+    const app = createOAuthRoutes(new OAuthService({ store, loadConfig: makeConfig }));
+    const evil = "<img src=x onerror=alert(1)>";
+    const response = await app.request(`/oauth/google/callback?error=${encodeURIComponent(evil)}`);
+    expect(response.status).toBe(400);
+    const page = await read(response);
+    expect(page).toMatchObject({ title: "Connection failed · Mage", icon: "bad", heading: "Connection failed", message: `The provider returned an error: ${evil}` });
+    expect(page.html).not.toContain("<img");
+    expect(posted(page.html)).toEqual([{ type: "mage-oauth", success: false }]);
+  });
+
+  it.each([
+    ["both choices", "alice", true, ["Just me", "Whole team"], undefined],
+    ["Just me only", "alice", false, ["Just me"], undefined],
+    ["Whole team only without a user account", undefined, true, ["Whole team"], "Sign in with a Mage user account to connect just for yourself."],
+  ])("names the provider and offers %s", async (_label, userId, team, choices, note) => {
+    const app = createOAuthRoutes(new OAuthService({ store, loadConfig: makeConfig }), undefined, async () => userId, async () => team, () => true);
+    const response = await app.request("/oauth/google/authorize?agent=a1");
+    expect(response.status).toBe(200);
+    const page = await read(response);
+    expect(page).toMatchObject({ title: "Who is this connection for? · Mage", icon: "none", heading: "Who is this connection for?", message: "You’re connecting Google.", choices, note });
+  });
+
+  it("shows a failed connection when no choice is available", async () => {
+    const app = createOAuthRoutes(new OAuthService({ store, loadConfig: makeConfig }), undefined, undefined, async () => false, () => true);
+    const response = await app.request("/oauth/google/authorize?agent=a1");
+    expect(response.status).toBe(200);
+    const page = await read(response);
+    expect(page).toMatchObject({ icon: "bad", heading: "Connection failed", message: "Sign in with a Mage user account to connect just for yourself.", choices: [] });
+    expect(posted(page.html)).toEqual([{ type: "mage-oauth", success: false }]);
+  });
+
+  it("shows the configured name and logo on the scope and result pages", async () => {
+    vi.spyOn(config, "loadConfig").mockReturnValue({ ...makeConfig(), branding: { name: "Acme", logo: "logo.svg" } });
+    const app = createOAuthRoutes(new OAuthService({ store, loadConfig: makeConfig }), undefined, async () => "alice", undefined, () => true);
+    for (const url of ["/oauth/google/authorize?agent=a1", "/oauth/google/callback?error=access_denied"]) {
+      const { html, title } = await read(await app.request(url));
+      expect(title).toContain(" · Acme");
+      expect(new JSDOM(html).window.document.querySelector(".brand img")?.getAttribute("src")).toBe("/api/branding/logo");
+    }
+  });
 });

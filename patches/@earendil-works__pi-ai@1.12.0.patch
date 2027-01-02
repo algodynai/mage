@@ -1,31 +1,24 @@
 diff --git a/dist/utils/oauth-page.js b/dist/utils/oauth-page.js
-index 1894655488b04ddc553e1a5acf8ab70846df61ab..bbb23024c7def3c02e3369488fffd81e3ebb46a7 100644
+index 1894655488b04ddc553e1a5acf8ab70846df61ab..b186691061b3e3bb9626d9f345a2b6b75449a8b7 100644
 --- a/dist/utils/oauth-page.js
 +++ b/dist/utils/oauth-page.js
 @@ -1,4 +1,4 @@
 -const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" aria-hidden="true"><path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/><path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/><path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/></svg>`;
-+const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1078 238" role="img" aria-label="Mage"><path fill="#fff" fill-rule="evenodd" d="M0 0H79L118 69L157 0H236L153 135V238H83V135Z M197.5 119A123 123 0 1 0 443.5 119A123 123 0 1 0 197.5 119Z M269.5 119A51 51 0 1 0 371.5 119A51 51 0 1 0 269.5 119Z M451 0H548A83.5 83.5 0 0 1 548 167H521V238H451Z M521 67H545A18.5 18.5 0 0 1 545 104H521Z M640 0H710V169H767V238H640Z M852 0H926L1005 238H934L922 198H856L844 238H773Z M889 87L907 143H871Z M1008 0H1078V238H1008Z"/></svg>`;
++const MAGE_MARK = `<svg viewBox="205 205 613 613" aria-hidden="true"><mask id="m" maskUnits="userSpaceOnUse" x="205" y="205" width="613" height="613"><path fill="#fff" d="M205 205h613v613H205z"/><circle fill="#000" cx="511.5" cy="646.5" r="135"/><path fill="#000" d="M437 646.5h149V763a55 55 0 0 0 55 55H382a55 55 0 0 0 55-55z"/></mask><path mask="url(#m)" d="M205 260A55 55 0 0 1 260 205L353.8 205A48 48 0 0 1 394.9 228.3L482.7 374.6A33.5 33.5 0 0 0 540.2 374.6L628.0 228.3A48 48 0 0 1 669.1 205L763 205A55 55 0 0 1 818 260L818 763A55 55 0 0 1 763 818L260 818A55 55 0 0 1 205 763Z"/><rect x="439" y="603.5" width="44" height="81" rx="22"/><rect x="540" y="603.5" width="44" height="81" rx="22"/></svg>`;
  function escapeHtml(value) {
      return value
          .replaceAll("&", "&amp;")
-@@ -7,25 +7,18 @@ function escapeHtml(value) {
-         .replaceAll('"', "&quot;")
-         .replaceAll("'", "&#39;");
- }
--/** The page's one inline stylesheet (light or dark as the system is), exactly as it appears between `<style>` and `</style>`: a server sending a
-+/** The page's one inline stylesheet (always dark), exactly as it appears between `<style>` and `</style>`: a server sending a
+@@ -10,76 +10,39 @@ function escapeHtml(value) {
+ /** The page's one inline stylesheet (light or dark as the system is), exactly as it appears between `<style>` and `</style>`: a server sending a
   * Content-Security-Policy allows it by this text's hash. */
  export const OAUTH_PAGE_STYLE = `
-     :root {
+-    :root {
 -      --text: #18181b;
 -      --text-dim: #52525b;
 -      --page-bg: #fafafa;
-+      --text: #fafafa;
-+      --text-dim: #9a9a9a;
-+      --page-bg: #000;
-       --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-       --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-     }
+-      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+-    }
 -    @media (prefers-color-scheme: dark) {
 -      :root {
 -        --text: #fafafa;
@@ -33,60 +26,122 @@ index 1894655488b04ddc553e1a5acf8ab70846df61ab..bbb23024c7def3c02e3369488fffd81e
 -        --page-bg: #09090b;
 -      }
 -    }
-     * { box-sizing: border-box; }
+-    * { box-sizing: border-box; }
 -    html { color-scheme: light dark; }
-+    html { color-scheme: dark; }
-     body {
-       margin: 0;
-       min-height: 100vh;
-@@ -40,23 +33,23 @@ export const OAUTH_PAGE_STYLE = `
-     }
-     main {
-       width: 100%;
+-    body {
+-      margin: 0;
+-      min-height: 100vh;
+-      display: flex;
+-      align-items: center;
+-      justify-content: center;
+-      padding: 24px;
+-      background: var(--page-bg);
+-      color: var(--text);
+-      font-family: var(--font-sans);
+-      text-align: center;
+-    }
+-    main {
+-      width: 100%;
 -      max-width: 560px;
-+      max-width: 420px;
-       display: flex;
-       flex-direction: column;
-       align-items: center;
-       justify-content: center;
-     }
-     .logo {
+-      display: flex;
+-      flex-direction: column;
+-      align-items: center;
+-      justify-content: center;
+-    }
+-    .logo {
 -      width: 72px;
 -      height: 72px;
-+      width: 132px;
-       display: block;
+-      display: block;
 -      margin-bottom: 24px;
-+      margin-bottom: 28px;
-     }
-+    .logo svg { display: block; width: 100%; height: auto; }
-     h1 {
-       margin: 0 0 10px;
+-    }
+-    h1 {
+-      margin: 0 0 10px;
 -      font-size: 28px;
 -      line-height: 1.15;
 -      font-weight: 650;
-+      font-size: 22px;
-+      line-height: 1.2;
-+      font-weight: 700;
-       color: var(--text);
-     }
-     p {
-@@ -85,7 +78,7 @@ export function oauthPageHtml(options) {
+-      color: var(--text);
+-    }
+-    p {
+-      margin: 0;
+-      line-height: 1.7;
+-      color: var(--text-dim);
+-      font-size: 15px;
+-    }
+-    .details {
+-      margin-top: 16px;
+-      font-family: var(--font-mono);
+-      font-size: 13px;
+-      color: var(--text-dim);
+-      white-space: pre-wrap;
+-      word-break: break-word;
+-    }
+-  `;
+-/** Renders the OAuth landing page with Pi's logo and the given texts. */
++:root { --canvas: #f7f7f5; --ink: #0b0b0b; --ink-muted: #5c5c58; --ink-faint: #6e6e69; --success: #1f6b45; --danger: #b42318; color-scheme: light;
++  --font: -apple-system,BlinkMacSystemFont,"SF Pro Text","Instrument Sans","Segoe UI",system-ui,sans-serif;
++  --mono: ui-monospace,"SF Mono",Menlo,Consolas,monospace; }
++@media (prefers-color-scheme: dark) { :root { --canvas: #0b0b0b; --ink: #f5f5f3; --ink-muted: #a8a8a3; --ink-faint: #8a8a85; --success: #7fcf9f; --danger: #f47c7c; color-scheme: dark; } }
++* { box-sizing: border-box; margin: 0; padding: 0; }
++html, body { min-height: 100%; }
++body { font-family: var(--font); font-size: 15px; line-height: 23px; background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased; }
++main { min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: min(16vh, 140px) 24px 48px; }
++.col { width: 100%; max-width: 380px; overflow-wrap: anywhere; }
++.brand { display: flex; align-items: center; gap: 10px; margin: 0 0 28px; font: 600 16px/22px var(--font); }
++.brand svg { display: block; width: 28px; height: 28px; flex: none; fill: #e85f14; }
++@media (prefers-color-scheme: dark) { .brand svg { fill: #f2681c; } }
++h1 { margin: 0 0 12px; font: 600 24px/30px var(--font); letter-spacing: -0.01em; }
++.msg { display: flex; gap: 8px; text-wrap: pretty; }
++.msg svg { flex: none; width: 17px; height: 17px; margin-top: 3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
++.ok { color: var(--success); }
++.bad { color: var(--danger); }
++.note { margin-top: 16px; font-size: 14px; line-height: 21px; color: var(--ink-muted); }
++.detail { margin-top: 16px; font: 400 12px/18px var(--mono); color: var(--ink-faint); white-space: pre-wrap; }
++@media (max-width: 760px) { main { padding: 56px 20px 32px; } }
++`;
++const ICONS = {
++    ok: `<svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`,
++    bad: `<svg class="bad" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>`,
++};
++/** Renders the OAuth landing page with Mage's mark and the given texts. */
+ export function oauthPageHtml(options) {
+     const title = escapeHtml(options.title);
+     const heading = escapeHtml(options.heading);
+     const message = escapeHtml(options.message);
+-    const details = options.details ? escapeHtml(options.details) : undefined;
++    const note = options.note ? `<p class="note">${escapeHtml(options.note)}</p>` : "";
++    const details = options.details ? `<p class="detail">${escapeHtml(options.details)}</p>` : "";
++    const icon = options.icon in ICONS ? options.icon : "none";
+     return `<!doctype html>
+ <html lang="en">
  <head>
-   <meta charset="utf-8" />
-   <meta name="viewport" content="width=device-width, initial-scale=1" />
--  <meta name="color-scheme" content="light dark" />
-+  <meta name="color-scheme" content="dark" />
-   <title>${title}</title>
+@@ -90,27 +53,33 @@ export function oauthPageHtml(options) {
    <style>${OAUTH_PAGE_STYLE}</style>
  </head>
-@@ -101,15 +94,15 @@ export function oauthPageHtml(options) {
+ <body>
+-  <main>
+-    <div class="logo">${LOGO_SVG}</div>
+-    <h1>${heading}</h1>
+-    <p>${message}</p>
+-    ${details ? `<div class="details">${details}</div>` : ""}
++  <main data-icon="${icon}">
++    <div class="col">
++      <div class="brand">${MAGE_MARK}<span>Mage</span></div>
++      <h1>${heading}</h1>
++      <p class="msg" role="status">${ICONS[icon] ?? ""}<span>${message}</span></p>
++      ${note}
++      ${details}
++    </div>
+   </main>
+ </body>
+ </html>`;
  }
  export function oauthSuccessHtml(message) {
      return oauthPageHtml({
 -        title: "Authentication successful",
 -        heading: "Authentication successful",
-+        title: "Mage: signed in",
-+        heading: "You are signed in",
++        title: "You’re signed in · Mage",
++        heading: "You’re signed in",
++        icon: "ok",
          message,
      });
  }
@@ -94,8 +149,11 @@ index 1894655488b04ddc553e1a5acf8ab70846df61ab..bbb23024c7def3c02e3369488fffd81e
      return oauthPageHtml({
 -        title: "Authentication failed",
 -        heading: "Authentication failed",
-+        title: "Mage: sign-in failed",
++        title: "Sign-in failed · Mage",
 +        heading: "Sign-in failed",
++        icon: "bad",
          message,
++        note: "Go back to Mage to try again.",
          details,
      });
+ }

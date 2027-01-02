@@ -3,7 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { loopbackForwarding, loopbackGatewayHosts, requestPeerAddress } from "../server/loopback-request.js";
 import { platformName } from "@mage/shared/branding";
 import { loadConfig } from "../config/index.js";
-import { escapeHtml } from "../server/escape-html.js";
+import { RETURN_PAGE_STYLE, renderReturnPage } from "@mage/shared/page";
 import { allowedCorsOrigins } from "../server/origins.js";
 import { LINK_NAMESPACE, ownsLinkPath } from "@mage/shared/secret-paths";
 import { RelayLinkService, defaultDeviceLabel, type LinkResult } from "./link.js";
@@ -145,13 +145,15 @@ function onlyKeys(value: Record<string, unknown>, allowed: string[]): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
-// The callback page holds fixed local code. The fragment leaves the address bar before any request goes out.
+// The callback page holds fixed local code. The fragment leaves the address bar before the result is posted.
+// The logo can load before that. This is safe: a browser never sends a fragment, and the page has no referrer.
 const CALLBACK_SCRIPT = `(function () {
+  var page = document.getElementById("page");
   var title = document.getElementById("title");
-  var detail = document.getElementById("detail");
-  var name = detail.dataset.platformName;
+  var detail = document.getElementById("message");
+  var name = page.dataset.platformName;
   var restart = "Start the link again from " + name + ".";
-  function show(heading, text) { title.textContent = heading; detail.textContent = text; }
+  function show(icon, heading, text) { page.dataset.icon = icon; title.textContent = heading; detail.textContent = text; document.title = heading + " · " + name; }
   var fragment = window.location.hash.slice(1);
   window.history.replaceState(null, "", window.location.pathname);
   var params = new URLSearchParams(fragment);
@@ -162,28 +164,29 @@ const CALLBACK_SCRIPT = `(function () {
   var body = null;
   if (single && state && code && !error) body = { code: code, state: state };
   else if (single && state && error === "access_denied" && !code) body = { error: error, state: state };
-  if (!body) { show("Link not finished", restart); return; }
+  if (!body) { show("bad", "Link not finished", restart); return; }
   fetch("/api/relay/link/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     .then(function (response) { return response.json().catch(function () { return {}; }).then(function (data) { return { ok: response.ok, data: data }; }); })
     .then(function (result) {
       var status = result.data && result.data.status;
-      if (result.ok && status === "linked") show("Gateway linked", "You can close this tab and go back to " + name + ".");
-      else if (result.ok && status === "denied") show("Link refused", "You refused the link. You can close this tab.");
-      else show("Link not finished", (result.data && result.data.message) || restart);
+      if (result.ok && status === "linked") show("ok", "Gateway linked", "You can close this tab and go back to " + name + ".");
+      else if (result.ok && status === "denied") show("off", "Link refused", "You refused the link. You can close this tab.");
+      else show("bad", "Link not finished", (result.data && result.data.message) || restart);
     })
-    .catch(function () { show("Link not finished", "This gateway did not answer. " + restart); });
+    .catch(function () { show("bad", "Link not finished", "This gateway did not answer. " + restart); });
 })();`;
 
-const callbackHtml = (name: string) => `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Linking gateway</title></head>
-<body><main><h1 id="title">Finishing the link</h1><p id="detail" role="status" data-platform-name="${escapeHtml(name)}">Please wait.</p></main><script>${CALLBACK_SCRIPT}</script></body>
-</html>
-`;
+const callbackHtml = (branding: Parameters<typeof renderReturnPage>[0]["branding"]) =>
+  renderReturnPage({ branding, icon: "wait", heading: "Finishing the link", message: "Please wait.", script: CALLBACK_SCRIPT });
+
+const cspHash = (text: string) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
 const CALLBACK_CSP = [
   "default-src 'none'",
-  `script-src 'sha256-${createHash("sha256").update(CALLBACK_SCRIPT).digest("base64")}'`,
+  `script-src ${cspHash(CALLBACK_SCRIPT)}`,
+  `style-src ${cspHash(RETURN_PAGE_STYLE)}`,
+  // The configured logo. The gateway serves it.
+  "img-src 'self'",
   "connect-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
@@ -244,7 +247,7 @@ export function relayLinkApi(overrides: Partial<LinkRoutesDeps> = {}): Middlewar
 
     if (route === `${LINK_NAMESPACE}/callback`) {
       if (method !== "GET") return refuse(405, "method_not_allowed", "Use GET.", { allow: "GET" });
-      return new Response(callbackHtml(platformName(loadConfig().branding)), {
+      return new Response(callbackHtml(loadConfig().branding), {
         status: 200,
         headers: {
           "content-type": "text/html; charset=utf-8",

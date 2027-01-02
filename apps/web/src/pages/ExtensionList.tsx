@@ -9,6 +9,8 @@ import { AgentAvatarFill } from "../components/AgentAvatarFill";
 import { ThreadWorking } from "../components/chat/ThreadWorking";
 import { ItemTitle } from "../components/ItemTitle";
 import { PageToolbar } from "../components/PageToolbar";
+import { useNewProject } from "../components/projects/new-project";
+import { Button } from "../components/ui/Button";
 import { Icon, iconName, type IconName } from "../components/ui/Icon";
 import { agentsKey } from "../lib/agent-list";
 import { createCachedRead } from "../lib/cached-read";
@@ -38,6 +40,9 @@ export function ExtensionList(props: { extension: string; type: string; title: s
   const waiting = () => rows().filter(({ item }) => item.question);
   const others = () => rows().filter(({ item }) => !item.question);
   const many = () => props.title.toLowerCase();
+  const newProject = useNewProject();
+  // The page is generic, and only Projects has a form.
+  const offersProject = () => props.extension === "projects" && newProject.offered();
 
   /** The last message without the name of the lead. "You: " stays. */
   const said = (item: ExtensionItem) => {
@@ -112,6 +117,9 @@ export function ExtensionList(props: { extension: string; type: string; title: s
         <Show when={waiting().length}>
           <span class="item-lead item-list-waiting">{waiting().length} {waiting().length === 1 ? "needs" : "need"} you</span>
         </Show>
+        <Show when={offersProject()}>
+          <Button variant="primary" size="md" icon="plus" class="item-list-new item-list-new-header" onClick={() => newProject.open()}>New project</Button>
+        </Show>
       </div>
     </PageToolbar>
     <div class="item-list-page">
@@ -120,6 +128,9 @@ export function ExtensionList(props: { extension: string; type: string; title: s
           <p class="item-list-empty" role="status">
             {away().length ? `${away()[0] ?? props.title} did not answer.` : `No ${many()} yet`}
           </p>
+          <Show when={offersProject() && !away().length}>
+            <Button size="md" icon="plus" class="item-list-new item-list-new-empty" onClick={() => newProject.open()}>New project</Button>
+          </Show>
         </Show>
         <Show when={waiting().length} fallback={<Show when={rows().length}>{section(`All ${many()}`, others)}</Show>}>
           {section("Needs you", waiting)}
@@ -127,5 +138,6 @@ export function ExtensionList(props: { extension: string; type: string; title: s
         </Show>
       </div>
     </div>
+    {newProject.form()}
   </>;
 }

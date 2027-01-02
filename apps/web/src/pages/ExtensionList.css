@@ -104,3 +104,14 @@
 @media (max-width: 768px) {
   .item-list-waiting { display: none; }
 }
+
+/* New project looks as New task of Open loops does. */
+.ui-button.item-list-new { position: relative; flex: none; font: 500 13px/18px var(--font); white-space: nowrap; }
+.ui-button.item-list-new.ui-button--primary { color: var(--on-ink); }
+.ui-button.item-list-new-header { margin-left: auto; }
+.ui-button.item-list-new-empty { margin-top: 12px; }
+
+@media (max-width: 768px) {
+  /* The button keeps its 32px. The touch area around it is 44px high. */
+  .ui-button.item-list-new::after { content: ""; position: absolute; inset: -7px -2px; }
+}

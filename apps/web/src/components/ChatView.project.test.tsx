@@ -5,6 +5,8 @@ import { render } from "solid-js/web";
 import { A, Route, Router } from "@solidjs/router";
 import { ChatView } from "./ChatView";
 import { openSessionSearch, SessionSearch } from "./SessionSearch";
+// The dialog loads this at first use. Loaded here, a slow compile does not count in the waits of a test.
+import "./SearchPalette";
 import { setImpersonationStatus } from "./ImpersonationBanner";
 import { ToolbarOnlyShell } from "./ChatView.test-shell";
 import { clearCached, putCached } from "../api/cache";

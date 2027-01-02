@@ -84,7 +84,12 @@ function quotaGroup(login: QuotaLogin, now: number, display: QuotaDisplay, group
     planLine: grouped ? undefined : ring.plan ? `${ring.plan} plan · ${account}` : account,
     stale: login.stale,
     flag,
-    alert: tone && ring.alert ? { tone, text: ring.alert.text } : null,
+    alert: tone && ring.alert ? {
+      // A sign-in problem stops the readings until the user acts: it takes the danger wash.
+      tone: ring.alert.signIn ? "crit" : tone,
+      text: ring.alert.text,
+      ...(ring.alert.signIn && { lead: ring.alert.lead, signIn: ring.alert.signIn }),
+    } : null,
     windows: flag === "error" ? [] : windowsFor(login, now, display),
   };
 }

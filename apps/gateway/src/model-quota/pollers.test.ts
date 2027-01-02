@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CliUsageRevoked, createQuotaPollers } from "./pollers.js";
 import { QuotaStore } from "./store.js";
+import type { OAuthTokenLookup } from "../sdk/container/oauth-tokens.js";
 
 const access = `e30.${Buffer.from(
   JSON.stringify({
@@ -35,8 +36,8 @@ function setup() {
   const readCredential = vi.fn((provider: string) =>
     provider === "openai-codex" ? { type: "oauth", access } : undefined
   );
-  const resolveToken = vi.fn(async () => ({
-    status: "ok" as const,
+  const resolveToken = vi.fn(async (): Promise<OAuthTokenLookup> => ({
+    status: "ok",
     accessToken: access,
     expiresAt: 1800000000000,
   }));
@@ -501,6 +502,30 @@ describe("host quota polling lifecycle", () => {
     expect(event.error).toContain('"error":"invalid_grant"');
     expect(JSON.stringify(log.mock.calls)).not.toContain(access);
     expect(JSON.stringify(log.mock.calls)).not.toContain("fake-refresh-canary");
+    pollers.stop();
+  });
+
+  // ALG-1308: only a refused refresh is an expired sign-in. Seams: issue "Testing Decisions".
+  it.each([
+    { failure: "the provider refuses the refresh", cause: 'status=400; body={"error":"refresh_token_reused"}', errorKind: "token_error" },
+    { failure: "the computer is offline", cause: "fetch failed: getaddrinfo ENOTFOUND auth.openai.com", errorKind: "network" },
+    { failure: "the provider is down", cause: 'status=503; body={"error":"invalid_grant"}', errorKind: "network" },
+  ])("records $errorKind when $failure, and logs the refresh error text", async ({ cause, errorKind }) => {
+    const { store, pollers, log, resolveToken } = setup();
+    await pollers.start(true);
+    resolveToken.mockRejectedValue(new Error("OAuth refresh failed for openai-codex", { cause: new Error(cause) }));
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(store.list()[0]).toMatchObject({ errorKind });
+    expect(log.mock.calls.at(-1)![0]).toMatchObject({ outcome: "error", errorKind, error: expect.stringContaining(cause) });
+    pollers.stop();
+  });
+
+  it("records token_error when the saved login has no token", async () => {
+    const { store, pollers, resolveToken } = setup();
+    await pollers.start(true);
+    resolveToken.mockResolvedValue({ status: "not_found" });
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(store.list()[0]).toMatchObject({ errorKind: "token_error" });
     pollers.stop();
   });
 

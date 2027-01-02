@@ -127,6 +127,11 @@ export function setCapabilitiesForTests(
   setCapabilitiesReady(true);
 }
 
+/** Settings > Providers exists only where the model access routes answer: this computer, single-user. */
+export function providersPageAvailable(): boolean {
+  return capabilities.desktopSetup === true && !capabilities.multiUser;
+}
+
 export function isExtensionEnabled(id: string): boolean {
   return capabilities.extensions[id] === true;
 }

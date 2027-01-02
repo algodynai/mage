@@ -356,3 +356,50 @@ describe("QuotaRings", () => {
     });
   });
 });
+
+// ALG-1308: seams from the issue "Testing Decisions".
+describe("an expired sign-in in the popover", () => {
+  const failed = (over: Partial<QuotaRingLogin>) => login({ error: "token_error", stale: true, fiveHour: null, weekly: null, ...over });
+  const open = async (reading: QuotaRingLogin) => {
+    respond(ok([reading]));
+    await mount();
+    fireEvent.click(rings()[0]!);
+    return getByRole(document.body, "dialog");
+  };
+  const button = (card: HTMLElement) => queryByRole(card, "link", { name: "Open Providers" });
+
+  it.each([
+    { provider: "anthropic", text: "Sign-in expired. Sign in to Claude again to see usage." },
+    { provider: "openai-codex", text: "Sign-in expired. Sign in to ChatGPT again to see usage." },
+  ])("names the $provider login and opens Providers", async ({ provider, text }) => {
+    setCapabilitiesForTests({ desktopSetup: true });
+    const card = await open(failed({ provider, managed: true }));
+    expect(card.querySelector(".quota-card-alert p")?.textContent).toBe(text);
+    expect(card.querySelector(".quota-card-alert strong")?.textContent).toBe("Sign-in expired.");
+    expect(button(card)?.getAttribute("href")).toBe("/settings/providers");
+    expect(rings()[0]!.querySelector(".quota-ring-err--signin")).not.toBeNull();
+    fireEvent.click(button(card)!);
+    expect(queryByRole(document.body, "dialog")).toBeNull();
+  });
+
+  it.each([
+    { case: "a CLI login", caps: { desktopSetup: true }, over: {} },
+    { case: "a multi-user gateway", caps: { desktopSetup: true, multiUser: true }, over: { managed: true as const } },
+    { case: "no desktop setup", caps: {}, over: { managed: true as const } },
+  ])("keeps the text without the button for $case", async ({ caps, over }) => {
+    setCapabilitiesForTests(caps);
+    const card = await open(failed(over));
+    expect(card.textContent).toContain("Sign-in expired. Sign in to Claude again to see usage.");
+    expect(card.textContent).not.toContain("Settings");
+    expect(button(card)).toBeNull();
+  });
+
+  it("keeps the Grok command and the badge of other errors", async () => {
+    setCapabilitiesForTests({ desktopSetup: true });
+    const card = await open(failed({ provider: "grok" }));
+    expect(card.textContent).toContain("Grok sign-in expired. Run `grok login` on this machine to see usage.");
+    expect(button(card)).toBeNull();
+    expect(rings()[0]!.querySelector(".quota-ring-err--signin")).toBeNull();
+    expect(rings()[0]!.querySelector(".quota-ring-err")).not.toBeNull();
+  });
+});

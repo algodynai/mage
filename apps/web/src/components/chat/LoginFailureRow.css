@@ -1,0 +1,27 @@
+.chat-view .message.assistant.login-failure,
+.message.assistant.login-failure {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 10px 10px 14px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: var(--danger-wash);
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+}
+
+.login-failure > .lucide { flex: none; width: 16px; height: 16px; color: var(--danger); }
+.login-failure-text { min-width: 0; }
+.login-failure .open-providers { margin-left: auto; }
+
+@media (max-width: 760px) {
+  .login-failure { flex-wrap: wrap; }
+  /* The text keeps the whole first line beside the icon, so the button goes under it. */
+  .login-failure-text { flex: 1 0 calc(100% - 26px); }
+  /* The button starts under the text: the icon and its gap. */
+  .login-failure .open-providers { height: 44px; margin-left: 26px; padding: 0 16px; }
+}

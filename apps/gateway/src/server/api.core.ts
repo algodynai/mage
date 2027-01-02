@@ -68,7 +68,7 @@ import {
   getFullSessionHistory,
 } from "../agents/index.js";
 import type { FullHistoryMessage, SimpleHistoryMessage, HistoryViewMode } from "@mage/shared";
-import type { AgentConfig, GatewayConfig } from "@mage/shared";
+import type { AgentConfig, GatewayConfig, LoginIdentity } from "@mage/shared";
 import {
   getSessionEntry,
 } from "../sessions/index.js";
@@ -152,7 +152,8 @@ import { resolveDashboardHttpActor, listDashboardRecipients, dashboardOwnerName 
 import { DASHBOARD_EMBED_ASSET_VERSION, DASHBOARD_EMBED_POLICY_VERSION, DASHBOARD_EMBED_VERSION } from "../canvas/embed-contract.js";
 import { getAuditActor, listSettingsChanges, recordSettingsChange } from "../audit/store.js";
 import { diffSettings } from "../audit/diff.js";
-import { modelQuotaDisplay, modelQuotaEnabled, modelQuotaStore } from "../model-quota/runtime.js";
+import { modelQuotaDisplay, modelQuotaEnabled, modelQuotaStore, readQuotaCredential } from "../model-quota/runtime.js";
+import { resolveLoginIdentity } from "../model-quota/identity.js";
 import { writeModelQuotaSettings } from "../model-quota/settings.js";
 import { fiveHourState, pace } from "../model-quota/policy.js";
 import { AVATAR_MIME_TYPES } from "./agent-avatar.js";
@@ -561,6 +562,14 @@ api.get("/top-extensions", (c) => c.json(readTopExtensions()));
 
 /** The stored readings as usage. `accountRef` and `source` are for the superadmin route only. */
 function quotaUsage(generatedAt: number) {
+  /** The reading belongs to a Claude or ChatGPT sign-in saved in Mage, not to a CLI login. */
+  const managed = ({ provider, accountRef }: LoginIdentity) => {
+    try {
+      return resolveLoginIdentity(provider, readQuotaCredential(provider))?.accountRef === accountRef;
+    } catch {
+      return false;
+    }
+  };
   return modelQuotaStore.list().map((snapshot) => {
     const window = (kind: "five-hour" | "weekly" | "monthly") => {
       const value = snapshot.windows.find((entry) => entry.kind === kind);
@@ -581,6 +590,7 @@ function quotaUsage(generatedAt: number) {
         monthly: window("monthly"),
         weeklyPace: weeklyPace === "unknown" ? null : weeklyPace,
         fiveHourState: fiveHourState(snapshot, generatedAt),
+        ...(managed(snapshot) && { managed: true as const }),
       },
     };
   });

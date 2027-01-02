@@ -640,3 +640,31 @@ it("lists a sign-in that ends during the status checks as still open, so the pag
   const { attempts } = await (await reading).json() as { attempts: { handle: string }[] };
   expect(attempts.map((row) => row.handle)).toEqual([started.handle]);
 });
+
+// ALG-1308: seams from the issue "Testing Decisions".
+it.each([
+  { outcome: "done", polls: [["openai-codex"]] },
+  { outcome: "failed", polls: [] },
+  { outcome: "cancelled", polls: [] },
+])("asks for one quota poll after a sign-in that ends $outcome", async ({ outcome, polls }) => {
+  const { createModelAuth } = await import("./model-auth.js");
+  const { createModelAccess } = await import("./model-access.js");
+  const auth = await createModelAuth({ home });
+  const credential = { type: "oauth" as const, access: "fake-access", refresh: "fake-refresh", expires: 0 };
+  vi.spyOn(auth.runtime, "login").mockImplementation(async (_provider, _type, io) => {
+    await io.prompt({ type: "manual_code", message: "test" });
+    if (outcome === "failed") throw new Error("fake-refused");
+    return credential;
+  });
+  // A poll that fails must not fail the sign-in.
+  const refreshQuota = vi.fn(async () => { throw new Error("fake-poll-error"); });
+  const { routes } = createModelAccess(home, { createAuth: async () => auth, open: async () => {}, refreshQuota });
+  const { handle } = await (await routes.request("/oauth/openai-codex", { method: "POST", body: "{}" })).json();
+  const state = async () => (await (await routes.request(`/oauth/attempts/${handle}`)).json()).state;
+  await vi.waitFor(async () => expect(await state()).toBe("waiting-code"));
+  if (outcome === "cancelled") await routes.request(`/oauth/attempts/${handle}/cancel`, { method: "POST" });
+  else await routes.request(`/oauth/attempts/${handle}/answer`, { method: "POST", body: '{"code":"fake-code"}' });
+  await vi.waitFor(async () => expect(await state()).toBe(outcome));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(refreshQuota.mock.calls).toEqual(polls);
+});

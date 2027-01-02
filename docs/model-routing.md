@@ -73,9 +73,9 @@ Poll failures emit warning-level `[model-quota]` events with `provider`, `source
 | `http_error` | Non-OK response other than 429; inspect `httpStatus` for authentication, proxy or upstream failure. |
 | `rate_limited` | HTTP 429; honors `Retry-After`, otherwise backs off 5, 10, 20, 40, then 60 minutes. Success resets back-off. The body is not parsed. |
 | `timeout` | Token resolution or the usage request exceeded the 10-second deadline. |
-| `token_error` | OAuth token resolution failed. |
+| `token_error` | The saved login has no token, the provider refused the refresh, or a CLI login expired or was refused. |
 | `no_account` | A Codex token lacked its required account claim; no usage request was sent. |
-| `network` | The usage request failed before a usable response. |
+| `network` | The usage request failed before a usable response. Also a refresh of a saved login that failed without a refusal (offline, provider outage). |
 
 For a parsed invalid body, `shape` describes its top-level type, safe top-level key names mapped to type names, and validation issue paths/codes. Keys must match a conservative identifier pattern, with bounded lengths/counts; unsafe keys are omitted. Arrays/null have distinct type names. No body values, raw bodies, tokens, account identifiers or validator messages are included. A non-JSON body has no shape descriptor. These diagnostics distinguish schema changes from HTML/error pages without logging their contents.
 

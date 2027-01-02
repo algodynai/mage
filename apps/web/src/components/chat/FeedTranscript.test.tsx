@@ -12,6 +12,7 @@ import { createAppViews, viewKey } from "./appViews";
 import { createChatSubagents } from "./chat-subagents";
 import { fetchChatSubagents } from "../../api/subagents";
 import { clearCached } from "../../api/cache";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../../lib/capabilities";
 
 vi.mock("../../api/subagents", () => ({ fetchChatSubagents: vi.fn(async () => ({ items: [] })) }));
 
@@ -1513,4 +1514,30 @@ it.each([
   const item = write.mock.calls[0][0][0] as unknown as { data: Record<string, Blob> };
   expect(item.data["text/plain"]).toBeInstanceOf(Blob);
   expect(await blobText(item.data["text/plain"])).toBe(plain);
+});
+
+// ALG-1308: seams from the issue "Testing Decisions".
+it.each([
+  { case: "the agent chat", caps: { desktopSetup: true }, props: { providersLink: true }, href: "/settings/providers" },
+  { case: "a multi-user gateway", caps: { desktopSetup: true, multiUser: true }, props: { providersLink: true }, href: undefined },
+  { case: "no desktop setup", caps: {}, props: { providersLink: true }, href: undefined },
+  { case: "a room, a run or a linked agent", caps: { desktopSetup: true }, props: {}, href: undefined },
+])("shows a failed login in its row, with the way to Providers only where it helps: $case", ({ caps, props, href }) => {
+  setCapabilitiesForTests(caps);
+  try {
+    const chat = mount(async () => ({ toolCalls: [] }) as never, "simple", false, props);
+    const text = "Mage can’t use your Claude subscription. Sign in again, or pick another model.";
+    chat.frame([
+      { id: "f1", role: "failure", kind: "generic", page: "providers", text, timestamp: started },
+      { id: "f2", role: "failure", kind: "generic", text: "Something went wrong, please try again.", timestamp: later },
+    ]);
+    const [login, other] = getAllByRole(root, "status");
+    expect(login!.textContent).toBe(text + (href ? "Open Providers" : ""));
+    expect(login!.classList.contains("login-failure")).toBe(true);
+    expect(queryByRole(login!, "link", { name: "Open Providers" })?.getAttribute("href")).toBe(href);
+    expect(other!.classList.contains("login-failure")).toBe(false);
+    expect(queryByRole(other!, "link")).toBeNull();
+  } finally {
+    resetCapabilitiesForTests();
+  }
 });

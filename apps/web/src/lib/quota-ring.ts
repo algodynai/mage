@@ -5,7 +5,13 @@ import { resetText, untilText, updatedText } from "./quota-format";
 export type QuotaTone = "calm" | "warn" | "crit";
 export type QuotaRingState = "ok" | "exhausted" | "stale" | "error";
 export type QuotaRow = { label: string; valueText: string; percent: number; tone: QuotaTone | "stale"; resetText: string };
-export type QuotaAlert = { tone: "crit" | "warn" | "muted"; text: string; lead?: string };
+export type QuotaAlert = {
+  tone: "crit" | "warn" | "muted";
+  text: string;
+  lead?: string;
+  /** A Claude or ChatGPT sign-in problem. `managed`: Settings > Providers can fix it. */
+  signIn?: { managed: boolean };
+};
 /** One model group of a subscription that meters groups separately, e.g. Antigravity's Gemini and Claude/GPT. */
 export type QuotaSection = { key: string; title: string; rows: QuotaRow[]; note: string | null; alert: QuotaAlert | null };
 export type QuotaRingModel = {
@@ -38,13 +44,14 @@ const PROVIDER_ORDER = Object.keys(PROVIDER_NAMES);
  * the rail shows one ring for all of them (see `quotaRings`).
  */
 export const GROUPED_PROVIDERS = new Set(["antigravity"]);
+const SIGN_IN_PROVIDERS = new Set(["anthropic", "openai-codex"]);
 /** CLI-login providers: signing in again happens in the CLI, not in Settings. */
 const PROVIDER_ERROR_TEXT: Record<string, Record<string, string>> = {
   grok: { token_error: "Grok sign-in expired. Run `grok login` on this machine to see usage." },
 };
 const ERROR_TEXT: Record<string, { short: string; text: string }> = {
-  token_error: { short: "sign-in expired", text: "Sign-in expired. Sign in to {provider} again in Settings → Providers to see usage." },
-  no_account: { short: "no account", text: "No account found. Sign in to {provider} in Settings → Providers to see usage." },
+  token_error: { short: "sign-in expired", text: "Sign-in expired. Sign in to {provider} again to see usage." },
+  no_account: { short: "no account", text: "No account found. Sign in to {provider} to see usage." },
   network: { short: "network error", text: "Could not reach the provider. The next poll will retry." },
   timeout: { short: "request timed out", text: "The usage request timed out. The next poll will retry." },
   rate_limited: { short: "rate limited", text: "The provider rate-limited the usage request. The next poll will retry." },
@@ -149,6 +156,9 @@ export function quotaRing(login: QuotaLogin, now: number, display: QuotaDisplay 
     const full = PROVIDER_ERROR_TEXT[login.provider]?.[login.error!] ?? ERROR_TEXT[login.error!]?.text.replace(/\{(provider|platform)\}/g, (_, field) => field === "provider" ? providerName : configuredPlatformName()) ?? `Usage is unavailable (${login.error}).`;
     const dot = full.indexOf(". ");
     alert = dot > 0 ? { tone: "muted", lead: full.slice(0, dot + 1), text: full } : { tone: "muted", text: full };
+    if (SIGN_IN_PROVIDERS.has(login.provider) && (login.error === "token_error" || login.error === "no_account")) {
+      alert.signIn = { managed: login.managed === true };
+    }
   }
   else if (stale) {
     if (rows.length === 0) note = "No usage reading yet.";

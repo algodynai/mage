@@ -6,7 +6,7 @@ import {
   type FileAttachment,
   type RunAgentParams,
   type StreamEvent,
-  type RunFailureKind,
+  type FailureMeta,
   type WebCompletion,
 } from "@mage/shared";
 import {
@@ -437,7 +437,7 @@ export class SessionRunLifecycle {
    * Persist the run's failure notice. A safety refusal drops the whole run
    * from canonical history first, so the refused content cannot come back.
    */
-  async writeFailureNotice(notice: { kind: RunFailureKind; text: string }): Promise<void> {
+  async writeFailureNotice(notice: FailureMeta & { text: string }): Promise<void> {
     if (this.noticeWritten) return;
     if (notice.kind === "safety_refusal") await this.discardRunHistory();
     else await this.flushTurns();

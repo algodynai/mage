@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { ModelSourceSchema, type ModelSource } from "@mage/shared";
 import { isAnthropicOAuthToken } from "./literal-key.js";
-import { checkLiteralModelKey, completeModelOnce, createModelAuth, credentialedModels, isLiteralKey, isSafeModelAccessError, readModelConfig, type KeyCheck } from "./model-auth.js";
+import { API_KEY_LOGIN_REQUIRES_MORE_INPUT, apiKeyProviders, checkLiteralModelKey, completeModelOnce, createModelAuth, credentialedModels, isLiteralKey, isSafeModelAccessError, readModelConfig, type KeyCheck } from "./model-auth.js";
 import { getAuditActor, recordSettingsChange } from "../audit/store.js";
 import { getLoadedConfig, loadConfig } from "../config/index.js";
 import { CatalogOperationError, installFromCatalog } from "../extensions/release-catalog.js";
@@ -14,6 +14,7 @@ import { cliRuntimeById, createHiddenRuntimes, readCliRuntimeStatuses } from "./
 import type { LoadedAgentRuntime } from "../extensions/runtime.js";
 import { loadedExtensionIcon } from "../extensions/runtime-status.js";
 import { logWarn } from "../logging.js";
+import { refreshProviderQuota } from "../model-quota/runtime.js";
 import { checkOAuthLogin, type resolveOAuthToken } from "../sdk/container/oauth-tokens.js";
 import { createOAuthAttempts, isOAuthProvider, OAUTH_HOSTS, type openDesktopBrowser } from "./oauth-attempts.js";
 
@@ -23,10 +24,6 @@ const startSchema = z.object({ ...confirm, warningAccepted: z.boolean().optional
 const keySchema = z.object({ ...confirm, provider: z.string(), key: z.string().max(8192), checkOnly: z.boolean().optional() }).strict();
 const cliRuntimeSchema = z.object({ enabled: z.boolean() }).strict();
 const codeSchema = z.object({ code: z.string().min(1).max(8192) }).strict();
-// Pi does not expose the prompts that each API key login needs.
-const API_KEY_LOGIN_REQUIRES_MORE_INPUT = new Set([
-  "amazon-bedrock", "cloudflare-ai-gateway", "cloudflare-workers-ai", "google-vertex",
-]);
 // The page read stops at 8 seconds, and one refresh can take 15.
 const STATUS_LIMIT_MS = 5_000;
 const modelSchema = z.object({ provider: z.string(), model: z.string(), source: ModelSourceSchema.optional() }).strict();
@@ -126,6 +123,7 @@ type ModelAccessDeps = {
   checkKey?: typeof checkLiteralModelKey;
   open?: typeof openDesktopBrowser;
   resolveToken?: typeof resolveOAuthToken;
+  refreshQuota?: typeof refreshProviderQuota;
 };
 
 /**
@@ -155,6 +153,8 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
   const attempts = createOAuthAttempts(async (provider, interaction) => {
     await (await getAuth()).runtime.login(provider, "oauth", interaction);
     modelReadiness.clear("owned", provider);
+    // The usage alert leaves at the next read instead of at the next poll. Nothing waits for it.
+    if (!interaction.signal?.aborted) void Promise.resolve().then(() => (deps.refreshQuota ?? refreshProviderQuota)(provider)).catch(() => {});
   }, deps.open);
   const locks = new Set<string>();
   /** One time limit for all the checks. A refresh that is still running goes on and saves its token. */
@@ -182,11 +182,8 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
       const hint = entry.type === "api_key" && saved?.type === "api_key" ? keyHint(saved.key) : undefined;
       return [{ ...entry, name: provider.name, ...(hint && { keyHint: hint }) }];
     });
-    const apiKeyProviders = runtime.getProviders()
-      .filter((provider) => !API_KEY_LOGIN_REQUIRES_MORE_INPUT.has(provider.id) && provider.auth.apiKey?.login && paidModels(runtime.getModels(provider.id)).length > 0)
-      .map(({ id, name }) => ({ id, name }));
     const [checked, cliRuntimes] = await Promise.all([withStatus(owned), hidden.ids().then(readCliRuntimeStatuses)]);
-    return c.json({ cliRuntimes, owned: checked, oauthProviders: Object.keys(OAUTH_HOSTS), apiKeyProviders, attempts: open });
+    return c.json({ cliRuntimes, owned: checked, oauthProviders: Object.keys(OAUTH_HOSTS), apiKeyProviders: apiKeyProviders(runtime), attempts: open });
   });
   routes.post("/oauth/:provider", async (c) => {
     const provider = c.req.param("provider");

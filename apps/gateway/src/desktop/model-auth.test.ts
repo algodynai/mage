@@ -133,3 +133,41 @@ it.each([
   } });
   expect(safeProviderError(400, body)).toBe(expected);
 });
+
+const expired = { type: "oauth", access: "fake-access", refresh: "fake-refresh", expires: 0 };
+const generic = "Mage credential is not available. Sign in again or pick another source.";
+const claude = "Mage can’t use your Claude subscription. Sign in again, or pick another model.";
+const chatgpt = "Mage can’t use your ChatGPT subscription. Sign in again, or pick another model.";
+
+it.each([
+  { row: "Claude on OAuth", provider: "anthropic", model: "claude-sonnet-4-6", saved: expired, message: claude, page: "providers" },
+  { row: "ChatGPT on OAuth", provider: "openai-codex", model: "gpt-5.5", saved: expired, message: chatgpt, page: "providers" },
+  { row: "ChatGPT with nothing saved", provider: "openai-codex", model: "gpt-5.5", saved: undefined, message: chatgpt, page: "providers" },
+  { row: "a saved API key", provider: "opencode-go", model: "glm-5.3-flash", saved: { type: "api_key", key: "$MAGE_TEST_UNSET" }, message: generic, page: "providers" },
+  { row: "a removed key that Add a key offers", provider: "anthropic", model: "claude-sonnet-4-6", saved: undefined, message: generic, page: "providers" },
+  { row: "OAuth of another provider", provider: "github-copilot", model: "gpt-4.1", saved: expired, message: generic, page: undefined },
+  { row: "nothing saved that Add a key does not offer", provider: "amazon-bedrock", model: "amazon.nova-lite-v1:0", saved: undefined, message: generic, page: undefined },
+])("names the failed login and says if the page manages it: $row", async ({ provider, model, saved, message, page }) => {
+  const { resolveGatewayModelCredentials, failedLoginPage, isSafeModelAccessError } = await import("./model-auth.js");
+  await fs.writeFile(path.join(home, "auth.json"), JSON.stringify(saved ? { [provider]: saved } : {}));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "invalid_grant" }, { status: 400 })));
+  try {
+    const failed = await resolveGatewayModelCredentials({ provider, model, source: "owned" }).then(
+      () => "resolved", (error: Error) => error.message);
+    expect(failed).toBe(message);
+    expect(isSafeModelAccessError(failed)).toBe(true);
+    expect(await failedLoginPage(failed, provider)).toBe(page);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("gives the page to no other source and refuses a made-up provider name", async () => {
+  const { failedLoginPage, isSafeModelAccessError, storedModelAccessError } = await import("./model-auth.js");
+  expect(await failedLoginPage("Environment credential is not available. Check your configuration or pick another source.", "anthropic")).toBeUndefined();
+  expect(await failedLoginPage("Provider network error.", "anthropic")).toBeUndefined();
+  const madeUp = "Mage can’t use your Evil subscription. Sign in again, or pick another model.";
+  expect(isSafeModelAccessError(madeUp)).toBe(false);
+  expect(storedModelAccessError(madeUp)).toBeUndefined();
+  expect(storedModelAccessError("Old Name can’t use your Claude subscription. Sign in again, or pick another model.")).toBe(claude);
+});

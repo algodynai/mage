@@ -1,5 +1,6 @@
 import { useNavigate } from "@solidjs/router";
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup } from "solid-js";
+import { OpenProvidersLink } from "../../components/OpenProvidersLink";
 import { QuotaProviderMark } from "../../components/QuotaRings";
 import { SettingsPage } from "../../components/settings/SettingsPage";
 import { Button } from "../../components/ui/Button";
@@ -10,7 +11,7 @@ import { ProgressBar } from "../../components/ui/ProgressBar";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { StatusWord } from "../../components/ui/StatusWord";
 import { createCachedRead } from "../../lib/cached-read";
-import { capabilities } from "../../lib/capabilities";
+import { capabilities, providersPageAvailable } from "../../lib/capabilities";
 import { quotaQuery } from "../../lib/page-reads";
 import { quotaTabs, type QuotaTabWindow } from "../../lib/quota-tabs";
 import { isSuperadmin } from "../../lib/roles";
@@ -134,7 +135,11 @@ export default function Quota() {
               </Show>
               <Show when={group.alert}>{(alert) =>
                 <div class="quota-alert" data-tone={alert().tone} role="alert">
-                  <For each={alert().text.split("`")}>{(part, index) => index() % 2 === 1 ? <code>{part}</code> : part}</For>
+                  <p>
+                    <Show when={alert().lead}><strong>{alert().lead}</strong></Show>
+                    <For each={alert().text.slice(alert().lead?.length ?? 0).split("`")}>{(part, index) => index() % 2 === 1 ? <code>{part}</code> : part}</For>
+                  </p>
+                  <Show when={alert().signIn?.managed && providersPageAvailable()}><OpenProvidersLink /></Show>
                 </div>
               }</Show>
               <Show when={group.windows.length}>

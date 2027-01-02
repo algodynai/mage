@@ -1,6 +1,7 @@
 import type { LoginIdentity, QuotaSource, QuotaWindow, RuntimeQuota } from "@mage/shared";
 import {
   describeRefreshError,
+  isRejectedRefresh,
   type OAuthTokenLookup,
 } from "../sdk/container/oauth-tokens.js";
 import {
@@ -506,6 +507,7 @@ export function createQuotaPollers(deps: PollerDeps) {
     let httpStatus: number | undefined;
     let reason: QuotaLogEvent["reason"];
     let shape: QuotaLogEvent["shape"];
+    let refreshFailed = false;
     const controller = new AbortController();
     controllers.set(loginKey, controller);
     try {
@@ -538,7 +540,15 @@ export function createQuotaPollers(deps: PollerDeps) {
         let account: string | undefined;
         if (!direct) {
           errorKind = "token_error";
-          const token = await deps.resolveToken(provider, [provider]);
+          let token: OAuthTokenLookup;
+          try {
+            token = await deps.resolveToken(provider, [provider]);
+          } catch (error) {
+            // Only a refused refresh ends the sign-in: offline and outages leave it saved.
+            refreshFailed = true;
+            if (!isRejectedRefresh(describeRefreshError(error))) errorKind = "network";
+            throw error;
+          }
           if (controller.signal.aborted) return undefined;
           if (token.status !== "ok") throw new Error("token_error");
           identity = resolveLoginIdentity(provider, {
@@ -643,9 +653,8 @@ export function createQuotaPollers(deps: PollerDeps) {
         source,
         outcome: "error",
         errorKind,
-        // A dead login (refresh `invalid_grant`) and a blip both surface as
-        // token_error; the refresh error text tells them apart.
-        ...(errorKind === "token_error" && !direct
+        // The refresh error text says why a saved login failed.
+        ...((errorKind === "token_error" || refreshFailed) && !direct
           ? { error: describeRefreshError(error) }
           : {}),
         ...(httpStatus === undefined ? {} : { httpStatus }),

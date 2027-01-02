@@ -890,3 +890,22 @@ it("keeps the blank lines of real text between labelled batches", () => {
     { type: "tool", call: { id: "plan" } }, { type: "text", text: prose }, { type: "tool", call: { id: "wick" } },
   ]);
 });
+
+it("carries the Providers page of a failure, keeps old notes as they were and writes the current platform name", () => {
+  const note = (id: number, data: Record<string, unknown>) => entry(id, FailureNoteEntry.kind, {
+    data: { submissionId: id, kind: "generic", ...data },
+    model: [{ role: "user", timestamp: id * 10, content: "[previous reply failed: model error]" }],
+  });
+  const old = "Orchard credential is not available. Sign in again or pick another source.";
+  const items = feedItems(projectRecords([
+    note(20, { accessError: "Orchard can’t use your Claude subscription. Sign in again, or pick another model.", page: "providers" }),
+    note(21, { accessError: old }),
+  ], {}, new Set(), "en"));
+
+  expect(items).toEqual([
+    { id: "m_20", role: "failure", kind: "generic", timestamp: 200, page: "providers",
+      text: "Mage can’t use your Claude subscription. Sign in again, or pick another model." },
+    { id: "m_21", role: "failure", kind: "generic", timestamp: 210,
+      text: "Mage credential is not available. Sign in again or pick another source." },
+  ]);
+});

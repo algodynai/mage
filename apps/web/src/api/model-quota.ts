@@ -10,6 +10,8 @@ export type QuotaLogin = {
   updatedAt: number | null;
   stale: boolean;
   error: string | null;
+  /** The reading is of a Claude or ChatGPT sign-in saved in Mage, which Settings > Providers manages. */
+  managed?: true;
   fiveHour: QuotaWindow | null;
   weekly: QuotaWindow | null;
   monthly: QuotaWindow | null;

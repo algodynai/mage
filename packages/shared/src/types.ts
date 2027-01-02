@@ -3140,7 +3140,7 @@ export type Answered = { by: { id: string; name: string }; at: number; values: A
 export type FeedItem = FeedMessage & (
   | { role: "user"; sender: string; inTurn?: StoredInTurnMode; attachments?: { filename: string; mimeType: string; fileId?: string }[]; surface?: "web" | ChannelSurface | "job" | "webhook" | "agent"; run?: string; senderId?: string; mentions?: RoomMention[]; /** The agent that passed this message on, and the name of the person that it did this for. */ agent?: { id: string; for?: string }; /** Set when a trigger sent this message. `sender` is its label. */ trigger?: FeedTrigger }
   | { role: "assistant"; toolCallCount: number; hasTrace?: true; reply?: string; stopped?: true; sender?: string; /** The agent of a room message. */ agentId?: string; mentions?: RoomMention[]; deliveries?: FeedDelivery[]; plan?: TurnPlan; replyTo?: string[]; answered?: Answered }
-  | { role: "failure"; kind: RunFailureKind }
+  | { role: "failure"; kind: RunFailureKind; page?: FailurePage }
   | { role: "seam"; reason: "manual" | "threshold" | "overflow"; carried: { firstKept: string; indexed: number } }
   // In Main, `text` contains only the outcome. `threadId` means the caller can reopen the thread.
   // Use `closeKey` to match repeated closes. Older gateways can omit it.
@@ -3608,6 +3608,10 @@ export type ContextEstimate = {
   reason?: string;
 };
 
+/** The settings page that fixes a failure. */
+export type FailurePage = "providers";
+export type FailureMeta = { kind: RunFailureKind; page?: FailurePage };
+
 /** Model metadata for assistant messages */
 export type ModelMeta = {
   api?: string;
@@ -3615,7 +3619,7 @@ export type ModelMeta = {
   model?: string;
   usage?: ModelUsage;
   stopReason?: string;
-  failure?: { kind: RunFailureKind };
+  failure?: FailureMeta;
 };
 
 /** Full history message with all content blocks */
@@ -3955,7 +3959,7 @@ export const HistoryEventSchema = z.discriminatedUnion("type", [
     api: z.string().optional(),
     usage: ModelUsageSchema.optional(),
     stopReason: z.string().optional(),
-    failure: z.object({ kind: RunFailureKindSchema }).optional(),
+    failure: z.object({ kind: RunFailureKindSchema, page: z.literal("providers").optional() }).optional(),
     /** The model window and max output, from a runtime whose CLI reports them. */
     contextWindow: z.number().int().positive().optional(),
     maxOutputTokens: z.number().int().positive().optional(),

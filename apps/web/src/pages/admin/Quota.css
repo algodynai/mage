@@ -59,6 +59,10 @@
 
 .quota-alert[data-tone="crit"] { background: var(--danger-wash); }
 .quota-alert code { font-family: var(--mono); }
+.quota-alert { display: flex; align-items: center; gap: 12px; }
+.quota-alert p { min-width: 0; margin: 0; }
+.quota-alert .open-providers { margin-left: auto; }
+.quota-alert:has(.open-providers) { padding: 10px 10px 10px 14px; }
 .quota-permission { font: 400 14px/20px var(--font); }
 
 .quota-windows { display: flex; flex-direction: column; gap: 24px; }
@@ -90,4 +94,9 @@
   height: 12px;
   border-radius: 1px;
   background: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .quota-alert { flex-wrap: wrap; }
+  .quota-alert .open-providers { height: 44px; margin-left: 0; padding: 0 16px; }
 }

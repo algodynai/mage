@@ -16,7 +16,7 @@ import { loadedExtensionIcon } from "../extensions/runtime-status.js";
 import { logWarn } from "../logging.js";
 import { refreshProviderQuota } from "../model-quota/runtime.js";
 import { checkOAuthLogin, type resolveOAuthToken } from "../sdk/container/oauth-tokens.js";
-import { createOAuthAttempts, isOAuthProvider, OAUTH_HOSTS, type openDesktopBrowser } from "./oauth-attempts.js";
+import { createOAuthAttempts, isOAuthProvider, OAUTH_HOSTS, type openDesktopBrowser, type Superadmin } from "./oauth-attempts.js";
 
 export const CLAUDE_WARNING = "Anthropic terms do not allow a Claude subscription in third-party apps. Anthropic can limit or close your account. Use an API key to stay inside the terms.";
 const confirm = { replace: z.boolean().optional() };
@@ -26,6 +26,7 @@ const cliRuntimeSchema = z.object({ enabled: z.boolean() }).strict();
 const codeSchema = z.object({ code: z.string().min(1).max(8192) }).strict();
 // The page read stops at 8 seconds, and one refresh can take 15.
 const STATUS_LIMIT_MS = 5_000;
+const OTHER_SIGNING_IN = { error: "provider_busy", message: "Another superadmin is signing in to this provider. Try again in a few minutes." };
 const modelSchema = z.object({ provider: z.string(), model: z.string(), source: ModelSourceSchema.optional() }).strict();
 
 const deviceTabs = new Map<string, ModelSource>([
@@ -142,16 +143,29 @@ export function modelListResponse(models: PickerRow[]) {
   return Object.keys(runtimeIcons).length ? { models, runtimeIcons } : { models };
 }
 
+/** `superadmin` is set by the access guard of a multi-user gateway, and never on a single-user one. */
+export type ModelAccessEnv = { Variables: { superadmin?: Superadmin } };
+
 export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
-  const routes = new Hono();
+  const routes = new Hono<ModelAccessEnv>();
   const makeAuth = deps.createAuth ?? createModelAuth;
   const hidden = createHiddenRuntimes(home);
   const checkKey = deps.checkKey ?? checkLiteralModelKey;
   const getAuth = (choice?: z.infer<typeof modelSchema>) => makeAuth({
     home, primaryProvider: choice?.provider, primarySource: choice?.source, primaryModel: choice?.model,
   });
-  const attempts = createOAuthAttempts(async (provider, interaction) => {
+  /** Only a multi-user gateway has a superadmin to name. Records no value, only that it changed. */
+  const audit = (superadmin: Superadmin | undefined, action: "sign_in" | "sign_out" | "key_save" | "key_remove", provider: string) => {
+    if (!superadmin) return;
+    recordSettingsChange({
+      ...superadmin, action: `model_access.${action}`, targetType: "provider", targetId: provider,
+      changes: [{ field: action.startsWith("sign") ? "oauth" : "api_key", secret: action === "sign_out" || action === "key_remove" ? "removed" : "set" }],
+    });
+  };
+  const attempts = createOAuthAttempts(async (provider, interaction, owner) => {
     await (await getAuth()).runtime.login(provider, "oauth", interaction);
+    // Pi resolves only for a saved login, which is then in use also after a late cancel.
+    audit(owner, "sign_in", provider);
     modelReadiness.clear("owned", provider);
     // The usage alert leaves at the next read instead of at the next poll. Nothing waits for it.
     if (!interaction.signal?.aborted) void Promise.resolve().then(() => (deps.refreshQuota ?? refreshProviderQuota)(provider)).catch(() => {});
@@ -172,7 +186,7 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
   routes.onError((_error, c) => c.json({ error: "model_access_failed", message: "The model access request failed." }, 500));
   routes.get("/", async (c) => {
     // Read the open attempts before the logins: one that ends meanwhile is then polled, and the logins are read again.
-    const open = attempts.openAttempts();
+    const open = attempts.openAttempts(c.get("superadmin"));
     const { runtime } = await getAuth();
     const { readStoredCredential } = await import("@earendil-works/pi-coding-agent");
     const owned = (await runtime.listCredentials()).flatMap((entry) => {
@@ -182,39 +196,50 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
       const hint = entry.type === "api_key" && saved?.type === "api_key" ? keyHint(saved.key) : undefined;
       return [{ ...entry, name: provider.name, ...(hint && { keyHint: hint }) }];
     });
-    const [checked, cliRuntimes] = await Promise.all([withStatus(owned), hidden.ids().then(readCliRuntimeStatuses)]);
-    return c.json({ cliRuntimes, owned: checked, oauthProviders: Object.keys(OAUTH_HOSTS), apiKeyProviders: apiKeyProviders(runtime), attempts: open });
+    // The CLI runtimes of a multi-user gateway are in Server CLIs, which has its own access rule.
+    const [checked, cliRuntimes] = await Promise.all([withStatus(owned), c.get("superadmin") ? [] : hidden.ids().then(readCliRuntimeStatuses)]);
+    return c.json({ cliRuntimes, owned: checked, oauthProviders: Object.keys(OAUTH_HOSTS), apiKeyProviders: apiKeyProviders(runtime),
+      // The login checks take seconds. A sign-in that got its code or ended meanwhile gives its link no more.
+      attempts: open.map((row) => {
+        const now = attempts.status(row.handle, c.get("superadmin"));
+        return { ...row, authUrl: now?.authUrl, userCode: now?.userCode };
+      }) });
   });
   routes.post("/oauth/:provider", async (c) => {
     const provider = c.req.param("provider");
     if (!isOAuthProvider(provider)) return c.json({ error: "unknown_provider" }, 404);
     const body = startSchema.safeParse(c.req.raw.body && !c.req.raw.bodyUsed ? await c.req.json().catch(() => undefined) : {});
     if (!body.success) return c.json({ error: "invalid_request" }, 400);
-    const open = attempts.resume(provider);
+    const superadmin = c.get("superadmin");
+    const open = attempts.resume(provider, superadmin);
     if (open) return c.json({ ...open, resumed: true }, 200);
+    if (attempts.heldByOther(provider, superadmin)) return c.json(OTHER_SIGNING_IN, 409);
     if (provider === "anthropic" && body.data.warningAccepted !== true) return c.json({ error: "warning_required", message: CLAUDE_WARNING }, 409);
     if (locks.has(provider) || attempts.busy(provider)) return c.json({ error: "provider_busy" }, 409);
     locks.add(provider);
     try {
       const owned = await (await getAuth()).runtime.listCredentials();
       if (!body.data.replace && owned.some((entry) => entry.providerId === provider)) return c.json({ error: "replacement_required", provider }, 409);
-      return c.json(attempts.start(provider), 202);
+      return c.json(attempts.start(provider, superadmin), 202);
     } finally {
       locks.delete(provider);
     }
   });
   routes.get("/oauth/attempts/:handle", (c) => {
-    const attempt = attempts.status(c.req.param("handle"));
+    const attempt = attempts.status(c.req.param("handle"), c.get("superadmin"));
     return attempt ? c.json(attempt) : c.json({ error: "attempt_not_found" }, 404);
   });
   routes.post("/oauth/attempts/:handle/answer", async (c) => {
     const body = codeSchema.safeParse(await c.req.json().catch(() => undefined));
     if (!body.success) return c.json({ error: "invalid_request" }, 400);
-    const attempt = attempts.answer(c.req.param("handle"), body.data.code);
+    const superadmin = c.get("superadmin");
+    // Another superadmin learns nothing about the attempt, not even that it waits for a code.
+    if (superadmin && !attempts.status(c.req.param("handle"), superadmin)) return c.json({ error: "attempt_not_found" }, 404);
+    const attempt = attempts.answer(c.req.param("handle"), body.data.code, superadmin);
     return attempt ? c.json(attempt) : c.json({ error: "prompt_unavailable" }, 409);
   });
   routes.post("/oauth/attempts/:handle/cancel", (c) => {
-    const attempt = attempts.cancel(c.req.param("handle"));
+    const attempt = attempts.cancel(c.req.param("handle"), c.get("superadmin"));
     return attempt ? c.json(attempt) : c.json({ error: "attempt_not_found" }, 404);
   });
   routes.post("/api-key", async (c) => {
@@ -227,6 +252,7 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
     if (API_KEY_LOGIN_REQUIRES_MORE_INPUT.has(provider)) {
       return c.json({ error: "unsupported_provider", message: "This provider needs more than an API key. Use another provider." }, 422);
     }
+    if (attempts.heldByOther(provider, c.get("superadmin"))) return c.json(OTHER_SIGNING_IN, 409);
     if (locks.has(provider) || attempts.busy(provider)) return c.json({ error: "provider_busy" }, 409);
     locks.add(provider);
     try {
@@ -246,13 +272,14 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
         if (checked !== "model_failed" || signal.aborted) break;
       }
       if (checked !== "valid") return c.json({ error: "key_check_failed", message: checked === "custom_headers" ? `${platformName(getLoadedConfig()?.branding)} cannot check this key because the model config adds custom headers.` : "The API key check failed." }, 422);
-      if (!checkOnly) await runtime.login(provider, "api_key", {
-        prompt: async (prompt) => {
-          if (prompt.type !== "secret") throw new Error("The model access request failed.");
-          return key;
-        }, notify() {},
-      });
       if (!checkOnly) {
+        await runtime.login(provider, "api_key", {
+          prompt: async (prompt) => {
+            if (prompt.type !== "secret") throw new Error("The model access request failed.");
+            return key;
+          }, notify() {},
+        });
+        audit(c.get("superadmin"), "key_save", provider);
         modelReadiness.clear("owned", provider);
         modelReadiness.record("owned", provider, model.id, true);
       }
@@ -329,12 +356,17 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
   });
   routes.delete("/:provider", async (c) => {
     const provider = c.req.param("provider");
+    if (attempts.heldByOther(provider, c.get("superadmin"))) return c.json(OTHER_SIGNING_IN, 409);
     if (locks.has(provider) || attempts.busy(provider)) return c.json({ error: "provider_busy" }, 409);
     locks.add(provider);
     try {
       const { runtime } = await getAuth();
       if (!runtime.getProvider(provider)) return c.json({ error: "unknown_provider" }, 404);
+      // The type is read before the delete: it names what the superadmin removed, or that nothing was saved.
+      const { readStoredCredential } = await import("@earendil-works/pi-coding-agent");
+      const saved = readStoredCredential(provider, path.join(home, "auth.json"));
       await runtime.logout(provider);
+      if (saved) audit(c.get("superadmin"), saved.type === "oauth" ? "sign_out" : "key_remove", provider);
       modelReadiness.clear("owned", provider);
       return c.body(null, 204);
     } finally {

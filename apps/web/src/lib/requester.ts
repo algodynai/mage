@@ -24,6 +24,8 @@ export type Requester = {
   multiUser: boolean;
   /** The gateway's server may show its CLIs to this account (`capabilities.localClis`). */
   localClis: boolean;
+  /** This viewer has Settings > Providers on this multi-user gateway (`capabilities.modelAccess`). Never for a linked one. */
+  modelAccess?: boolean;
   /** A superadmin of a gateway that has the update routes (`capabilities.gatewayUpdate`). */
   gatewayUpdate?: boolean;
   enableCronMonitoring: boolean;
@@ -80,6 +82,7 @@ export function useRequester(gateway: Accessor<GatewayName>, linkRevision: Acces
         unknown: capabilitiesFailed(),
         multiUser: capabilities.multiUser,
         localClis: capabilities.localClis === true,
+        modelAccess: capabilities.modelAccess === true,
         gatewayUpdate: false,
         enableCronMonitoring: capabilities.enableCronMonitoring === true,
         user,

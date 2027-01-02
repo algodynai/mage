@@ -304,6 +304,34 @@ request passes the desktop access checks below.
 | DELETE | `/api/model-access/:provider` | Remove the owned credential (`204`) |
 | POST | `/api/agents` | Create a desktop agent (same guard as the routes above) |
 
+### Multi-user gateways
+
+A multi-user gateway opens these model access routes to a superadmin with a
+normal signed-in session, for Settings > Providers: `GET /api/model-access`,
+`POST /api/model-access/oauth/:provider`, the read, answer and cancel routes of an
+attempt, `POST /api/model-access/api-key` and `DELETE /api/model-access/:provider`.
+
+- A request without a session gets `401`.
+- All other users, a link device, an API key and an impersonation get `403`.
+- All other model access routes answer `403`, also to a superadmin.
+- A write needs a known `Origin` or no `Origin` header (`403 untrusted_origin`).
+- Each answer has `Cache-Control: no-store`, and none has a CORS header.
+- `cliRuntimes` of the read is empty.
+- `GET /api/capabilities` has `modelAccess: true` for a request that passes this rule. It is absent in all other cases.
+
+A sign-in opens no browser on the gateway. Claude uses the Pi `copy_code` method
+and ChatGPT uses `device_code`. An attempt then has two optional fields:
+`authUrl` (the sign-in page) and `userCode` (the ChatGPT code). Both go when the
+code is submitted and when the attempt ends. An attempt belongs to the user who
+started it. Another superadmin gets `404 attempt_not_found` for it. While it is
+open, a start, a key save and a delete for that provider give that superadmin
+`409 provider_busy` with a `message`.
+
+The settings audit gets one entry for each change, with `targetType: "provider"`
+and the provider ID as `targetId`: `model_access.sign_in`,
+`model_access.sign_out`, `model_access.key_save` and `model_access.key_remove`.
+`changes` holds only `oauth` or `api_key` with `secret: "set"` or `"removed"`.
+
 Attempt `state` is `waiting-browser`, `waiting-code`, `done`, `failed`, or
 `cancelled`. Model access responses never return a full stored key, only a masked hint. Use
 `checkOnly: true` to check an API key without saving it.
@@ -2244,7 +2272,8 @@ The gateway creates `$MAGE_HOME/audit.db` lazily on the first effective settings
 change, independently of multi-user `auth.db`. Rows are retained indefinitely.
 Audit write failures warn and allow the settings change to succeed. Direct edits
 to agent YAML on disk are outside the audit; the audit covers extension settings,
-credential removal, OAuth connections, scheduler credential modes, and admin
+credential removal, OAuth connections, model access sign-ins and keys of a
+multi-user gateway, scheduler credential modes, and admin
 user/team/membership/assignment/fork changes. Extensions may append events using
 optional `ctx.audit?.record(entry)`; secret fields must use markers rather than
 values. Empty change arrays write no row.

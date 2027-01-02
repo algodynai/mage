@@ -208,6 +208,11 @@ describe("an expired sign-in on the Quota page", () => {
     await vi.waitFor(() => expect(history.get()).toBe("/settings/providers"));
   });
 
+  it("offers Open Providers to a multi-user superadmin who has the page", async () => {
+    const { container } = await mount({ ...failed, managed: true }, { multiUser: true, modelAccess: true, user: { id: "u", role: "superadmin" } });
+    expect(getByRole(getByRole(container, "alert"), "link", { name: "Open Providers" }).getAttribute("href")).toBe("/settings/providers");
+  });
+
   it.each([
     { case: "a CLI login", caps: { desktopSetup: true }, over: {} },
     { case: "a multi-user superadmin", caps: { desktopSetup: true, multiUser: true, user: { id: "u", role: "superadmin" } }, over: { managed: true as const } },

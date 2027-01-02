@@ -26,7 +26,9 @@ export type SetupUpdate = Partial<DesktopSetupState> & { retryOf?: string };
 export const saveSetup = (body: SetupUpdate) => request<DesktopSetupState>("desktop-setup", "PUT", body);
 
 export type Model = { provider: string; model: string; name: string; source: ModelSource; runtime?: string; runtimeName?: string; runtimeIcon?: string; credentialType: "oauth" | "api_key"; native?: true; ready: boolean; free: boolean };
-export type Attempt = { provider: string; handle: string; state: "waiting-browser" | "waiting-code" | "done" | "failed" | "cancelled"; message?: string };
+export type Attempt = { provider: string; handle: string; state: "waiting-browser" | "waiting-code" | "done" | "failed" | "cancelled"; message?: string;
+  /** Multi-user gateways only: the sign-in page that the superadmin opens, and the code to type there. */
+  authUrl?: string; userCode?: string };
 export type CliRuntime = { id: string; name: string; detected: boolean; installed: boolean; enabled: boolean; version?: string };
 export type Access = { owned: { providerId: string; type: string; name: string; keyHint?: string; status?: "ok" | "expired" }[]; cliRuntimes: CliRuntime[]; attempts: Attempt[]; apiKeyProviders: { id: string; name: string }[] };
 export const readAccess = async (): Promise<Access> => (await setupRequest("model-access", "GET", undefined, AbortSignal.timeout(8_000))).json();

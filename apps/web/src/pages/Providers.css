@@ -71,6 +71,19 @@
 .providers-code { display: flex; gap: 8px; max-width: 420px; margin-top: 10px; }
 .providers-code .setting-input { flex: 1; width: auto; min-width: 0; }
 .providers-code .ui-button { flex: none; height: 36px; padding: 0 12px; font-size: 13px; }
+/* The sign-in of a multi-user gateway: a link, then the code field or the code to type. */
+.providers-open { display: inline-block; color: var(--ink); }
+.providers-open + .providers-why { margin-top: 8px; }
+.providers-device { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.providers-device code {
+  padding: 6px 12px;
+  border-radius: var(--r-md);
+  background: var(--field);
+  font: 500 20px/28px var(--mono);
+  font-variant-ligatures: none;
+  letter-spacing: 0.08em;
+}
+.providers-why.providers-help { margin-top: 8px; }
 .providers-error { margin: 6px 0 0; color: var(--danger); font: 400 13px/18px var(--font); }
 .providers-terms {
   display: grid;
@@ -126,12 +139,15 @@
   .providers-row .providers-end .ui-button,
   .providers-terms .ui-button,
   .providers-code .ui-button,
+  .providers-device .ui-button,
   .settings-page:has(.providers-row) .settings-section-right .ui-button,
   .providers-dialog .ui-modal__footer .ui-button,
   .providers-confirm .ui-confirm-actions .ui-button { height: 44px; padding: 0 16px; }
   .providers-row .providers-end .settings-row-menu-trigger { width: 44px; height: 44px; }
   .providers-row:not(.providers-row--wide) .providers-end .settings-row-menu-trigger { margin-right: -12px; }
   .providers-link { padding: 10px 0; margin: -10px 0; }
+  .providers-open { margin: 0; }
+  .providers-code:has(.setting-input) { flex-wrap: wrap; }
   .providers-code .setting-input, .providers-key-form label > input { height: 44px; font-size: 16px; }
   .providers-key-form .search-picker-trigger { min-height: 44px; font-size: 16px; }
 }

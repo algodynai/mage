@@ -32,34 +32,31 @@ export function desktopSocketAllowed(request: IncomingMessage, multiUser: boolea
   return desktopRequestAllowed(new Headers(request.headers as Record<string, string>), request.socket.remoteAddress, multiUser, uiPort);
 }
 
+/** A write carries JSON or nothing: a browser sends other types to another origin without a preflight. */
+export async function hasJsonBodyOrNone(c: Context): Promise<boolean> {
+  if (c.req.raw.body === null || ["GET", "HEAD"].includes(c.req.method)) return true;
+  if (c.req.header("content-type")?.split(";", 1)[0].trim().toLowerCase() === "application/json") return true;
+  // The Node adapter supplies a stream even if the request has no bytes.
+  const reader = c.req.raw.body.getReader();
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) return true;
+      if (chunk.value.byteLength > 0) return false;
+    }
+  } catch {
+    return false;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export function desktopSetupGuard(multiUser: () => boolean, uiPort: () => number): MiddlewareHandler {
   return async (c, next) => {
     if (!desktopEnabled() || !isRelayEnabled() || !desktopSetupAllowed(c, multiUser(), uiPort())) {
       return c.json({ error: "desktop_setup_unavailable" }, 403, { "cache-control": "no-store" });
     }
-    if (c.req.raw.body !== null && !["GET", "HEAD"].includes(c.req.method)) {
-      const mediaType = c.req.header("content-type")?.split(";", 1)[0].trim().toLowerCase();
-      if (mediaType !== "application/json") {
-        // The Node adapter supplies a stream even if the request has no bytes.
-        const reader = c.req.raw.body.getReader();
-        let hasBody = false;
-        try {
-          while (true) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            if (chunk.value.byteLength > 0) {
-              hasBody = true;
-              break;
-            }
-          }
-        } catch {
-          hasBody = true;
-        } finally {
-          reader.releaseLock();
-        }
-        if (hasBody) return c.json({ error: "json_required" }, 415, { "cache-control": "no-store" });
-      }
-    }
+    if (!await hasJsonBodyOrNone(c)) return c.json({ error: "json_required" }, 415, { "cache-control": "no-store" });
     c.header("cache-control", "no-store");
     await next();
   };

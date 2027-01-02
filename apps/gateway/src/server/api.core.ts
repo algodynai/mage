@@ -20,6 +20,7 @@ import { cliRuntimesBody, readCliRuntimesMode, widensCliRuntimes, writeCliRuntim
 import { contextDetailsBody, readContextDetailsMode, writeContextDetailsMode } from "../agent-management/context-details.js";
 import { agentManagementRequest } from "../agent-management/request.js";
 import { desktopSetupAllowed } from "../desktop/guard.js";
+import { mayUseModelAccess } from "../desktop/model-access-guard.js";
 import { createMcpAppRoutes, appsAvailable } from "../mcp-apps/views.js";
 import { htmlPreviewPage } from "./html-preview.js";
 import { mockupFramePage } from "./mockup-frame.js";
@@ -1037,6 +1038,7 @@ api.get("/capabilities", async (c) => {
     ...(isMultiUserEnabled && await isSuperadminRequest(c) ? { gatewayUpdate: true } : {}),
     desktopSetup: access?.class !== "device" && desktopSetupAllowed(c, isMultiUserEnabled, config.ui?.port ?? 3000),
     ...(remoteAccess ? { remoteAccess } : {}),
+    ...(isMultiUserEnabled && mayUseModelAccess(authContext) ? { modelAccess: true } : {}),
     ribbonAvatars: true,
     ...(isMultiUserEnabled
       ? {

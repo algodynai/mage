@@ -47,6 +47,7 @@ export async function loadCapabilities(): Promise<CapabilitiesResponse> {
         relayLink: data.relayLink ?? { available: false },
         gatewayLink: data.gatewayLink,
         remoteAccess: data.remoteAccess,
+        modelAccess: data.modelAccess,
       });
       batch(() => {
         setCapabilitiesFailed(false);
@@ -68,7 +69,7 @@ export async function loadCapabilities(): Promise<CapabilitiesResponse> {
       // A refusal means a multi-user gateway. Any other failure keeps the last known capabilities and is
       // reported as a failed read, never as a single-user gateway.
       batch(() => {
-        if (refused) setCapabilities({ ...defaultCapabilities, multiUser: true, gatewayLink: undefined, remoteAccess: undefined });
+        if (refused) setCapabilities({ ...defaultCapabilities, multiUser: true, gatewayLink: undefined, remoteAccess: undefined, modelAccess: undefined });
         setCapabilitiesFailed(!refused);
         setCapabilitiesReady(true);
       });
@@ -97,7 +98,7 @@ export function reloadCapabilities(): Promise<CapabilitiesResponse> {
 }
 
 export function resetCapabilitiesForTests(): void {
-  setCapabilities({ ...defaultCapabilities, gatewayLink: undefined, remoteAccess: undefined });
+  setCapabilities({ ...defaultCapabilities, gatewayLink: undefined, remoteAccess: undefined, modelAccess: undefined, localClis: undefined });
   setCapabilitiesReady(false);
   setCapabilitiesFailed(false);
   clearCached();
@@ -123,14 +124,18 @@ export function setCapabilitiesForTests(
     relayLink: value.relayLink ?? defaultCapabilities.relayLink,
     gatewayLink: value.gatewayLink,
     remoteAccess: value.remoteAccess,
+    modelAccess: value.modelAccess,
     user: value.user,
   });
   setCapabilitiesReady(true);
 }
 
-/** Settings > Providers exists only where the model access routes answer: this computer, single-user. */
+/**
+ * Settings > Providers exists only where the model access routes answer this viewer: on this computer of a
+ * single-user gateway, or for a superadmin of a multi-user one.
+ */
 export function providersPageAvailable(): boolean {
-  return capabilities.desktopSetup === true && !capabilities.multiUser;
+  return capabilities.multiUser ? capabilities.modelAccess === true : capabilities.desktopSetup === true;
 }
 
 /** Who can fix a login saved in Mage: anyone on a single-user gateway, only a superadmin on a multi-user one. */

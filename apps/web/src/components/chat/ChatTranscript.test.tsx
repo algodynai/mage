@@ -114,3 +114,13 @@ it.each(["simple", "full"] as const)("keeps the time of a failed login with its 
   expect(group.textContent).toMatch(/^Mage can’t use your Claude subscription\..*\d{1,2}:\d{2}/);
   expect(group.textContent).not.toContain("Water the beds.");
 });
+
+it.each(["simple", "full"] as const)("opens Providers for a multi-user superadmin who has the page, in the %s view", (mode) => {
+  setCapabilitiesForTests({ multiUser: true, modelAccess: true, user: { id: "u", role: "superadmin" } as never });
+  try {
+    mountFailure(mode, true);
+    expect(getByRole(getByRole(document.body, "status"), "link", { name: "Open Providers" }).getAttribute("href")).toBe("/settings/providers");
+  } finally {
+    resetCapabilitiesForTests();
+  }
+});

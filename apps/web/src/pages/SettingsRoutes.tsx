@@ -91,15 +91,21 @@ export function ServerClisPage() {
 }
 
 /**
- * Providers exists only where the model access routes answer: this computer, single-user. There is no
- * Administration version of it. Anything else goes to General after a good read of the capabilities.
+ * Providers exists only where the model access routes answer this viewer. A single-user gateway has it under
+ * This computer, and a multi-user one in Administration, never for a linked gateway. Anything else goes to
+ * General after a good read of the capabilities.
  */
-export function ProvidersPage(props: { component: Component }) {
+export function ProvidersPage(props: { component: Component; administration?: boolean }) {
   const location = useLocation();
-  const available = () => providersPageAvailable() && !new URLSearchParams(location.search).has("gateway");
+  const available = () => providersPageAvailable() && !new URLSearchParams(location.search).has("gateway")
+    && (!props.administration || capabilities.multiUser);
   const unavailable = () => capabilitiesReady() && !capabilitiesFailed() && !available();
+  // "Open Providers" links to the short URL on every gateway.
+  const moved = () => available() && !props.administration && capabilities.multiUser;
   return <Show when={!unavailable()} fallback={<Navigate href="/settings/general" />}>
-    <Show when={available()}><Dynamic component={props.component} /></Show>
+    <Show when={!moved()} fallback={<Navigate href="/settings/admin/providers" />}>
+      <Show when={available()}><Dynamic component={props.component} /></Show>
+    </Show>
   </Show>;
 }
 

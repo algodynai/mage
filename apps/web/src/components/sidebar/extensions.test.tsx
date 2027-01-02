@@ -333,6 +333,8 @@ function formRoutes(routes: Record<string, (body?: unknown) => Response | Promis
   const base = globalThis.fetch;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const route = routes[String(input)];
+    // A gateway without the model route, as an older one, unless a test gives it.
+    if (!route && String(input).includes("/api/projects/models")) return Response.json({ error: "not_found" }, { status: 404 });
     if (!route) return base(input, init);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     if (body) sent.push([String(input), body]);
@@ -530,6 +532,202 @@ describe("New project with a linked gateway", () => {
     const { form, submit } = await openForm();
     await vi.waitFor(() => expect(form.getByText("No agent can lead your project yet. Ask a superadmin for help.")).toBeTruthy());
     expect(submit().disabled).toBe(true);
+  });
+});
+
+// ALG-1318: the model and thinking level of the Lead. Seam of the issue's "Testing Decisions" (Pom: "go").
+const row = (model: string, name: string, provider = "anthropic") => ({ provider, model, name, source: "environment", ready: true });
+const opus = row("claude-opus-5-5", "Claude Opus 5.5");
+const sonnet = row("claude-sonnet-5-6", "Claude Sonnet 5.6");
+const choiceOf = ({ provider, model, source }: typeof opus) => ({ provider, model, source });
+const models = (model = opus, thinking: string | null = "high", rows = [opus, sonnet]) => () =>
+  Response.json({ models: rows, leadDefault: { model: choiceOf(model), thinking } });
+const localModels = "/api/projects/models?lead=project-lead";
+const created = () => Response.json({ id: "p1", leadAgentId: "project-lead", threadId: "t-9" });
+
+async function leadForm(routes: Parameters<typeof formRoutes>[0]) {
+  give(projects());
+  const sent = formRoutes({
+    "/api/projects/new": () => Response.json({ chooseFolder: false, leads: [lead, connie] }),
+    "/api/projects": created,
+    ...routes,
+  });
+  const opened = await openForm();
+  const { form } = opened;
+  const field = (label: string) => form.getByRole("button", { name: new RegExp(`^${label}:`) }) as HTMLButtonElement;
+  const shows = (model: string, thinking: string) => vi.waitFor(() => {
+    expect(field("Model").textContent).toContain(model);
+    expect(field("Thinking").textContent).toBe(thinking);
+  });
+  const pickModel = (name: string) => { field("Model").click(); form.getByRole("option", { name: new RegExp(name) }).click(); };
+  const pickThinking = (name: string) => { field("Thinking").click(); form.getByRole("option", { name }).click(); };
+  const create = async () => {
+    opened.type("Name", "Orchard");
+    await vi.waitFor(() => expect(opened.submit().disabled).toBe(false));
+    opened.submit().click();
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    return sent.at(-1)![1];
+  };
+  return { ...opened, sent, field, shows, pickModel, pickThinking, create };
+}
+
+describe("New project with the model of the Lead", () => {
+  it("starts with the setting of the Lead, and sends no choice", async () => {
+    const { form, shows, create } = await leadForm({ [localModels]: models() });
+    await shows("Claude Opus 5.5", "Default (High)");
+    expect(form.getByText("Project Lead’s default.")).toBeTruthy();
+    expect(await create()).toEqual({ title: "Orchard", lead: "project-lead" });
+  });
+
+  it("sends a chosen model, and no choice after a pick of the model of the Lead", async () => {
+    const { form, shows, pickModel, create } = await leadForm({ [localModels]: models() });
+    await shows("Claude Opus 5.5", "Default (High)");
+    pickModel("Claude Sonnet 5.6");
+    await shows("Claude Sonnet 5.6", "Default (High)");
+    expect(form.getByText("Only for this project.")).toBeTruthy();
+    expect(form.queryByText("Project Lead’s default.")).toBeNull();
+    pickModel("Claude Opus 5.5");
+    expect(form.getByText("Project Lead’s default.")).toBeTruthy();
+    pickModel("Claude Sonnet 5.6");
+    expect(await create()).toEqual({ title: "Orchard", lead: "project-lead", leadModel: { model: choiceOf(sonnet) } });
+  });
+
+  it("sends only the thinking level, until the default row takes it away", async () => {
+    const { form, shows, pickThinking, create } = await leadForm({ [localModels]: models() });
+    await shows("Claude Opus 5.5", "Default (High)");
+    pickThinking("Off");
+    await shows("Claude Opus 5.5", "Off");
+    expect(form.getByText("Only for this project.")).toBeTruthy();
+    pickThinking("Default (High)");
+    expect(form.getByText("Project Lead’s default.")).toBeTruthy();
+    pickThinking("Max");
+    expect(await create()).toEqual({ title: "Orchard", lead: "project-lead", leadModel: { thinking: "max" } });
+  });
+
+  it("goes back to the setting of the Lead in one press", async () => {
+    const { form, shows, pickModel, pickThinking, create } = await leadForm({ [localModels]: models(opus, null) });
+    await shows("Claude Opus 5.5", "Default");
+    pickModel("Claude Sonnet 5.6");
+    pickThinking("Low");
+    form.getByRole("button", { name: "Use Project Lead’s default" }).click();
+    await shows("Claude Opus 5.5", "Default");
+    expect(form.getByText("Project Lead’s default.")).toBeTruthy();
+    expect(await create()).toEqual({ title: "Orchard", lead: "project-lead" });
+  });
+
+  const pickLead = (form: Awaited<ReturnType<typeof leadForm>>["form"], name: string) => {
+    form.getByRole("button", { name: "Who leads it" }).click();
+    form.getByRole("option", { name }).click();
+  };
+  const gpt = row("gpt-5.5", "GPT-5.5", "openai");
+
+  it("starts again with the default of another Lead, and ignores the late list of the earlier one", async () => {
+    const held = Promise.withResolvers<Response>();
+    let hold = false;
+    const { form, field, shows, pickThinking, create } = await leadForm({
+      [localModels]: () => hold ? held.promise : models()(),
+      "/api/projects/models?lead=connie": models(sonnet, "low"),
+    });
+    await shows("Claude Opus 5.5", "Default (High)");
+    pickThinking("Off");
+    pickLead(form, "Connie");
+    await shows("Claude Sonnet 5.6", "Default (Low)");
+    expect(form.getByText("Connie’s default.")).toBeTruthy();
+    hold = true;
+    pickLead(form, "Project Lead");
+    await vi.waitFor(() => expect([field("Model").disabled, field("Thinking").disabled]).toEqual([true, true]));
+    expect(field("Model").getAttribute("aria-label")).toBe("Model: Loading models");
+    pickLead(form, "Connie");
+    await shows("Claude Sonnet 5.6", "Default (Low)");
+    held.resolve(models(gpt, "max", [gpt])());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await shows("Claude Sonnet 5.6", "Default (Low)");
+    expect(await create()).toEqual({ title: "Orchard", lead: "connie" });
+  });
+
+  it("shows the models of the chosen gateway, and starts again after another gateway", async () => {
+    const held = Promise.withResolvers<Response>();
+    let hold = false;
+    const studioModels = "/api/relay/gateways/studio/api/projects/models?lead=project-lead";
+    two();
+    const sent = formRoutes({
+      [local]: offers(lead), [studioNew]: offers(lead),
+      [localModels]: () => hold ? held.promise : models()(),
+      [studioModels]: models(gpt, "low", [gpt, sonnet]),
+      "/api/relay/gateways/studio/api/projects": created,
+    });
+    const { form, type, submit } = await openForm();
+    const model = () => form.getByRole("button", { name: /^Model:/ });
+    const thinking = () => form.getByRole("button", { name: /^Thinking:/ });
+    expect(form.queryByRole("button", { name: /^Model:/ })).toBeNull();
+    form.getByRole("radio", { name: "This computer" }).click();
+    await vi.waitFor(() => expect(model().textContent).toContain("Claude Opus 5.5"));
+    thinking().click();
+    form.getByRole("option", { name: "Off" }).click();
+    form.getByRole("radio", { name: "studio" }).click();
+    await vi.waitFor(() => expect(model().textContent).toContain("GPT-5.5"));
+    expect(thinking().textContent).toBe("Default (Low)");
+    expect(form.getByText("Project Lead’s default.")).toBeTruthy();
+    hold = true;
+    form.getByRole("radio", { name: "This computer" }).click();
+    await vi.waitFor(() => expect(model().getAttribute("aria-label")).toBe("Model: Loading models"));
+    form.getByRole("radio", { name: "studio" }).click();
+    await vi.waitFor(() => expect(model().textContent).toContain("GPT-5.5"));
+    held.resolve(models()());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(model().textContent).toContain("GPT-5.5");
+    model().click();
+    form.getByRole("option", { name: /Claude Sonnet 5.6/ }).click();
+    type("Name", "Orchard");
+    submit().click();
+    await vi.waitFor(() => expect(sent).toEqual([["/api/relay/gateways/studio/api/projects",
+      { title: "Orchard", lead: "project-lead", leadModel: { model: choiceOf(sonnet) } }]]));
+  });
+
+  it("creates while the list loads", async () => {
+    const { field, create } = await leadForm({ [localModels]: () => new Promise<Response>(() => {}) });
+    await vi.waitFor(() => expect(field("Model").disabled).toBe(true));
+    expect(await create()).toEqual({ title: "Orchard", lead: "project-lead" });
+  });
+
+  it("says when the list fails, creates all the same, and reads again", async () => {
+    let up = false;
+    const { form, shows, create } = await leadForm({
+      [localModels]: () => up ? models()() : Response.json({ error: "Broken." }, { status: 500 }),
+      "/api/projects": () => Response.json({ error: "Choose an absolute folder." }, { status: 400 }),
+    });
+    await vi.waitFor(() => expect(form.getByText("Couldn’t load models.")).toBeTruthy());
+    up = true;
+    form.getByRole("button", { name: "Try again" }).click();
+    await shows("Claude Opus 5.5", "Default (High)");
+    expect(form.queryByText("Couldn’t load models.")).toBeNull();
+    up = false;
+    form.getByRole("button", { name: "Who leads it" }).click();
+    form.getByRole("option", { name: "Connie" }).click();
+    form.getByRole("button", { name: "Who leads it" }).click();
+    form.getByRole("option", { name: "Project Lead" }).click();
+    await vi.waitFor(() => expect(form.getByText("Couldn’t load models.")).toBeTruthy());
+    expect(await create()).toEqual({ title: "Orchard", lead: "project-lead" });
+  });
+
+  it("keeps the choice after a refused create", async () => {
+    const { form, shows, pickThinking, create } = await leadForm({
+      [localModels]: models(), "/api/projects": () => Response.json({ error: "You cannot give this project that level." }, { status: 400 }),
+    });
+    await shows("Claude Opus 5.5", "Default (High)");
+    pickThinking("Max");
+    await create();
+    await vi.waitFor(() => expect(form.getByRole("alert").textContent).toBe("You cannot give this project that level."));
+    await shows("Claude Opus 5.5", "Max");
+  });
+
+  it("is the form of before on a gateway without the model route", async () => {
+    const { form, create } = await leadForm({});
+    await vi.waitFor(() => expect(form.getByRole("button", { name: "Who leads it" })).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(form.queryByRole("button", { name: /^(Model|Thinking):/ })).toBeNull();
+    expect(form.queryByText("Project Lead’s default.")).toBeNull();
+    expect(await create()).toEqual({ title: "Orchard", lead: "project-lead" });
   });
 });
 

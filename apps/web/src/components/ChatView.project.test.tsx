@@ -4,6 +4,7 @@ import { fireEvent, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { A, Route, Router } from "@solidjs/router";
 import { ChatView } from "./ChatView";
+import { setImpersonationStatus } from "./ImpersonationBanner";
 import { ToolbarOnlyShell } from "./ChatView.test-shell";
 import { clearCached, putCached } from "../api/cache";
 import { chatFeedKey } from "../lib/chat-prefetch";
@@ -986,4 +987,269 @@ it("goes back on a phone to the chats when no list has the type of the item", as
   const { header, shown } = await mount({ phone: true });
   await shown();
   expect(header().getByRole("link", { name: "Back" }).getAttribute("href")).toBe("/");
+});
+
+// ALG-1318: the model of the Lead in the header. Seam of the issue's "Testing Decisions" (Pom: "go").
+const opus = { provider: "anthropic", model: "claude-opus-5-5", source: "environment" };
+const leadDefault = { model: opus, thinking: "high" };
+const leadFeed = (project: object = {}, feed: object = {}) => Response.json({ items: [reply], hasBefore: false, hasAfter: false, live: null,
+  ...feed, project: { id: "billing", title: "Billing tests", archived: false, leadDefault, ...project } });
+const cli = (runtime: string, model: string) => ({ provider: runtime, runtime, model });
+const control = (header: ReturnType<typeof within>) => header.queryByRole("button", { name: /^Model & thinking/ }) as HTMLButtonElement | null;
+
+it.each([
+  ["its own setting", { leadModel: { model: { provider: "openai", model: "gpt-5.5" }, thinking: "off" } }, "gpt-5.5 · Off"],
+  ["the default", {}, "claude-opus-5-5 · High (default)"],
+  ["only a thinking level", { leadModel: { thinking: "max" } }, "claude-opus-5-5 · Max"],
+  ["no thinking level", { leadDefault: { model: opus, thinking: null } }, "claude-opus-5-5 (default)"],
+  ["a CLI", { leadModel: { model: cli("codex", "gpt-5.5") } }, "Codex CLI · gpt-5.5 · High"],
+  ["a CLI with its own default model", { leadModel: { model: cli("claude-code", "default") } }, "Claude Code · High"],
+  ["a CLI that has no name here", { leadModel: { model: cli("kiln-cli", "clay") } }, "kiln-cli · clay · High"],
+  ["an ID with a slash", { leadModel: { model: { provider: "openrouter", model: "meta/llama/llama-5" } } }, "llama-5 · High"],
+])("shows the model and thinking level of a project in its header: %s", async (_, project, text) => {
+  const { header, shown } = await mount({ respond: (url) => url.includes("/feed?") ? leadFeed(project) : undefined });
+  await shown();
+  await vi.waitFor(() => expect(control(header())?.textContent).toBe(text));
+  expect(control(header())!.getAttribute("aria-label")).toBe(`Model & thinking: ${text}`);
+});
+
+const modelRow = (model: string, name: string) => ({ provider: "anthropic", model, name, source: "environment", ready: true });
+const rows = [modelRow("claude-opus-5-5", "Claude Opus 5.5"), modelRow("claude-sonnet-5-6", "Claude Sonnet 5.6")];
+const sonnet = { provider: "anthropic", model: "claude-sonnet-5-6", source: "environment" };
+const dialog = () => within(document.body).queryByRole("dialog", { name: "Model & thinking" });
+
+/** A gateway that keeps the setting of the project and gives it in the feed. */
+function leadGateway(agentId: string, start: { leadModel?: object } = {}) {
+  const gateway = agentId.split("@")[1];
+  const base = gateway ? `/api/relay/gateways/${gateway}/api` : "/api";
+  const state = { leadModel: start.leadModel as object | undefined, sent: [] as [string, string, unknown][], reads: 0,
+    save: undefined as (() => Response | Promise<Response>) | undefined, project: {} as object, rows };
+  const respond = (url: string, init?: RequestInit) => {
+    if (url.includes("/feed?")) return leadFeed({ ...(state.leadModel && { leadModel: state.leadModel }), ...state.project });
+    if (url === `${base}/projects/models?lead=lead`) {
+      state.reads++;
+      return Response.json({ models: state.rows, leadDefault });
+    }
+    if (init?.method === "PATCH" && url.includes("/projects/")) {
+      const body = JSON.parse(String(init.body)) as { leadModel: object | null };
+      state.sent.push(["PATCH", url, body]);
+      if (state.save) return state.save();
+      state.leadModel = body.leadModel ?? undefined;
+      return Response.json({ ...(state.leadModel && { leadModel: state.leadModel }), leadDefault });
+    }
+  };
+  return { state, respond, url: `${base}/projects/billing` };
+}
+
+async function openProjectChat(agentId: string, start: { leadModel?: object } = {}, options: Options = {}) {
+  const linked = agentId.includes("@");
+  items = linked ? studioItems(project("Billing tests", {}, agentId)) : () => Response.json({ extensions: [projects(project())] });
+  const gateway = leadGateway(agentId, start);
+  const page = await mount({ agentId, respond: gateway.respond, ...options });
+  await page.shown();
+  const button = () => vi.waitFor(() => {
+    const found = control(page.header());
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  const openDialog = async () => {
+    (await button()).click();
+    return leadDialog();
+  };
+  return { ...page, ...gateway, button, openDialog };
+}
+
+async function leadDialog() {
+  const box = within(await vi.waitFor(() => { expect(dialog()).toBeTruthy(); return dialog()!; }));
+  const field = (label: string) => box.getByRole("button", { name: new RegExp(`^${label}:`) }) as HTMLButtonElement;
+  const save = () => box.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  const loaded = () => vi.waitFor(() => expect(field("Model").disabled).toBe(false));
+  const pickModel = (name: string) => { field("Model").click(); box.getByRole("option", { name: new RegExp(name) }).click(); };
+  const pickThinking = (name: string) => { field("Thinking").click(); box.getByRole("option", { name }).click(); };
+  return { box, field, save, loaded, pickModel, pickThinking };
+}
+
+const bothPlaces = places.map(({ place, agentId }) => ({ place, agentId }));
+
+it.each(bothPlaces)("saves the model and thinking level of an open project, $place", async ({ agentId }) => {
+  const { state, url, header, view, button, openDialog } = await openProjectChat(agentId);
+  await vi.waitFor(async () => expect((await button()).textContent).toBe("claude-opus-5-5 · High (default)"));
+  expect(state.reads).toBe(0);
+  const { box, field, save, loaded, pickModel, pickThinking } = await openDialog();
+  expect(box.getByText("Applies from the next message.")).toBeTruthy();
+  await loaded();
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(field("Model").textContent).toContain("Claude Opus 5.5");
+  expect(save().disabled).toBe(true);
+  pickModel("Claude Sonnet 5.6");
+  pickThinking("Low");
+  expect(box.getByText("Only for this project.")).toBeTruthy();
+  save().click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(state.sent).toEqual([["PATCH", url, { leadModel: { model: sonnet, thinking: "low" } }]]);
+  await vi.waitFor(() => expect(control(header())!.textContent).toBe("claude-sonnet-5-6 · Low"));
+});
+
+it.each(bothPlaces)("goes back to the default of the Lead with a save of no setting, $place", async ({ agentId }) => {
+  const { state, url, header, openDialog } = await openProjectChat(agentId, { leadModel: { model: sonnet, thinking: "low" } });
+  const { box, field, save, loaded } = await openDialog();
+  await loaded();
+  expect(field("Model").textContent).toContain("Claude Sonnet 5.6");
+  expect(field("Thinking").textContent).toBe("Low");
+  expect(save().disabled).toBe(true);
+  box.getByRole("button", { name: "Use Project Lead’s default" }).click();
+  save().click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(state.sent).toEqual([["PATCH", url, { leadModel: null }]]);
+  await vi.waitFor(() => expect(control(header())!.textContent).toBe("claude-opus-5-5 · High (default)"));
+});
+
+it.each(bothPlaces)("shows a change of another tab after the sidebar signal only, and keeps an open dialog, $place", async ({ agentId }) => {
+  const { state, header, button, openDialog } = await openProjectChat(agentId);
+  await button();
+  state.leadModel = { thinking: "max" };
+  changed();
+  await vi.waitFor(() => expect(control(header())!.textContent).toBe("claude-opus-5-5 · Max"));
+  const { field, loaded, pickThinking } = await openDialog();
+  await loaded();
+  pickThinking("Low");
+  state.leadModel = { thinking: "off" };
+  changed();
+  await vi.waitFor(() => expect(control(header())!.textContent).toBe("claude-opus-5-5 · Off"));
+  expect(field("Thinking").textContent).toBe("Low");
+});
+
+it.each(bothPlaces)("keeps the dialog and its values after a refused or unanswered save, $place", async ({ agentId }) => {
+  const { state, button, openDialog } = await openProjectChat(agentId);
+  await button();
+  const { box, field, save, loaded, pickThinking } = await openDialog();
+  await loaded();
+  pickThinking("Max");
+  const held = Promise.withResolvers<Response>();
+  state.save = () => held.promise;
+  const saveButton = save();
+  saveButton.click();
+  const cancel = box.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+  await vi.waitFor(() => expect([saveButton.disabled, cancel.disabled, field("Model").disabled, field("Thinking").disabled]).toEqual([true, true, true, true]));
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(dialog()).toBeTruthy();
+  held.resolve(Response.json({ error: "Claude Opus 5.5 has no Max level." }, { status: 400 }));
+  await vi.waitFor(() => expect(box.getByRole("alert").textContent).toBe("Claude Opus 5.5 has no Max level."));
+  expect(field("Thinking").textContent).toBe("Max");
+  state.save = () => { throw new TypeError("offline"); };
+  save().click();
+  await vi.waitFor(() => expect(box.getByRole("alert").textContent)
+    .toBe(`${agentId.split("@")[1] ?? "Mage"} did not answer. Try again.`));
+  expect(field("Thinking").textContent).toBe("Max");
+  expect(save().disabled).toBe(false);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(dialog()).toBeNull();
+  expect(state.sent).toHaveLength(2);
+});
+
+it("shows a saved model that is not in the list as unavailable, and saves another one", async () => {
+  const gone = { provider: "anthropic", model: "claude-kiln-1" };
+  const { state, url, openDialog } = await openProjectChat("lead", { leadModel: { model: gone } });
+  const { field, save, loaded, pickModel } = await openDialog();
+  await loaded();
+  expect(field("Model").textContent).toContain("claude-kiln-1");
+  expect(field("Model").textContent).toContain("Unavailable");
+  pickModel("Claude Sonnet 5.6");
+  save().click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(state.sent).toEqual([["PATCH", url, { leadModel: { model: sonnet } }]]);
+});
+
+const menuItem = (header: ReturnType<typeof within>) => {
+  if (!header.queryByRole("menu")) header.getByRole("button", { name: "More" }).click();
+  return within(header.getByRole("menu")).queryByRole("menuitem", { name: "Model & thinking" }) as HTMLButtonElement | null;
+};
+
+it.each(bothPlaces)("changes the setting from the More menu on a phone, $place", async ({ agentId }) => {
+  const { state, url, header } = await openProjectChat(agentId, {}, { phone: true });
+  expect(control(header())).toBeNull();
+  (await vi.waitFor(() => {
+    const found = menuItem(header());
+    expect(found).toBeTruthy();
+    return found!;
+  })).click();
+  const { save, loaded, pickThinking } = await leadDialog();
+  await loaded();
+  pickThinking("Low");
+  save().click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(state.sent).toEqual([["PATCH", url, { leadModel: { thinking: "low" } }]]);
+});
+
+it.each<[string, { project?: object; feed?: object }]>([
+  ["an archived project", { project: { archived: true } }],
+  ["Projects off", { feed: projectsOff }],
+  ["a gateway that gives no default of the Lead", { project: { leadDefault: undefined } }],
+  ["a gateway that gives no project ID", { project: { id: undefined } }],
+])("has no control for %s, on a desktop or a phone", async (_, { project: fields, feed }) => {
+  for (const phone of [false, true]) {
+    const { header, view, shown } = await mount({ phone, respond: (url) => url.includes("/feed?") ? leadFeed(fields, feed) : undefined });
+    await shown();
+    await vi.waitFor(() => expect(view.getByText(reply.text)).toBeTruthy());
+    expect(control(header())).toBeNull();
+    if (phone) expect(menuItem(header())).toBeNull();
+    dispose!();
+    dispose = undefined;
+    document.body.innerHTML = "";
+    clearCached();
+    resetExtensionItemsForTests();
+  }
+});
+
+it("has no control in a normal chat", async () => {
+  give();
+  const { header, view } = await mount({ respond: (url) => url.includes("/feed?") ? leadFeed() : undefined });
+  await vi.waitFor(() => expect(view.getByText(reply.text)).toBeTruthy());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(control(header())).toBeNull();
+});
+
+it.each([false, true])("offers no change while the person views the app as another one, phone %s", async (phone) => {
+  setImpersonationStatus({ active: true } as never);
+  try {
+    const { header } = await openProjectChat("lead", {}, { phone });
+    await vi.waitFor(() => {
+      const found = phone ? menuItem(header()) : control(header());
+      expect(found?.disabled).toBe(true);
+    });
+  } finally { setImpersonationStatus(undefined as never); }
+});
+
+/** A press as a browser sends it: a cancelled pointer event sends no mouse event. */
+const press = (target: Element) => {
+  if (fireEvent.pointerDown(target)) fireEvent.mouseDown(target);
+};
+
+it("closes only an open picker on a press outside the dialog", async () => {
+  const { openDialog } = await openProjectChat("lead");
+  const { field, loaded } = await openDialog();
+  await loaded();
+  field("Model").click();
+  press(dialog()!.parentElement!);
+  expect(field("Model").getAttribute("aria-expanded")).toBe("false");
+  expect(dialog()).toBeTruthy();
+  press(dialog()!.parentElement!);
+  expect(dialog()).toBeNull();
+});
+
+it("closes only an open picker on a tap outside its sheet on a phone", async () => {
+  const { header } = await openProjectChat("lead", {}, { phone: true });
+  (await vi.waitFor(() => {
+    const found = menuItem(header());
+    expect(found).toBeTruthy();
+    return found!;
+  })).click();
+  const { box, field, loaded } = await leadDialog();
+  await loaded();
+  field("Model").click();
+  const sheet = box.getByRole("dialog", { name: "Model" });
+  // A touch browser sends the mouse event after the tap. The sheet is closed then, so it lands around the dialog.
+  if (fireEvent.pointerDown(sheet, { clientY: -1 })) fireEvent.mouseDown(dialog()!.parentElement!);
+  expect(field("Model").getAttribute("aria-expanded")).toBe("false");
+  expect(dialog()).toBeTruthy();
 });

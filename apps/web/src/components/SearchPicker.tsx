@@ -89,7 +89,12 @@ export function SearchPicker(props: {
     list.scrollTop = scrollTop;
   };
   const contains = (target: EventTarget | null) => target instanceof Node && (trigger.contains(target) || panel.contains(target));
-  const dismiss = (event: Event) => { if (!contains(event.target)) close(); };
+  const dismiss = (event: Event) => {
+    if (contains(event.target)) return;
+    // A press on the area around a dialog closes only the picker: without its mouse event, the dialog stays.
+    if (event.target instanceof Element && event.target.classList.contains("ui-modal-overlay")) event.preventDefault();
+    close();
+  };
   const stopListening = () => {
     document.removeEventListener("pointerdown", dismiss);
     document.removeEventListener("focusin", dismiss);
@@ -220,7 +225,10 @@ export function SearchPicker(props: {
       onPointerDown={(event) => {
         if (!phone() || event.target !== panel) return;
         const bounds = panel.getBoundingClientRect();
-        if (event.clientY < bounds.top) close();
+        if (event.clientY >= bounds.top) return;
+        // The tap ends here. Its mouse event would land around a dialog that the sheet is in.
+        event.preventDefault();
+        close();
       }}
       data-open={open()} aria-hidden={open() ? undefined : true} inert={!open()}
       onKeyDown={(event) => {

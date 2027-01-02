@@ -1,0 +1,24 @@
+/* Model takes two thirds of the row, and each field looks as the lead field does. */
+.lead-model-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; }
+.lead-model .search-picker { grid-template-columns: minmax(0, 1fr); gap: 6px; align-content: start; }
+.lead-model .search-picker > label { font: 500 13px/18px var(--font); }
+.lead-model .search-picker-trigger { box-sizing: border-box; height: 40px; min-height: 40px; border: 0; background: var(--field); font: 400 14px/20px var(--font); }
+.lead-model .search-picker-summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-model .model-picker-name { display: flex; align-items: baseline; gap: 6px; }
+.lead-model .model-picker-name strong { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.lead-model .model-picker-name small { flex: none; color: var(--ink-muted); font-size: 13px; white-space: nowrap; }
+.lead-model-note { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; margin: 6px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+
+@media (max-width: 760px) {
+  .lead-model-fields { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .lead-model .search-picker-trigger { height: 44px; min-height: 44px; font-size: 16px; }
+}
+
+.lead-model-default { padding: 0; border: 0; background: none; color: var(--accent-ink); font: 500 13px/18px var(--font); cursor: pointer; }
+.lead-model-default:hover { text-decoration: underline; }
+.lead-model-default:disabled { color: var(--ink-faint); cursor: not-allowed; }
+
+/* The dialog of an open project: its one line sits right below the title. */
+.ui-modal.ui-modal--sheet.lead-model-dialog { width: min(480px, 100%); }
+.lead-model-dialog .ui-modal__header { padding-bottom: 4px; }
+.lead-model-lede { margin: 0 0 16px; color: var(--ink-muted); font: 400 13px/18px var(--font); }

@@ -86,6 +86,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Web app: in a drawn comparison, the recommended option keeps **My pick** when it has a note, for example **My pick · 10 easels**.
 - Projects: the Lead of a project always has `project_task`, `project_memory` and `subagent` in its first tool list, on Pi SDK and on CLI runtimes with Mage's tool bridge, also with many connected tools. It starts workers only with Mage's `subagent` and tells you when a task, a rule or a worker failed.
 - Open loops: a question that its agent asks again with other words now stays one row, not two. The question check also no longer stores a due date with the wrong year. It drops a date before today.
 - Open loops on a phone: the reply box keeps the focus while you type. It lost it after the first letter, and the next letters could act as shortcuts and close the item.

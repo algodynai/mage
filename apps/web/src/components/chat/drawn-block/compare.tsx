@@ -16,7 +16,7 @@ export function Compare(component: DrawnProps) {
       <span role="columnheader" />
       <Index each={options()}>{(option) => <div role="columnheader" classList={{ pick: option().pick }}>
         <strong>{option().name}</strong>
-        <Show when={option().pick || option().note}><small>{shown(option().note ?? "My pick")}</small></Show>
+        <Show when={option().pick || option().note}><small>{[option().pick && "My pick", option().note && shown(option().note)].filter(Boolean).join(" · ")}</small></Show>
       </div>}</Index>
     </div>
     <Index each={rows()}>{(row) => <div role="row">

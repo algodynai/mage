@@ -4,12 +4,15 @@ import { mainChatReadingAgentId, stripBase } from "../../lib/path";
 import { searchTime } from "../../lib/search-time";
 import { screenConversation } from "../../lib/unread";
 import { sidebarSources } from "../sidebar/sources";
+import { closedResults, type ClosedRow } from "./closed-results";
 import type { ResultSource } from "./results";
 import { sidebarResults } from "./sidebar-results";
 
-/** `onSelect` runs when a result opens, and closes the palette. */
-export function createResultSources(location: ReturnType<typeof useLocation>, onSelect: () => void): ResultSource[] {
-  return sidebarResults(sidebarSources({
+/** `onSelect` runs when a result opens, and closes the palette. `closed` has the closed chats of the search answer. */
+export function createResultSources(
+  location: ReturnType<typeof useLocation>, onSelect: () => void, closed: () => ClosedRow[],
+): ResultSource[] {
+  const sidebar = sidebarResults(sidebarSources({
     get selectedPath() { return stripBase(location.pathname); },
     // An older session or a run of an agent is not its main chat.
     get selectedId() { return mainChatReadingAgentId(location.pathname, location.search); },
@@ -20,4 +23,5 @@ export function createResultSources(location: ReturnType<typeof useLocation>, on
     onSelect,
     tabsOff: true,
   }));
+  return [...sidebar, closedResults(closed, () => sidebar.flatMap((source) => source.results()), onSelect)];
 }

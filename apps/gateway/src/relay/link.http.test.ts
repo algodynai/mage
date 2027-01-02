@@ -465,6 +465,15 @@ describe("browser link between two real gateways", () => {
     const { id } = await json<{ id: string }>(await remotePost("/api/rooms", cookie, { name: "Kumquat room" }));
     expect((await remotePost("/api/rooms/" + id + "/sharing", cookie, { shares: [{ kind: "user", id: guest.id, mode: "read" }] }, "PATCH")).status).toBe(200);
     expect((await remotePost("/api/rooms/" + id + "/messages", cookie, { clientSendId: "r1", message: "Sell every kumquat." })).status).toBe(200);
+    // A closed thread of the room, for the match by name.
+    const aside = await json<{ id: string }>(await remotePost("/api/rooms/" + id + "/threads", cookie, {}));
+    const thread = await json<{ id: string; generation: number }>(await remotePost("/api/agents/pom/threads", guestCookie, { title: "Papaya shelf" }));
+    expect((await remotePost("/api/agents/pom/messages", guestCookie, { message: "Stack it.", clientSendId: "k2", sessionId: "thread:" + thread.id })).status).toBe(202);
+    expect((await remotePost("/api/rooms/" + id + "/threads/" + aside.id + "/messages", cookie, { clientSendId: "t1", message: "Papaya crate." })).status).toBe(200);
+    expect((await remotePost("/api/rooms/" + id + "/threads/" + aside.id + "/close", cookie, { generation: 1 })).status).toBe(200);
+    expect((await remotePost("/api/agents/pom/threads/" + thread.id + "/close", guestCookie, { generation: thread.generation })).status).toBe(200);
+    const closedByName = async () => (await json<{ closedChats: object[] }>(
+      await fetch(localBase + "/api/relay/gateways/search-guest/api/chat-search?q=papaya"))).closedChats;
     const search = async () => {
       const response = await fetch(localBase + "/api/relay/gateways/search-guest/api/chat-search?q=kumquat");
       expect(response.status).toBe(200);
@@ -475,6 +484,10 @@ describe("browser link between two real gateways", () => {
         { kind: "room", roomId: id + "@search-guest", roomName: "Kumquat room", snippet: "Sell every kumquat." },
         { kind: "chat", agentId: "pom@search-guest", agentName: "pom", snippet: "Find the kumquat crate." },
       ] }), { timeout: 5000 });
+      await vi.waitFor(async () => expect(await closedByName()).toMatchObject([
+        { kind: "room", roomId: id + "@search-guest", threadId: aside.id, title: "Papaya crate.", messageId: "t_1" },
+        { kind: "chat", agentId: "pom@search-guest", threadId: thread.id, title: "Papaya shelf" },
+      ]), { timeout: 5000 });
       expect((await remotePost("/api/rooms/" + id + "/sharing", cookie, { shares: [] }, "PATCH")).status).toBe(200);
       expect((await search()).items).toEqual([expect.objectContaining({ kind: "chat" })]);
     } finally {

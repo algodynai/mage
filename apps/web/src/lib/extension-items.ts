@@ -3,6 +3,7 @@
  * page share it. docs/api.md "Sidebar items of extensions" describes the answer.
  */
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import type { ChatSearchItem } from "@mage/shared/types";
 import { API_BASE, apiFetch } from "../api/core";
 import { useDurableMode } from "../api/durable-mode";
 import { gatewayApiPath } from "../api/gateway";
@@ -69,13 +70,38 @@ export const awayGateways = () => current()?.away ?? [];
 export const extensionLists = () => current()?.lists ?? [];
 export const answeredExtensions = () => (extensionAnswers() ?? []).filter((entry) => entry.status === "ok");
 
+/** The archived items that the person opened from the palette. No sidebar answer has them. */
+const [archived, setArchived] = createSignal<{ owner: string; extensions: AnsweredExtension[] }>();
+const archivedExtensions = () => {
+  const value = archived();
+  return value && value.owner === owner() ? value.extensions : [];
+};
+
+/** Keeps an archived item for this account, so that its chat shows as the item. */
+export function rememberArchivedItem(
+  { gateway, agentId, threadId }: { gateway?: string; agentId: string; threadId: string },
+  { extension, type, id, title, role, panel }: ChatSearchItem,
+) {
+  const account = owner();
+  if (!account) return;
+  const key = ["ext", ...[gateway ?? "", extension, type.id, id].map(encodeURIComponent)].join("/");
+  const item: ExtensionItem = { type: type.id, id, key, title, thread: { agentId, id: threadId, role, panel } };
+  const kept = untrack(archivedExtensions).filter((entry) => entry.items[0]!.key !== key);
+  setArchived({ owner: account, extensions: [
+    ...kept, { id: extension, name: extension, gateway, status: "ok", types: [type], entries: [], items: [item] },
+  ] });
+}
+
+/** The extensions of the last answer, and then the archived items. */
+const itemSources = () => [...answeredExtensions(), ...archivedExtensions()];
+
 /** The item that is this thread of the agent, for example the project of a chat. */
 export const findThreadItem = (agentId: string | undefined, threadId: string | undefined) =>
-  threadId === undefined ? undefined : answeredExtensions().flatMap((extension) => extension.items)
+  threadId === undefined ? undefined : itemSources().flatMap((extension) => extension.items)
     .find((item) => item.thread?.agentId === agentId && item.thread?.id === threadId);
 
-/** The extension of an item that a read gave. */
-export const itemExtension = (item: ExtensionItem) => answeredExtensions().find((extension) => extension.items.includes(item))!;
+/** The extension of an item that `findThreadItem` gave. */
+export const itemExtension = (item: ExtensionItem) => itemSources().find((extension) => extension.items.includes(item))!;
 
 /**
  * The last read said nothing about this extension, because it or its gateway missed. An open page of one of its items
@@ -234,6 +260,7 @@ export function watchExtensionItems(visible: () => boolean) {
 
 export function resetExtensionItemsForTests() {
   setState(undefined);
+  setArchived(undefined);
   reading = undefined;
   watchers.clear();
   stop?.();

@@ -1,4 +1,6 @@
 import type { PrivateTurn } from "../durable-mode/questions.js";
+import { matchesName, nameWords } from "@mage/shared/name-match";
+import type { ChatSearchItem } from "@mage/shared";
 import { platformName } from "@mage/shared/branding";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
 import { randomUUID } from "node:crypto";
@@ -4288,26 +4290,43 @@ export class DurableHost {
     return { hits: conversation && query.trim() ? feedSearch((await this.feed.read(conversation)).records, query, limit) : [] };
   }
 
-  /** Matches in the Main chat and in each listed thread of the owner, open or closed. */
-  async chatSearch(owner: string, principal: string, query: string, limit: number, signal?: AbortSignal) {
-    if (!await this.mayReadFeed(owner, principal) || signal?.aborted) return [];
+  /**
+   * Matches in the Main chat and in each listed thread of the owner, open or closed. A hidden thread counts only when
+   * `items` names it and the extension of the item made it. `closed` has the closed threads and the archived items whose
+   * own title matches.
+   */
+  async chatSearch(
+    owner: string, principal: string, query: string, limit: number, items?: ReadonlyMap<string, ReadonlyMap<string, ChatSearchItem>>,
+    signal?: AbortSignal,
+  ) {
+    const closed: { threadId: string; title: string; lastMessageAt?: number; item?: ChatSearchItem }[] = [];
+    if (!await this.mayReadFeed(owner, principal) || signal?.aborted) return { hits: [], closed };
+    const words = nameWords(query);
     const main = await this.mainFor(owner);
-    const hits: (FeedHit & { threadId?: string; threadTitle?: string })[] = main
+    const hits: (FeedHit & { threadId?: string; threadTitle?: string; item?: ChatSearchItem })[] = main
       ? feedSearch((await this.feed.read(main)).records, query, limit) : [];
-    if (signal?.aborted) return hits;
-    for (const [threadId, thread] of Object.entries(await this.listableThreads(owner))) {
+    if (signal?.aborted) return { hits, closed };
+    for (const [threadId, thread] of Object.entries(await this.threadsFor(owner))) {
+      const item = thread.ownerExtension === undefined ? undefined : items?.get(threadId)?.get(thread.ownerExtension);
+      if (thread.hidden && !item) continue;
       // The store reads are synchronous under their promises. Give an abort a turn.
       await setImmediate();
       if (signal?.aborted) break;
       const { records } = await this.feed.read(await this.threadConversation(thread));
-      const items = feedItems(records);
+      const feed = feedItems(records);
       // A fork also holds the earlier Main messages. They are hits of Main only.
-      const found = searchFeedMessages(threadMessages(thread, items), query, limit);
-      if (!found.length) continue;
-      const { title } = describeThread(threadId, thread, summarizeThread(thread, items));
-      hits.push(...found.map((hit) => ({ ...hit, threadId, threadTitle: title })));
+      const messages = threadMessages(thread, feed);
+      const found = searchFeedMessages(messages, query, limit);
+      // A thread with an item shows as the item, so only an archived item makes it a closed chat.
+      const past = item ? item.archived : thread.closed;
+      if (!found.length && !past) continue;
+      const title = item?.title ?? describeThread(threadId, thread, summarizeThread(thread, feed)).title;
+      hits.push(...found.map((hit) => ({ ...hit, threadId, threadTitle: title, ...(item && { item }) })));
+      if (past && (item || messages.length) && matchesName(title, words)) {
+        closed.push({ threadId, title, lastMessageAt: messages.at(-1)?.timestamp, ...(item && { item }) });
+      }
     }
-    return hits;
+    return { hits, closed };
   }
 
   async feedDetail(owner: string, principal: string, id: string, threadId?: string, run?: string) {

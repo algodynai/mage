@@ -1,4 +1,5 @@
 /* What the palette knows about a result, and in which order results show. The palette has no code for a type. */
+import { matchesName, nameWords } from "@mage/shared/name-match";
 import type { SidebarFace } from "../sidebar/items";
 
 /** The fields are read where they show, so a getter keeps its row current. */
@@ -19,6 +20,8 @@ export type PaletteResult = {
   readonly owner?: string;
   /** Its name matches come before the other ones. */
   readonly first: boolean;
+  /** A closed thread or an archived item. It comes after the active name matches. */
+  readonly closed?: boolean;
   /** It is the chat on the screen. */
   readonly open: boolean;
   readonly href: string;
@@ -40,22 +43,13 @@ export const recentResults = (sources: ResultSource[]) => sources
   .filter((result) => !result.open)
   .sort(newestFirst);
 
-const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
-
-/** A word matches the start of a word of the text. From 3 letters it also matches inside a word. */
-function matches(text: string, query: string[]) {
-  const lower = text.toLowerCase();
-  const parts = lower.split(/[^\p{L}\p{N}]+/u);
-  return query.every((word) => parts.some((part) => part.startsWith(word)) || (word.length > 2 && lower.includes(word)));
-}
-
 export function goToResults(sources: ResultSource[], query: string): PaletteResult[] {
-  const wanted = words(query);
+  const wanted = nameWords(query);
   if (!wanted.length) return [];
-  const step = (result: PaletteResult) => matches(result.name, wanted) ? (result.first ? 0 : 1)
-    : result.owner !== undefined && matches(`${result.name} ${result.owner}`, wanted) ? 2 : undefined;
+  const step = (result: PaletteResult) => matchesName(result.name, wanted) ? (result.first ? 0 : 1)
+    : result.owner !== undefined && matchesName(`${result.name} ${result.owner}`, wanted) ? 2 : undefined;
   return sources.flatMap((source) => source.results())
     .flatMap((result) => { const rank = step(result); return rank === undefined ? [] : [{ rank, result }]; })
-    .sort((a, b) => a.rank - b.rank || newestFirst(a.result, b.result))
+    .sort((a, b) => a.rank - b.rank || Number(!!a.result.closed) - Number(!!b.result.closed) || newestFirst(a.result, b.result))
     .map(({ result }) => result);
 }

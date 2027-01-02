@@ -360,7 +360,7 @@ An extension with a `handoff` hook takes the ticks and calls of the jobs and web
 
 ### Hidden threads
 
-With `hiddenFromSidebar: true`, the thread is in none of these: the thread list and tabs, the sidebar activity, automatic Open loops items and the question check, chat search, `session_history` from another conversation, and the read-only list after Durable mode is off. The owner still opens, reads, renames and writes it by ID. The agent cannot close it with `thread_close`. Without the flag, the thread is a normal thread.
+With `hiddenFromSidebar: true`, the thread is in none of these: the thread list and tabs, the sidebar activity, automatic Open loops items and the question check, chat search (unless [`getThreadItems`](#thread-items-in-chat-search) names the thread), `session_history` from another conversation, and the read-only list after Durable mode is off. The owner still opens, reads, renames and writes it by ID. The agent cannot close it with `thread_close`. Without the flag, the thread is a normal thread.
 
 A closed or deleted thread sends `submitExtensionInput` to Main. With `mainFallback: false` it rejects instead, and nothing goes to Main. Older gateway releases ignore the hidden flag.
 
@@ -518,6 +518,31 @@ the action only when the item still offers it. To show your own error text, thro
 an error with `userFacing: true` (`UserFacingError` in `@mage/shared`). The
 gateway sends no signal after an action. Call `notifySidebarChanged` yourself,
 because only you know who else sees the item.
+
+### Thread items in chat search
+
+Chat search (⌘K) does not know your items. To have it find the chats of your items, also
+hidden and archived ones, add one optional hook:
+
+```ts
+getThreadItems?(person: { userId: string }): Promise<{
+  types: { id: string; name: string; icon: string }[];
+  items: {
+    type: string; id: string; title: string; archived?: true;
+    thread: { agentId: string; id: string; role?: string; panel?: { name: string; icon: string; path: string } };
+  }[];
+}>;
+```
+
+Return every chat that the person may open, also an archived one, and only those. The
+gateway calls it on each search, so answer fast and read no other data. It has the time
+limit and the checks of `getSidebar`: a declared type and the path rules for `panel`. When
+the hook fails or is too slow, the gateway logs a warning and the search answers without
+your items.
+
+The gateway searches a hidden thread only when an item names it, your extension made it and
+it belongs to this person. A thread with an item shows as the item. Only an `archived` item
+is found by its title, because the sidebar has the active ones.
 
 ### Items that open a thread
 

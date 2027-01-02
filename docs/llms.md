@@ -210,7 +210,13 @@ query words using text nodes. Arrows/Enter open an encoded chat URL; Escape is
 captured so it cannot abort a chat underneath. Empty input shows no sessions.
 With Natural conversations on, the palette also sends one `GET /api/chat-search` to the
 local gateway and one to each linked gateway (15 s limit). `server/chat-search.ts` searches
-Main chats, private agent threads, rooms and room threads. Hits of all gateways are one list,
+Main chats, private agent threads, rooms and room threads. A hidden thread is searched only when
+an extension names it with `getThreadItems` (`extensions/sidebar.ts` `threadItems`; Projects names
+its active and archived projects), so its hits have `item`. The answer's `closedChats` has closed
+threads and archived items that match by name (`@mage/shared/name-match`, also used by the palette);
+`palette/closed-results.tsx` shows them under **Go to**, and `lib/extension-items.ts`
+(`rememberArchivedItem`) keeps an opened archived item so that its chat shows as the item. A relay
+key list (`suffixAgentIds`) must have `closedChats`. Hits of all gateways are one list,
 newest first, above session hits. A hit opens `/chat/<agent>[?thread=<id>]#m=<id>` or
 `/rooms/[<gateway>/]<room>[?thread=<id>]#m=<id>`. A `#m=` link shows a closed room thread
 and does not reopen it.

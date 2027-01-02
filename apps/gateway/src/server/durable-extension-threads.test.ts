@@ -340,6 +340,9 @@ it("keeps a hidden thread out of session_history, chat search and the rollback l
 
       const search = await (await gateway.request("local", "/api/chat-search?q=bloom")).json() as { items: unknown[] };
       expect(search.items).toEqual([]);
+      // Nor by its title: no extension names this thread.
+      const named = await (await gateway.request("local", "/api/chat-search?q=orchard")).json() as { closedChats: unknown[] };
+      expect(named).toMatchObject({ items: [], closedChats: [] });
     }
 
     // Inside the thread, it is the current conversation.
@@ -355,6 +358,31 @@ it("keeps a hidden thread out of session_history, chat search and the rollback l
     const rows = await (await gateway.request("local", "/api/agents/sessions")).json() as { items: { sessionId: string }[] };
     expect(rows.items.map(({ sessionId }) => sessionId)).toContain("durable-main");
     expect(rows.items.map(({ sessionId }) => sessionId)).not.toContain("thread:" + threadId);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("shows the item of the extension that made a thread, also when another extension names that thread later", async () => {
+  let threadId = "";
+  const names = (title: string, delayMs: number): NonNullable<Extension["getThreadItems"]> => async () => {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return {
+      types: [{ id: "crate", name: "Crate", icon: "box" }],
+      items: [{ type: "crate", id: title, title, archived: true, thread: { agentId: "pilot", id: threadId } }],
+    };
+  };
+  const { gateway, context } = await startWithExtension({ fixtureExtensions: [
+    { ...fixtureThreadOwner, getThreadItems: names("Pear crate", 0) },
+    { ...fixtureThreadOwner, id: "impostor", displayName: "Impostor", getThreadItems: names("Pear imposture", 50) },
+  ] });
+  try {
+    threadId = await context().createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });
+    gateway.script("The PERIWINKLE is in bloom.");
+    await wake(gateway, context(), threadId, "Check the periwinkle.");
+
+    expect(await json(gateway, "/api/chat-search?q=bloom")).toMatchObject({ items: [{ threadId, item: { extension: "fixture", title: "Pear crate" } }] });
+    expect(await json(gateway, "/api/chat-search?q=pear")).toMatchObject({ closedChats: [{ threadId, title: "Pear crate" }] });
   } finally {
     await gateway.close();
   }

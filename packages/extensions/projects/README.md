@@ -104,6 +104,17 @@ In the project's thread, `project` is optional. A rule is one line of at most 50
 
 `project_create` does not wake the lead. Give the goal, or say "start", in the project's thread (`/chat/<lead>?thread=<id>`).
 
+## Lead model
+
+Each project can have its own model and thinking level for the Lead. Without a setting, the project follows the Lead agent. The `agent.yaml` of the Lead never changes.
+
+- The setting is `leadModel` in the project record: `{ model?, thinking? }`. `model` is `{ provider, model, source?, runtime? }`, as agent settings save it. For a CLI, `provider` and `runtime` are the runtime ID. An empty object is no setting.
+- Set it at the create (`project_create` or `POST /api/projects`), or later with `PATCH /api/projects/:id`. `null` removes it.
+- A change applies from the next turn. A running turn keeps its setting, also after a gateway restart.
+- The owner can pick each model that the gateway offers them and that the Lead agent can run. A sandboxed Lead gets gateway models only. A CLI needs the CLI runtime level.
+- Main of the Lead, rooms, jobs, agent runs, the memory keeper and thread titles use the model of the agent. Workers use their own profile or model.
+- A saved model that no longer works gives the same error as an agent with that setting. Mage does not switch to the model of the Lead.
+
 ## New project form
 
 **New → New project**, **Add** on a group page and **New project** on the Projects page create the same project as `project_create`, without an agent. See [New project](../../../docs/web-ui.md#new-project). A lead must pass one check, in the form and in the tool: you can use the agent, it is active, Projects is not off for it, and a sandboxed agent has `sandbox.durable: true` and the Pi runtime.

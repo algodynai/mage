@@ -2372,6 +2372,28 @@ describe("desktop relay: chat relay", () => {
     }
   });
 
+  it("forwards the two routes of the lead model of a project, only under their prefix", async () => {
+    const relayed = localBase + "/api/relay/gateways/shed";
+    const body = JSON.stringify({ leadModel: { thinking: "high" } });
+    await withFakeGateway("shed", (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ models: [] }));
+    }, async (fake) => {
+      const offered = await fetch(relayed + "/api/projects/models?lead=project-lead");
+      expect([offered.status, await offered.json()]).toEqual([200, { models: [] }]);
+      const changed = await fetch(relayed + "/api/projects/orchard-1a2b3c", {
+        method: "PATCH", headers: { "content-type": "application/json", Origin: "http://localhost:3000" }, body,
+      });
+      expect([changed.status, await changed.json()]).toEqual([200, { models: [] }]);
+      await fetch(localBase + "/api/projects/models?lead=project-lead");
+      await fetch(localBase + "/api/projects/orchard-1a2b3c", { method: "PATCH" });
+      expect(fake.requests.map((request) => [request.method, request.url, request.body])).toEqual([
+        ["GET", "/api/projects/models?lead=project-lead", ""],
+        ["PATCH", "/api/projects/orchard-1a2b3c", body],
+      ]);
+    }, "shed-token");
+  });
+
   it("forwards the two routes of the New project form, only under their prefix", async () => {
     const relayed = localBase + "/api/relay/gateways/shed";
     const body = JSON.stringify({ title: "Orchard", lead: "project-lead" });

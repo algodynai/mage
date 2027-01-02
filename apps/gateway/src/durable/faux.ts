@@ -29,6 +29,7 @@ export function createDurableFaux(
 ) {
   const requests: TranscriptContext[] = [];
   const cacheRetentions: SimpleStreamOptions["cacheRetention"][] = [];
+  const reasonings: SimpleStreamOptions["reasoning"][] = [];
   const usageOverrides = new WeakMap<TranscriptContext, UsageCounts>();
   const faux = fauxProvider({
     api,
@@ -80,6 +81,7 @@ export function createDurableFaux(
         fixture?.observeKey(options?.apiKey);
         requests.push(request);
         cacheRetentions.push(options?.cacheRetention);
+        reasonings.push(options?.reasoning);
         await onRequest?.(request);
         // A function step can decide the whole answer, so concurrent conversations can share one script.
         if (typeof answer === "function") answer = await answer(model.id, options?.signal, request);
@@ -98,6 +100,7 @@ export function createDurableFaux(
     callCount: () => faux.state.callCount,
     requests,
     cacheRetentions,
+    reasonings,
     offeredTools: (index: number) => getCurrentTools(requests.at(index)?.messages ?? []).map(({ name }) => name),
     prompt: (index: number) => getCurrentSystemPrompt(requests.at(index)?.messages ?? []),
   };

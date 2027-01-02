@@ -32,6 +32,9 @@ const rules: Rule[] = [
   // The folder picker of the New project form: folder names of the remote, for the account of the link key.
   { methods: ["GET"], path: /^\/api\/projects\/folders$/, prefixOnly: true },
   { methods: ["POST"], path: /^\/api\/projects$/, json: true, prefixOnly: true },
+  // The lead model of a project: the models of the remote, and the change. The remote does all checks.
+  { methods: ["GET"], path: /^\/api\/projects\/models$/, prefixOnly: true },
+  { methods: ["PATCH"], path: /^\/api\/projects\/[^/]+$/, json: true, prefixOnly: true },
   { methods: ["GET"], path: /^\/api\/agent-management\/(?:permissions|models)$/ },
   { methods: ["POST"], path: /^\/api\/agent-management\/agents$/, json: true, multipart: true },
   { methods: ["GET"], path: /^\/api\/agents\/[^/]+\/settings$/, agent: "path" },

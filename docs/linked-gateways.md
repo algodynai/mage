@@ -61,6 +61,8 @@ The [New project form](web-ui.md#new-project) can create a project on a linked g
 
 The folder picker of the form and of the Projects settings reads the folders of the linked gateway (`/api/projects/folders` and `/api/admin/projects/folders`). Recent folders are those of the account of the link. A linked gateway without these routes shows an error in the picker, and you can create the project without a folder.
 
+The [lead model](api.md#lead-model-of-a-project) of a project works the same way: `GET /api/projects/models` and `PATCH /api/projects/:id` pass under the gateway prefix. The linked gateway gives its own models and does all checks. An older linked gateway refuses a create that has `leadModel`, so send the field only when the person set it.
+
 ## Open loops of a linked gateway
 
 The [Open loops page](web-ui.md#open-loops) shows the items of each linked gateway. You can reply to an item,

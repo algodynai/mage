@@ -52,6 +52,25 @@ export const SuggestionsDocumentSchema = z.array(SuggestionSchema);
 export const ModelSourceSchema = z.enum(["owned", "pi", "codex", "claude-code", "opencode", "environment", "cli"]);
 export type ModelSource = z.infer<typeof ModelSourceSchema>;
 
+/** One model choice, as agent settings save it. For a CLI, `provider` and `runtime` are both the runtime ID. */
+export const ModelChoiceSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  source: ModelSourceSchema.optional(),
+  runtime: z.string().min(1).optional(),
+}).strict();
+export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
+
+/** The Lead setting of a project. A missing part follows the Lead agent. */
+export const LeadModelSchema = z.object({
+  model: ModelChoiceSchema.optional(),
+  thinking: ThinkLevelSchema.optional(),
+}).strict();
+export type LeadModel = z.infer<typeof LeadModelSchema>;
+
+/** What the Lead agent of a project uses now. */
+export type LeadDefault = { model: ModelChoice; thinking: ThinkLevel | null };
+
 export const AgentModelConfigSchema = z.object({
   provider: z.string().optional(), // For display; inferred from sdk if omitted
   model: z.string(),
@@ -1890,6 +1909,10 @@ export interface ActiveWorkItem {
 
 /** What a private thread of an extension may see. */
 export type PrivateThreadScope = {
+  /** The thread runs its turns on this model in place of the model of the agent. */
+  model?: ModelChoice;
+  /** The thread runs its turns with this thinking level in place of the one of the agent. */
+  thinking?: ThinkLevel;
   /**
    * For an agent with a sandbox: the thread gets its own conversation files and no workspace, only this
    * folder, if there is one. The host ignores it for an agent without a sandbox.
@@ -2072,6 +2095,17 @@ export interface ExtensionContext {
    * `start`. Bound to the `projects` extension only.
    */
   ensureProjectLead?(input?: { agentId?: string }): Promise<string>;
+  /**
+   * The models that a person can give a project of this lead agent, and the setting of the agent. With `choice`,
+   * it reads the CLI of the model fresh. It throws a sentence for the person when the model is not in the list, or when
+   * the runtime check refuses the agent with this setting.
+   * Bound to the `projects` extension only.
+   */
+  projectLeadModels?(input: { agentId: string; userId: string; choice?: LeadModel }): Promise<{
+    models: ModelChoice[];
+    runtimeIcons?: Record<string, string>;
+    leadDefault: LeadDefault;
+  }>;
   audit?: { record(entry: SettingsAuditEntry): void };
   credentialConnect?: import("./credential-connect.js").CredentialConnectHost;
   // Host-owned encrypted credentials, available to external extensions.
@@ -3436,7 +3470,7 @@ export type FeedWindow = {
   roomRuns?: RoomRunStatus[];
   roomQueued?: { agentId: string; messageId: string }[];
   threadExtensionOff?: { id: string; name?: string };
-  project?: { title: string; archived: boolean };
+  project?: { id: string; title: string; archived: boolean; leadModel?: LeadModel; leadDefault?: LeadDefault };
 };
 
 type FeedFrame = Pick<FeedWindow, "hasBefore" | "live" | "roomRuns" | "roomQueued" | "threadExtensionOff"> & { seq: number; revokedCloseKeys?: string[] };

@@ -333,3 +333,40 @@ it("keeps a fallback provider error from being retried when the 400 body says ov
 
   expect(result).toMatchObject({ stopReason: "error", errorMessage: "The fallback provider reached capacity." });
 });
+
+it("uses the credential source of a project for the model that its agent has too", async () => {
+  await writeOwnedCodexSignIn();
+  vi.stubGlobal("fetch", vi.fn(async () => codexReply()));
+  // The agent reads the Codex CLI login, which this computer does not have.
+  await codexAgent("codex");
+  const { getAgent } = await import("../config/index.js");
+  const { createDurableModels } = await import("./models.js");
+  const primary = { provider: "openai-codex", modelId, source: "owned" as const };
+  const models = await createDurableModels(getAgent("test")!, async () => ({
+    primary: { ...primary, lead: { model: { provider: "openai-codex", model: modelId, source: "owned" } } }, fallback: false,
+  }));
+  const reply = await models.completeSimple(models.getModel("openai-codex", modelId)!, { messages: [] });
+  expect(reply.content).toMatchObject([{ type: "text", text: "Owned reply" }]);
+});
+
+it.each([
+  { turn: null, agentSdk: "openai-codex", text: "Owned reply" },
+  { turn: "openai-codex", agentSdk: undefined, text: undefined },
+])("sends a conversation of a runtime and a provider with one ID to its own side ($turn)", async ({ turn, agentSdk, text }) => {
+  await writeOwnedCodexSignIn();
+  vi.stubGlobal("fetch", vi.fn(async () => codexReply()));
+  await codexAgent("owned");
+  if (agentSdk) await fs.appendFile(path.join(home, "agents/test/agent.yaml"), `\nsdk: ${agentSdk}`);
+  const { getAgent, reloadConfig } = await import("../config/index.js");
+  reloadConfig();
+  const { createDurableModels } = await import("./models.js");
+  const dispatched = vi.fn();
+  const models = await createDurableModels(getAgent("test")!, async () => undefined, Object.assign(async () => {
+    dispatched();
+    throw new Error("The CLI side has no conversation here.");
+  }, { turnOf: async () => ({ runtime: turn, modelId }) }));
+  const reply = await models.completeSimple(models.getModel("openai-codex", modelId)!, { messages: [] });
+  expect(dispatched).toHaveBeenCalledTimes(turn ? 1 : 0);
+  if (text) expect(reply.content).toMatchObject([{ type: "text", text }]);
+  else expect(reply.stopReason).toBe("error");
+});

@@ -3,7 +3,7 @@ import {
   AgentDoc, AssistantEntry, configure, defineDoc, LiveDoc,
   type Conversation, type ConversationId, type Harness, type ModelRef, type SettledSubmissionRecord, type SubmissionId, type Tx,
 } from "@earendil-works/pi-durable";
-import { classifyRunFailure, getProviderErrorCategory, isFallbackEligibleError, isReplayableFailedTurn, isSafetyRefusal, type AgentConfig, type ModelSource } from "@mage/shared";
+import { classifyRunFailure, getProviderErrorCategory, isFallbackEligibleError, isReplayableFailedTurn, isSafetyRefusal, type AgentConfig, type LeadModel, type ModelSource } from "@mage/shared";
 import { logWarn } from "../logging.js";
 import { InputEntry, ThreadMap } from "./state.js";
 
@@ -18,7 +18,12 @@ type Attempt = {
   logged?: boolean;
 };
 
-type ModelSelection = ModelRef & { source?: ModelSource; mode?: NonNullable<AgentConfig["auth"]>["mode"] };
+type ModelSelection = ModelRef & {
+  source?: ModelSource;
+  mode?: NonNullable<AgentConfig["auth"]>["mode"];
+  /** In a thread of an extension with its own Lead setting: the setting of this turn. */
+  lead?: LeadModel;
+};
 // Durable stores persist these identifiers across upgrades.
 const FallbackDoc = defineDoc<{ model?: ModelRef; primary?: ModelSelection; attempts: Record<string, Attempt>; cancelled?: boolean }>({
   kind: "yoplai.fallback",

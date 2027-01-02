@@ -368,6 +368,12 @@ A closed or deleted thread sends `submitExtensionInput` to Main. With `mainFallb
 
 `fromTrigger` marks an input that a trigger sends: `{ kind: "schedule" | "webhook", about? }`. Give the label of the trigger as `label`. The feed item has `trigger`, and the chat shows one line, `<label> woke this project`, in place of a bubble. `about` is a short plain text for that line. The model reads the same text as without the mark.
 
+### Model and thinking level of a thread
+
+`getPrivateThreadScope` can also return `model` (`{ provider, model, source?, runtime? }`) and `thinking`. The turns of that thread then run as the agent with this model, runtime and thinking level. Sandbox, tools, skills, prompt and permissions stay those of the agent. The Durable host reads both when it configures a turn, and the turn keeps them until it ends. A CLI model drops `fallback_model`.
+
+The `projects` extension gets the models that a person can give an agent, and the check of one, from `ctx.projectLeadModels({ agentId, userId, choice? })`. It is bound to `projects` only.
+
 ### Know the thread of a run
 
 For the tool calls of the `projects` extension, the Durable host sets `context.run.turn`: `key` is the same for each call of one turn, and in a room `room: { userId, startMessage }` names the local member who wrote the message that started the turn, and the full key of that message. `room` is absent for a message of an agent or a channel author, and in a room of a linked gateway.

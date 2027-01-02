@@ -5,7 +5,8 @@ import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-wor
 import { AgentDoc, defineExtension, hook, NestedCallDoc, ToolTask, type ConversationId, type HookApi, type Registry, type TaskId, type ToolNamespace } from "@earendil-works/pi-durable";
 import { renderToolSignature } from "@earendil-works/pi-codemode";
 import { createToolDeferralCatalog } from "@mage/shared/tool-deferral";
-import { DURABLE_MAIN_SESSION_ID, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionRunInfo, type McpAppViewReference, type PrivateThreadScope } from "@mage/shared";
+import { DURABLE_MAIN_SESSION_ID, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionRunInfo, type LeadModel, type McpAppViewReference, type PrivateThreadScope } from "@mage/shared";
+import { leadAgent } from "../agent-management/lead-models.js";
 import { isSafeChatProjectId } from "../chat-projects/store.js";
 import { getAgent, loadConfig } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
@@ -126,14 +127,17 @@ export function createDurableTools(
   openLoopsReader?: (id: ConversationId) => Promise<{ userId: string; roomId?: string } | undefined>,
   /** Whether a room conversation can also read the direct chat and private threads of the room owner. */
   ownerHistory?: (id: ConversationId) => boolean,
-  /** The scope of a private thread of an extension. Throws `DurableAccessDenied` when the extension refuses it. */
-  checkThreadScope?: (id: ConversationId) => Promise<PrivateThreadScope | undefined>,
+  /**
+   * The scope of a private thread of an extension. Throws `DurableAccessDenied` when the extension refuses it. While a
+   * turn runs, its model and thinking level are those of the turn. With `next`, they are those of the next turn.
+   */
+  checkThreadScope?: (id: ConversationId, next?: boolean) => Promise<PrivateThreadScope | undefined>,
   toolTurn?: (id: ConversationId) => Promise<ExtensionRunInfo["turn"]>,
 ) {
   /** The user's Main and private threads. A room-bound channel thread is personal too, but has a membership. */
   const mayCloseThreads = (id: ConversationId) => isPersonal(id) && roomMembership(id) === undefined;
 
-  async function authority(id: ConversationId) {
+  async function authority(id: ConversationId, next = false) {
     const owner = ownerOf(id);
     const session = sessionRef(id);
     const agent = getAgent(agentId);
@@ -144,7 +148,7 @@ export function createDurableTools(
       : !team || !durableAgentEligible(agent))) {
       throw new DurableAccessDenied();
     }
-    const scope = await checkThreadScope?.(id);
+    const scope = await checkThreadScope?.(id, next);
     const config = loadConfig();
     const sessionId = sessionRef(id);
     const background = isBackground(id);
@@ -170,11 +174,18 @@ export function createDurableTools(
       ? { rooms, userId: owner } : undefined;
     // A thread can be deleted during the waits above. Without its mapping, its conversation reads as Main.
     if (ownerOf(id) !== owner || sessionRef(id) !== session) throw new DurableAccessDenied();
-    return { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms, project };
+    // A thread of an extension can have its own model. All that follows takes the agent from here.
+    const lead: LeadModel | undefined = scope && {
+      ...(scope.model && { model: scope.model }), ...(scope.thinking && { thinking: scope.thinking }),
+    };
+    return {
+      agent: lead ? leadAgent(agent, lead.model, lead.thinking) : agent,
+      config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms, project, lead,
+    };
   }
 
-  async function describe(id: ConversationId) {
-    const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms } = await authority(id);
+  async function describe(id: ConversationId, next = false) {
+    const { agent, config, principal, legacyHistoryEnabled, roomProject, room, shared, userRooms } = await authority(id, next);
     const descriptors = await getExtensionAgentTools(agent, config, runtime, principal.userId, { ...principal, env: durableExtensionEnv(agent, config) });
     const names = new Set(["read", "write", "edit", "bash", "tool_search", "codemode", "topics_get", "topics_update", "memory_keeper_run", "plan_get", "plan_update", TURN_PLAN]);
     // Not in a room, and not for an agent with nobody to ask and no run of its own.
@@ -414,9 +425,9 @@ export function createDurableTools(
     };
   }
 
-  async function extensions(id: ConversationId) {
-    const { agent } = await authority(id);
-    const descriptors = await describe(id);
+  async function extensions(id: ConversationId, next = false) {
+    const { agent } = await authority(id, next);
+    const descriptors = await describe(id, next);
     const catalog = createToolDeferralCatalog(descriptors.filter(({ kind }) => kind !== "room"), agent.toolDeferral, { codemode: agent.codemode });
     const groups = new Map<string, { namespace: ToolNamespace; tools: Registered[] }>();
     for (const tool of descriptors) {

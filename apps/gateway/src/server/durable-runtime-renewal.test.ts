@@ -176,7 +176,7 @@ it("renews main and a personal thread on their own size", async () => {
   }
 }, 40_000);
 
-it("seeds a new CLI after Pi turns, but not when the same CLI resumes after Pi", async () => {
+it("seeds a new CLI after Pi turns, also when the same CLI comes back after Pi", async () => {
   const { seen, run } = recorder(() => "Runtime answered.");
   const gateway = await startDurableTestGateway({
     fixtureExtensions: [runtimeFixture(run, { id: "openai" })],
@@ -194,7 +194,9 @@ it("seeds a new CLI after Pi turns, but not when the same CLI resumes after Pi",
     expect(seen[0].message).toContain("Input 0");
     expect(seen[0].message).toContain("Pi answered first.");
     expect(seen[0].message.endsWith(SENDER + "Input 1")).toBe(true);
-    expect(seen[1].message).toBe(SENDER + "Input 3");
+    expect(seen[1].native).toBeUndefined();
+    expect(seen[1].message).toContain("Pi answered again.");
+    expect(seen[1].message.endsWith(SENDER + "Input 3")).toBe(true);
       } finally {
     await gateway.close();
   }

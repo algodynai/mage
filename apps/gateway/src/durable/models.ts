@@ -6,6 +6,7 @@ import { CONFIG_DIR, getAgent, loadConfig } from "../config/index.js";
 import { resolveGatewayModelCredentials, safeProviderError } from "../desktop/model-auth.js";
 import { isProviderBadRequest, reportedProviderStatus } from "../provider-bad-request.js";
 import { fallbackFailureMessage, type getModelPolicy } from "./fallback.js";
+import { getExtensionRuntime } from "../extensions/registry.js";
 import { durableExtensionEnv } from "./env.js";
 import { fitTranscriptImages } from "./image-fit.js";
 import { runtimeModel, streamRuntime, type RuntimeConversation } from "./runtime.js";
@@ -83,21 +84,27 @@ export function withDurableRequestPolicy(
     runtime?: { agentId: string; conversation: RuntimeConversation };
   } = {},
 ): Models {
-  const selectedRuntimeModel = () => {
+  const agentRuntimeModel = () => {
     const agent = runtime && getAgent(runtime.agentId);
-    return agent && !isPiSdk(agent.sdk) ? runtimeModel(agent, agent.sdk) : undefined;
+    return agent && !isPiSdk(agent.sdk) ? runtimeModel(agent.sdk, agent.model.model) : undefined;
   };
   const getModel = models.getModel.bind(models);
   const getModels = models.getModels.bind(models);
+  // The lookup has no conversation. A gateway model wins, because its window controls compaction:
+  // the stream call then decides for its conversation.
   models.getModel = (provider, id) => {
-    const current = selectedRuntimeModel();
-    return current?.provider === provider && current.id === id ? current : getModel(provider, id);
+    const known = getModel(provider, id);
+    if (known || !runtime) return known;
+    const current = agentRuntimeModel();
+    return (current?.provider === provider && current.id === id) || getExtensionRuntime().getAgentRuntimes().has(provider)
+      ? runtimeModel(provider, id) : undefined;
   };
   models.getModels = (provider) => {
-    const current = selectedRuntimeModel();
+    const current = agentRuntimeModel();
     const available = getModels(provider);
-    return current && (provider === undefined || provider === current.provider)
-      ? [current, ...available.filter((model) => model.provider !== current.provider || model.id !== current.id)]
+    return current && (provider === undefined || provider === current.provider) &&
+      !available.some((model) => model.provider === current.provider && model.id === current.id)
+      ? [current, ...available]
       : available;
   };
   const streamSimple = models.streamSimple.bind(models);
@@ -125,9 +132,10 @@ export function withDurableRequestPolicy(
       return safeModelEvents(streamSimple(model, transcript, responseOptions), fallback, mapError());
     }
     const primary = policy?.primary;
-    const livePrimary = agent.model.provider === primary?.provider && agent.model.model === primary?.modelId;
-    const mode = livePrimary || !primary ? agent.auth?.mode : primary.mode;
-    const source = fallback ? undefined : livePrimary || !primary ? agent.model.source : primary.source;
+    // A model of a project keeps its own credential, also when the agent has the same model.
+    const live = !primary || (!primary.lead?.model && agent.model.provider === primary.provider && agent.model.model === primary.modelId);
+    const mode = live ? agent.auth?.mode : primary.mode;
+    const source = fallback ? undefined : live ? agent.model.source : primary.source;
     const env = durableExtensionEnv(agent, loadConfig());
     const auth = await resolveGatewayModelCredentials({
       provider: model.provider, model: model.id,
@@ -162,11 +170,16 @@ export function withDurableRequestPolicy(
     }
     return safeModelEvents(events, fallback, mapError(), auth.apiKey);
   }, undefined, options?.signal);
-  models.streamSimple = (model, transcript, options) => {
-    const current = selectedRuntimeModel();
-    return runtime && current
+  models.streamSimple = runtime ? (model, transcript, options) => lazyStream(model, async () => {
+    // Each conversation has its own answer. A call with no stored turn follows the agent.
+    const turn = await runtime.conversation.turnOf?.(options?.sessionId);
+    const agent = getAgent(runtime.agentId);
+    const current = turn
+      ? turn.runtime ? runtimeModel(turn.runtime, turn.modelId) : undefined
+      : agentRuntimeModel();
+    return current && agent
       ? streamRuntime(current, normalizeContext(transcript), options, runtime.conversation)
       : streamWithPolicy(model, transcript, options);
-  };
+  }) : streamWithPolicy;
   return models;
 }

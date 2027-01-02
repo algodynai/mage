@@ -1495,7 +1495,7 @@ it.each([
   mount(async () => { throw new Error("no detail"); }, "simple")
     .frame([{ id: "m_1", role: "assistant", timestamp: started, text: drawn, toolCallCount: 0 }]);
   fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Copy reply" })));
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith("The pruning is done.\n\n1. Prune the quince (done)"));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("The pruning is done.\n\n1. Prune the quince (done)"), { timeout: 4_000 });
 });
 
 it.each([

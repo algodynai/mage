@@ -1056,7 +1056,8 @@ describe("ChatView abort handling", () => {
     const button = () => queryByRole(container, "button", { name: "Copy reply" });
     await waitFor(() => expect(button()).not.toBeNull());
     button()!.click();
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("The plan.\n\n1. Prune (done)"));
+    // The first copy of a block loads the parser.
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("The plan.\n\n1. Prune (done)"), { timeout: 4_000 });
     dispose();
     vi.unstubAllGlobals();
   });

@@ -836,9 +836,9 @@ The Open loops page does not show `quiet` items. The API and `open_loops_list` g
 A `waiting` question or posted item has `page: true` when its text has a page: a top-level `openui-lang` block
 that the chat can draw, with a `Button` that can answer, at the start values. A button that is off until the person
 fills an `Input` or picks an option counts. The text is `context` for a posted item, and the reply of the exchange
-for a question from a chat. Other items do not have the field. Only an item of Main, of a private thread that is not
-hidden, or without a chat can have it: a room, a room thread, a project thread and a memory loop cannot. A question
-from a chat also needs `reply.message` in its exchange, so a question that was stored before this field has no `page`.
+for a question from a chat or a room. Other items do not have the field. An item of Main, of a private thread that is
+not hidden, of a room, of a room thread or without a chat can have it: a project thread and a memory loop cannot. A
+question from a chat or a room also needs `reply.message` in its exchange, so a question that was stored before this field has no `page`.
 
 A thread is also not `quiet` while its newest message is not newer than its handled
 time (`PUT /api/me/open-loops/handled`). A new message brings it back.
@@ -1066,8 +1066,8 @@ Native subagents do not get them.
   posts and also asks in the reply of that run shows once.
 - A handled posted item stays 30 days. A new post under its key opens it again and removes the record of a
   close. A question that an agent withdrew stays 7 days.
-- The exchange of a posted item is `{ reply: { text, at } }`: the context, then the
-  suggested answer.
+- The exchange of a posted item is `{ reply: { text, at }, place }`: the context, then the
+  suggested answer. `place` is `{ kind, room?, thread? }` with the raw IDs of where the item is now.
 - `context` takes 16,000 characters. A longer one is refused: the error names the field and the limit, and nothing
   is saved. The alert of a job is not refused. Above the limit it arrives as plain text. A plain text that is still longer is cut with `[truncated]`.
 - `PUT /api/me/open-loops/handled` with `handled: true` also takes `thread`: a private
@@ -1075,11 +1075,13 @@ Native subagents do not get them.
 
 `GET /api/me/open-loops/exchange?id=<id>` takes the ID of a `reply`, `thread` or
 `question` item. A question gives the stored exchange of the reply that asked it last.
-The route returns `{ request?: { author, self, text, at }, reply?: { text, at, message? }, mark? }`.
-`text` is the full Markdown. For a room, a room thread, a hidden thread of a project and a memory loop, each drawn
-block is replaced by its plain text. `reply.message` is the ID of the reply in the chat feed (`m_…`), only for a
-private chat. A posted item does not have it. To answer the page of that reply, send
-`answer: { to: { message }, values }` to `POST /api/agents/:id/messages`. With an unread reply, `reply` is the newest agent
+The route returns `{ request?: { author, self, text, at }, reply?: { text, at, message?, answered? }, mark?, place? }`.
+`text` is the full Markdown. For a hidden thread of a project and a memory loop, each drawn block is replaced by its
+plain text, and so is each block of the `request` of a room. `reply.message` is the ID of the reply in the chat or
+room feed. A posted item does not have it. To answer the page of that reply, send
+`answer: { to: { message }, values }` to `POST /api/agents/:id/messages`, or to the message route of the room or room
+thread. `reply.answered` is the saved answer (`by`, `at`, `values`) of a reply item of a room. `place` is only on a
+posted item. With an unread reply, `reply` is the newest agent
 message. Else, a request with no answer comes back alone. `mark` is the read mark of
 the reply: its finish time for Main and private threads, its sequence for rooms and
 room threads. An unknown ID and a forbidden ID both give 404.
@@ -1098,6 +1100,8 @@ ID and a forbidden ID both give 404. After a change, the caller gets an
   exchange has this reply as `message`, also a posted item that the question check joined with the reply. The
   reply is handled too, so a check that ends later asks nothing. A retry changes nothing more. A typed message, a
   refused answer and a 409 handle nothing. An answer in a thread that started from Main leaves the item of Main.
+- An accepted send with `answer` in a room or room thread handles the questions of that reply for each person who has
+  one, also a posted item that the question check joined with the reply. A check that ends later stores no question.
 - A handled question is not listed and does not count as waiting. The reply that asked
   it last is handled too. The same question in a later reply is a new item with a new
   ID. The gateway removes a handled question one day later, at the next write; until

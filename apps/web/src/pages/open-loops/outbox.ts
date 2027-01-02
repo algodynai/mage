@@ -44,7 +44,7 @@ type Page = {
   sent: (item: OpenLoop) => void;
   failed: (id: string, agent: OpenLoop["agent"], why: string) => void;
   /** The page of a reply has an answer already: the press sent no message. */
-  answered: (id: string) => void;
+  answered: (item: OpenLoop) => void;
 };
 
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, Draft>>(new Map());
@@ -173,7 +173,7 @@ async function deliver(draft: Draft, { text, files, agent, to, shown, values }: 
   if (handled) await setOpenLoopHandled(item, true, started, reply).catch(() => {});
   forgetChoices(item.id);
   batch(() => {
-    if (answered) page?.answered(item.id);
+    if (answered) page?.answered(item);
     page?.sent(item);
     drop([item.id]);
   });

@@ -876,6 +876,7 @@ it("lists what a job script posts, updates it by its key, and closes it with Und
     expect((await list(gateway)).questionCheck).toBe(false);
     expect(await read(gateway, first!.id)).toEqual({
       reply: { text: "Two gates are built.\n\n**Suggested answer:** The north one.", at: first!.at },
+      place: { kind: "none" },
     });
 
     expect((await post({ ...gate, question: "Which gate opens today?" })).body).toMatchObject({ status: "updated" });
@@ -1736,7 +1737,13 @@ it("takes a context of 16,000 characters from the tool and a script, and refuses
   }
 }, 60_000);
 
-it("gives a room and a project question as plain text with no page, and the project chat still takes an answer", async () => {
+const roomFeed = async (gateway: Gateway, path: string, user: User = "local") =>
+  (await call(gateway, user, path + "/feed")).items as { id: string; role: string; text: string; answered?: { by: { name: string } } }[];
+/** The ID of the last message of the agent in a room or room thread with this text. */
+const roomMessage = async (gateway: Gateway, path: string, text: string, user: User = "local") =>
+  (await roomFeed(gateway, path, user)).filter((item) => item.role === "assistant" && item.text === text).at(-1)!.id;
+
+it("says that a room question has a page, and gives a project question as plain text", async () => {
   let context!: ExtensionContext;
   const gateway = await posting({
     fixtureExtensions: async () => [...await openLoops(), fixtureThreadOwner],
@@ -1746,35 +1753,175 @@ it("gives a room and a project question as plain text with no page, and the proj
     await stubCheck(asksGate);
     await list(gateway);
     const room = await createRoom(gateway);
-    await turn(gateway, room.path, "@pilot Look at the gates.", page);
-    await waitingOne(gateway);
     const side = room.path + "/threads/" + (await call(gateway, "local", room.path + "/threads", "POST", {})).id;
-    await turn(gateway, side, "@pilot Look at the side gates.", page.replace("Which gate should open?", "Which side gate?"));
-    gateway.script({ tool: "open_loops_post", args: { key: "room-post", question: "Posted in a room?", context: page } }, "Posted.");
-    await say(gateway, room.path, "@pilot Post the gate question.");
-    await lastText(gateway, room.path, "Posted.");
+    const sidePage = page.replace("Which gate should open?", "Which side gate?");
+    await turn(gateway, room.path, "@pilot Look at the gates.\n\n" + button, page);
+    await waitingOne(gateway);
+    await turn(gateway, side, "@pilot Look at the side gates.", sidePage);
     const hidden = await context.createPrivateThread!("pilot", "local", { title: "Orchard", hiddenFromSidebar: true });
     await context.postThreadQuestion!("pilot", "local", hidden, { key: "plan", question: "Project gate?", context: page });
     await ask(gateway, "Show the plan.", page, hidden);
 
-    const found = await waiting(gateway) as (Loop & { page?: true })[];
-    expect(found.map(({ place }) => place.kind).sort()).toEqual(["room", "room", "room-thread", "thread"]);
-    for (const item of found) {
-      expect(item).not.toHaveProperty("page");
-      const body = JSON.stringify(await read(gateway, item.id));
-      expect(body).toContain("[Open the north gate]");
-      expect(body).not.toContain("openui-lang");
-    }
-    // The exchange of the room and of the project thread, by the ID of their reply item.
-    await turn(gateway, room.path, "@pilot Show it once more.", page.replace("Which gate should open?", "That is all."));
-    for (const where of [["r", room.id, null], ["a", "pilot", hidden]]) {
-      const body = JSON.stringify(await read(gateway, Buffer.from(JSON.stringify(where)).toString("base64url")));
-      expect(body).toContain("[Open the north gate]");
-      expect(body).not.toContain("openui-lang");
-    }
+    const found = await vi.waitFor(async () => {
+      const items = await waiting(gateway) as (Loop & { page?: true })[];
+      expect(items).toHaveLength(3);
+      return items;
+    });
+    const inRoom = found.find(({ place }) => place.kind === "room")!;
+    const inSide = found.find(({ place }) => place.kind === "room-thread")!;
+    const project = found.find(({ place }) => place.kind === "thread")!;
+    expect(inRoom).toMatchObject({ page: true });
+    expect(inSide).toMatchObject({ page: true });
+    expect(await read(gateway, inRoom.id)).toMatchObject({ reply: { text: page, message: await roomMessage(gateway, room.path, page) } });
+    expect(await read(gateway, inSide.id)).toMatchObject({ reply: { text: sidePage, message: await roomMessage(gateway, side, sidePage) } });
+    // A request of a room can be a message of another agent: the page draws no request.
+    expect((await read(gateway, inRoom.id)).request.text).toBe("@pilot Look at the gates.\n\n[Yes]");
 
+    expect(project).not.toHaveProperty("page");
+    for (const id of [project.id, Buffer.from(JSON.stringify(["a", "pilot", hidden])).toString("base64url")]) {
+      const body = JSON.stringify(await read(gateway, id));
+      expect(body).toContain("[Open the north gate]");
+      expect(body).not.toContain("openui-lang");
+    }
     expect((await answer(gateway, await replyId(gateway, hidden), "project", hidden)).status).toBe(202);
     await gateway.waitForIdle("local");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+const roomAnswer = (gateway: Gateway, path: string, message: string, clientSendId: string, user: User = "local") =>
+  gateway.request(user, path + "/messages", json("POST", { clientSendId, message: "Open the north gate", answer: { to: { message }, values: {} } }));
+const loopOf = (...where: (string | null)[]) => Buffer.from(JSON.stringify(where)).toString("base64url");
+
+it("names the message of a room reply item, and who answered its page", async () => {
+  const gateway = await posting({ multiUser: true });
+  try {
+    await stubCheck(() => ({}));
+    await list(gateway, "alice");
+    const room = await createRoom(gateway, "alice");
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    // The first list of bob starts his read mark: the reply after it is new to him.
+    await list(gateway, "bob");
+    await turn(gateway, room.path, "@pilot Look at the gates.", page, "alice");
+    const message = await roomMessage(gateway, room.path, page, "alice");
+    const item = loopOf("r", room.id, null);
+    expect(await read(gateway, item, "bob")).toMatchObject({ reply: { text: page, message } });
+    expect((await read(gateway, item, "bob")).reply).not.toHaveProperty("answered");
+
+    // The agent does not reply yet, so the page stays the newest reply of the room.
+    let release!: (reply: string) => void;
+    const held = new Promise<string>((resolve) => { release = resolve; });
+    gateway.script(() => held);
+    try {
+      expect((await roomAnswer(gateway, room.path, message, "north", "alice")).ok).toBe(true);
+      expect((await read(gateway, item, "bob")).reply).toMatchObject({ message, answered: { by: { name: "alice" }, values: {} } });
+    } finally {
+      release("Opened.");
+    }
+    await lastText(gateway, room.path, "Opened.", "alice");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("takes a room question out for each person who has it when one of them answers its page", async () => {
+  const gateway = await posting({ multiUser: true });
+  try {
+    await stubCheck(asksGate);
+    await list(gateway, "alice");
+    const room = await createRoom(gateway, "alice");
+    await call(gateway, "alice", room.path + "/members", "POST", { userId: gateway.accountId("bob"), mode: "write" });
+    await say(gateway, room.path, "I watch.", "bob");
+    await turn(gateway, room.path, "@pilot Look at the gates.", "Bob, see the plan.", "alice");
+    await turn(gateway, room.path, "@pilot Show the gates.", page.replace("Which gate should open?", "Bob and Alice, which gate?"), "alice");
+    const [item] = await vi.waitFor(async () => {
+      expect(await waiting(gateway, "alice")).toHaveLength(1);
+      expect(await waiting(gateway, "bob")).toHaveLength(1);
+      return waiting(gateway, "bob");
+    });
+    const { reply } = await read(gateway, item!.id, "bob");
+
+    gateway.script("Opened.");
+    expect((await roomAnswer(gateway, room.path, reply.message, "north", "alice")).ok).toBe(true);
+    await vi.waitFor(async () => {
+      expect(await waiting(gateway, "alice")).toEqual([]);
+      expect(await waiting(gateway, "bob")).toEqual([]);
+    });
+    await lastText(gateway, room.path, "Opened.", "alice");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("asks nothing when the check of a room reply ends after its page was answered", async () => {
+  const gateway = await posting();
+  try {
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => { finish = resolve; });
+    const check = await stubCheck(async (input) => {
+      if (input.agentReply.startsWith("Two gates")) await slow;
+      return asksGate(input);
+    });
+    await list(gateway);
+    const room = await createRoom(gateway);
+    await turn(gateway, room.path, "@pilot Look at the gates.", page);
+    await vi.waitFor(() => expect(check.inputs).toHaveLength(1));
+    const message = await roomMessage(gateway, room.path, page);
+    gateway.script("Opened.");
+    expect((await roomAnswer(gateway, room.path, message, "north")).ok).toBe(true);
+    await lastText(gateway, room.path, "Opened.");
+    finish();
+    // The check of the next reply runs after the slow one.
+    await check.checked("Opened.");
+    expect(await waiting(gateway)).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("gives the place of a posted item with its exchange, and no place for a question of the check", async () => {
+  const gateway = await posting();
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    const room = await createRoom(gateway);
+    const threadId = (await call(gateway, "local", room.path + "/threads", "POST", {})).id as string;
+    gateway.script({ tool: "open_loops_post", args: { key: "room-post", question: "Posted in a room?", context: page } }, "Posted.");
+    await say(gateway, room.path + "/threads/" + threadId, "@pilot Post the gate question.");
+    await lastText(gateway, room.path + "/threads/" + threadId, "Posted.");
+    const posted = await waitingOne(gateway);
+    expect(posted).toMatchObject({ page: true, key: "room-post" });
+    expect(await read(gateway, posted.id)).toMatchObject({
+      reply: { text: page }, place: { kind: "room-thread", room: room.id, thread: threadId },
+    });
+
+    await turn(gateway, room.path, "@pilot Look at the gates.", page);
+    const asked = await vi.waitFor(async () => (await waiting(gateway)).find(({ key }) => !key)!);
+    expect(await read(gateway, asked!.id)).not.toHaveProperty("place");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("takes a posted item that the check joined with a room reply out when a member answers that page", async () => {
+  const gateway = await posting();
+  try {
+    await stubCheck(asksGate);
+    await list(gateway);
+    const room = await createRoom(gateway);
+    gateway.script({ tool: "open_loops_post", args: { ...gate, context: "Posted words." } }, page);
+    await say(gateway, room.path, "@pilot Look at the gates.");
+    await lastText(gateway, room.path, page);
+    const item = await vi.waitFor(async () => {
+      const found = await waitingOne(gateway);
+      expect(found).toMatchObject({ key: "ORC-1", place: { kind: "room" } });
+      return found;
+    });
+    gateway.script("Opened.");
+    expect((await roomAnswer(gateway, room.path, await roomMessage(gateway, room.path, page), "north")).ok).toBe(true);
+    await vi.waitFor(async () => expect((await waiting(gateway)).map(({ id }) => id)).not.toContain(item.id));
+    await lastText(gateway, room.path, "Opened.");
   } finally {
     await gateway.close();
   }

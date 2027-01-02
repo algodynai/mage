@@ -1630,3 +1630,27 @@ describe("team digests pulled by an active user's keeper (ALG-944)", () => {
     }
   });
 });
+
+it("gives the line of a finished job with a block as readable text, in Main and in its prompt", async () => {
+  let ctx!: ExtensionContext;
+  const gateway = await startDurableTestGateway({ startChannels(context) { ctx = context; } });
+  try {
+    // Longer than the cut of the line: the block must turn into text before the cut.
+    const source = "```openui-lang\nroot = Stack([why, go])\nwhy = Text(\"" + "Pears are ripe. ".repeat(40) +
+      "\")\ngo = Button(\"Pick the pears\")\n```";
+    gateway.script("Which day do we pick?\n\n" + source, "Noted.");
+    await ctx.runJobTick!(tick);
+    const window: FeedWindow = await (await gateway.request("local", feed)).json();
+    const line = window.items.find((item) => item.role === "event")!;
+    expect(line).toMatchObject({ text: expect.stringMatching(/^Which day do we pick\? Pears are ripe\./) });
+    expect(JSON.stringify(line)).not.toMatch(/openui-lang|root =/);
+
+    expect((await gateway.send("local", "What did the job say?", { clientSendId: "ask-job" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    const prompt = JSON.stringify(gateway.requests.at(-1)!.messages);
+    expect(prompt).toContain("Orchard inventory completed: Which day do we pick? Pears are ripe.");
+    expect(prompt).not.toContain("root = Stack");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

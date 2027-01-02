@@ -30,6 +30,7 @@ const linkedLoops = async (desktop: Desktop) => (await call(desktop.request(rela
 const hubLoops = async (hub: Hub, user: "alice" | "bob" = "alice") =>
   (await call(hub.request(user, "/api/me/open-loops"))).items as Loop[];
 
+const openLoops = async () => (await import("../durable-mode/open-loops-extension.js")).openLoopsExtension;
 const post = (hub: Hub, body: object) => call(hub.request("alice", "/api/me/open-loops/posts", json("POST", body)));
 
 async function hubThread(hub: Hub, title: string) {
@@ -101,7 +102,7 @@ it("opens, handles and undoes a question, a quiet thread and a memory loop on th
     const items = await linkedLoops(desktop);
     expect(items.map(({ type, status }) => [type, status])).toEqual([["question", "waiting"], ["thread", "quiet"], ["loop", "quiet"]]);
     const [question, quiet, loop] = items as [Loop, Loop, Loop];
-    expect(await (await exchange(desktop, raw(question))).json()).toEqual({ reply: { text: "Two gates are built.", at: question.at } });
+    expect(await (await exchange(desktop, raw(question))).json()).toEqual({ reply: { text: "Two gates are built.", at: question.at }, place: { kind: "none" } });
     expect(await (await exchange(desktop, raw(quiet))).json()).toMatchObject({ request: { text: "Count the beds." }, reply: { text: "Three beds." } });
     expect(await (await exchange(desktop, raw(loop))).json()).toEqual({ reply: { text: "Paint is not here.", at: loop.at } });
     expect((await exchange(desktop, "nothing")).status).toBe(404);
@@ -553,6 +554,45 @@ it("knows the page of a linked question, and an answer through the relay takes i
       { message: "Open the north gate", clientSendId: "north", answer: { to: { message: reply.message }, values: {} } }));
     expect([sent.status, await sent.json()]).toMatchObject([202, { status: "accepted" }]);
     expect((await linkedLoops(desktop)).filter(({ status }) => status === "waiting")).toEqual([]);
+  } finally {
+    await desktop.close();
+    await hub.close();
+  }
+}, 60_000);
+
+it("does the same for the page of a linked room, and gives the place of a posted item there", async () => {
+  const { hub, desktop } = await linkedGateways({
+    hubConfig: { maintenance: { provider: "anthropic", model: "claude-sonnet-5-5" } }, hubExtensions: [await openLoops()],
+  });
+  const { MaintenanceCompletion } = await import("../maintenance/completion.js");
+  vi.spyOn(MaintenanceCompletion, "complete").mockImplementation(async ({ system, prompt }) =>
+    system.startsWith("You read the last turn of a chat") && (JSON.parse(prompt) as { agentReply: string }).agentReply.startsWith("Two gates")
+      ? JSON.stringify({ kind: "question", question: "Which gate should open?", repeats: null, due: null, answered: [] }) : null);
+  const page = "Two gates are built.\n\n```openui-lang\nroot = Button(\"Open the north gate\")\n```\n\nWhich gate should open?";
+  try {
+    await hubLoops(hub);
+    const orchard = await hubRoom(hub, "Orchard");
+    hub.script(page);
+    await call(hub.request("alice", orchard.path + "/messages", json("POST", { clientSendId: "gates", message: "@pilot Look at the gates." })));
+    await lastText(hub, orchard.path, page);
+    const item = await vi.waitFor(async () => {
+      const [found] = (await linkedLoops(desktop)).filter(({ status }) => status === "waiting");
+      expect(found).toMatchObject({ page: true, gateway: "ridge", place: { kind: "room" } });
+      return found!;
+    }, { timeout: 12_000 });
+    const { reply } = await (await exchange(desktop, raw(item))).json() as { reply: { message: string } };
+    expect(reply.message).toMatch(/^r_\d+$/);
+
+    await post(hub, { agent: "pilot", key: "shed", question: "Which shed?", context: page });
+    const posted = (await linkedLoops(desktop)).find(({ key }) => key === "shed")!;
+    expect(await (await exchange(desktop, raw(posted))).json()).toMatchObject({ place: { kind: "none" } });
+
+    hub.script("Opened.");
+    await call(desktop.request(relay + orchard.path + "/messages",
+      write("POST", { clientSendId: "north", message: "Open the north gate", answer: { to: { message: reply.message }, values: {} } })));
+    await vi.waitFor(async () => expect((await linkedLoops(desktop)).filter(({ status }) => status === "waiting").map(({ key }) => key))
+      .toEqual(["shed"]), { timeout: 12_000 });
+    await lastText(hub, orchard.path, "Opened.");
   } finally {
     await desktop.close();
     await hub.close();

@@ -6,7 +6,6 @@ import { markRoomRead } from "../../api/rooms";
 import { impersonationStatus, refetchImpersonationStatus } from "../../components/ImpersonationBanner";
 import { capabilities } from "../../lib/capabilities";
 import { markAgentReadAt } from "../../lib/agent-activity";
-import { renderMarkdownBlocks } from "../../lib/markdown";
 import { refreshRooms } from "../../lib/rooms";
 import { closeItem, closeWord, inClosedThreads, reopenItem, sameThread } from "./close";
 import { createGatewayReads } from "./gateway-reads";
@@ -14,7 +13,7 @@ import { linkLabel, roomOf } from "./linked";
 import { createPlaces } from "./places";
 import { createReadMarks } from "./read-marks";
 import { connect, createDraftFiles, drafts, drop, forgetChoices, keepFiles, patch, post, running, seen, setDrafts, threadKey, unsent, type Draft, type Open, type Section } from "./outbox";
-import { refuseStop, type Recipient } from "./reply";
+import { refuseStop, stale, type Recipient } from "./reply";
 
 /** The message after a close, an undo or a reopen. */
 export type Notice = { text: string; failed?: boolean; undo?: () => void; link?: { label: string; href: string } };
@@ -53,13 +52,6 @@ const reason = (error: unknown) => error instanceof Error ? error.message : "";
 const version = ({ text, place, source, href }: OpenLoop, { reply }: OpenLoopExchange) =>
   JSON.stringify([text, reply?.text, reply?.message, place.kind, place.room?.id, place.thread?.id,
     source?.url, source?.title, href]);
-
-/**
- * The gateway gives a room plain text only. A drawn block says that the item left the room after the last list read:
- * its page must not go to the room.
- */
-const stale = ({ place }: OpenLoop, { reply }: OpenLoopExchange) => !!place.room && !!reply?.text.includes("openui-lang")
-  && renderMarkdownBlocks(reply.text, { visualFences: true }).some((block) => block.visual);
 
 async function sendMark(item: OpenLoop, mark: number): Promise<boolean> {
   const { agent, place } = item;
@@ -361,9 +353,9 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
 
   onMount(() => {
     onCleanup(connect({
-      answered: (id) => {
-        alreadyPages.add(id);
-        show({ text: alreadyAnswered });
+      answered: (item) => {
+        alreadyPages.add(item.id);
+        show({ text: alreadyAnswered(item) });
       },
       sent: (item) => {
         // A list read that runs already can still have the item.
@@ -701,7 +693,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
 
   /** The items whose press found an answer on the gateway. */
   const alreadyPages = new Set<string>();
-  const alreadyAnswered = "Already answered in the chat";
+  const alreadyAnswered = ({ place }: OpenLoop) => "Already answered in the " + (place.room ? "room" : "chat");
 
   /**
    * Sends the draft of an item. The row leaves without a wait for the gateway. Undefined when nothing leaves.
@@ -745,7 +737,7 @@ export function createOpenLoops({ full, restored, answered, unlinked }: {
     // A redirect goes to another chat than that of the item.
     const link = item.page && !to && item.place.kind !== "none"
       ? { label: linkLabel(item.place), href: item.href } : undefined;
-    return () => leave(alreadyPages.has(item.id) ? { text: alreadyAnswered, left: [item] }
+    return () => leave(alreadyPages.has(item.id) ? { text: alreadyAnswered(item), left: [item] }
       : { text: `Sent to ${agent.name}`, left: [item], link }, item, section);
   };
 

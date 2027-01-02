@@ -142,8 +142,9 @@ function projectedLog({ log, mentions, key }: typeof ROOM_SCOPE | typeof THREAD_
 }
 
 export type RoomEvent =
-  | { type: "appended"; roomId: string; row: RoomMessage }
-  | { type: "threadAppended"; roomId: string; threadId: string; row: RoomMessage }
+  /** `answers`: the message whose page this one answers. */
+  | { type: "appended"; roomId: string; row: RoomMessage; answers?: string }
+  | { type: "threadAppended"; roomId: string; threadId: string; row: RoomMessage; answers?: string }
   | { type: "accessChanged"; roomId: string; userId?: string }
   /** The read mark of a thread moved for one person. */
   | { type: "threadRead"; roomId: string; userId: string }
@@ -1352,8 +1353,9 @@ export class RoomStore {
       this.agentMentioned?.(result.row, threadId);
     }
     if (!result.duplicate) {
-      this.emit(threadId === undefined ? { type: "appended", roomId, row: result.row }
-        : { type: "threadAppended", roomId, threadId, row: result.row });
+      const answers = metadata.kind === "user" ? metadata.answer?.to : undefined;
+      this.emit(threadId === undefined ? { type: "appended", roomId, row: result.row, ...(answers && { answers }) }
+        : { type: "threadAppended", roomId, threadId, row: result.row, ...(answers && { answers }) });
     }
     if (mentionChanges) this.emit({ type: "agentStatus", roomId, ...(threadId !== undefined && { threadId }) });
     return result;

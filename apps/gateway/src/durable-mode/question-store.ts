@@ -280,6 +280,8 @@ export async function openQuestionsFor(dataDir: string, userId: string | undefin
 /** Applies one check to one conversation. Returns the agents whose questions changed. */
 export async function applyQuestionCheck(
   dataDir: string, userId: string | undefined, where: QuestionPlace, result: QuestionCheckResult, reply: QuestionReply,
+  /** Read in the file step: the page of the reply can get its answer while the check runs. */
+  answered?: () => boolean,
 ): Promise<string[]> {
   const changed = new Set<string>();
   const asking = { agentId: reply.agentId, agentName: reply.agentName, replyKey: reply.replyKey, exchange: reply.exchange };
@@ -291,8 +293,9 @@ export async function applyQuestionCheck(
       changed.add(item.agentId);
       return item.key === undefined ? [] : [{ ...item, handled: Date.now() }];
     });
-    // A check can end after the person handled its reply: it then asks nothing.
-    const question = (replies[conversationId(where)] ?? 0) >= reply.exchange.reply!.at ? undefined : result.question;
+    // A check can end after the person handled its reply, or after an answer to its page: it then asks nothing.
+    const done = (replies[conversationId(where)] ?? 0) >= reply.exchange.reply!.at || answered?.();
+    const question = done ? undefined : result.question;
     if (question) {
       changed.add(reply.agentId);
       const matches = (item: Question) => normal(item.question) === normal(question.text);

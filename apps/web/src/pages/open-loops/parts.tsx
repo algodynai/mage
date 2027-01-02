@@ -12,6 +12,7 @@ import type { createAgents } from "./agents";
 import { linkLabel } from "./linked";
 import type { createOpenLoops, Press } from "./list-state";
 import type { Answering } from "../../components/chat/drawn-block/open-state";
+import { useRequester } from "../../lib/requester";
 import { choicesOf, unsent } from "./outbox";
 import { ReplyBox } from "./ReplyBox";
 
@@ -44,7 +45,7 @@ export function Place(props: { item: OpenLoop; name?: string; separator?: string
   </span>;
   return <span class="open-loops-place">
     <Show when={props.name}>{(name) =>
-      <span>{name()}{place().room ? " in" : ""}{props.separator}</span>
+      <span>{name()}{place().room && !props.item.page ? " in" : ""}{props.separator}</span>
     }</Show>
     <Show when={place().kind === "main" && (!props.name || props.separator)}><span>Main</span></Show>
     <Show when={place().room}>{(room) => <>
@@ -76,9 +77,17 @@ function markdown(text: string) {
  */
 export function Exchange(props: { state: State; item: OpenLoop; onPress: (press: Press) => void }) {
   const draft = () => props.state.draft(props.item.id);
+  const requester = useRequester(() => props.item.gateway);
+  const viewerId = () => requester().multiUser ? requester().user?.id : "local";
+  /** Only the page of a room reply has a record here: a chat item leaves with its answer. */
+  const record = () => props.state.exchange().data?.reply?.answered;
   const answer: Answering = {
-    record: () => undefined,
-    open: () => !props.state.locked(props.item.id),
+    record,
+    otherName: () => {
+      const by = record()?.by;
+      return by && by.id !== viewerId() ? by.name : undefined;
+    },
+    open: () => !props.state.locked(props.item.id) && !record(),
     pending: () => !!draft()?.sending,
     error: (button) => draft()?.button === button ? draft()!.error : undefined,
     press: (button, sentence, pressed) => props.onPress({ button, sentence, values: pressed }),

@@ -92,11 +92,13 @@ it("runs each project of one lead on its own model, and leaves the agent and its
   try {
     await gateway.setDurableMode("local", true);
     const before = await agentYaml(gateway);
-    const orchard = await create(gateway, "Orchard", { model: alternate });
-    const kiln = await create(gateway, "Kiln", { model: fixture });
-    expect(orchard.leadModel).toEqual({ model: alternate });
+    const orchard = await create(gateway, "Orchard", { model: alternate, thinking: "high" });
+    const kiln = await create(gateway, "Kiln", { model: fixture, thinking: "low" });
+    expect(orchard.leadModel).toEqual({ model: alternate, thinking: "high" });
     expect(await turn(gateway, orchard.sessionId)).toBe("fixture-alternate");
+    expect(gateway.reasonings.at(-1)).toBe("high");
     expect(await turn(gateway, kiln.sessionId)).toBe("fixture");
+    expect(gateway.reasonings.at(-1)).toBe("low");
     expect(await turn(gateway)).toBe("fixture");
     expect(await agentYaml(gateway)).toBe(before);
   } finally {
@@ -150,6 +152,7 @@ it("follows the model of the agent with a thinking level alone, and follows the 
     const project = await create(gateway, "Orchard", {});
     expect(project.leadModel).toBeUndefined();
     expect((await change(gateway, project, { thinking: "high" })).body.leadModel).toEqual({ thinking: "high" });
+    await gateway.restart();
     expect(await turn(gateway, project.sessionId)).toBe("fixture");
     expect(gateway.reasonings.at(-1)).toBe("high");
     await gateway.configure("fixture-alternate", "reasoning: low\ntoolDeferral: { enabled: false }");

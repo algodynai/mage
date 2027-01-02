@@ -217,6 +217,7 @@ type MultiUserApiDeps = {
   getAgentFilter: typeof import("@mage/extension-multi-user").getAgentFilter;
   hasAgentAccess: typeof import("@mage/extension-multi-user").hasAgentAccess;
   canManageAgent: typeof import("@mage/extension-multi-user").canManageAgent;
+  getManagedKeyState: typeof import("@mage/extension-multi-user").getManagedKeyState;
 };
 
 let multiUserApiDepsPromise: Promise<MultiUserApiDeps> | null = null;
@@ -228,6 +229,8 @@ function loadMultiUserApiDeps(): Promise<MultiUserApiDeps> {
       getAgentFilter: module.getAgentFilter,
       hasAgentAccess: module.hasAgentAccess,
       canManageAgent: module.canManageAgent,
+      // Only a request with an API key reads it.
+      getManagedKeyState: (keyId, ownerId) => module.getManagedKeyState(keyId, ownerId),
     })
   );
   return multiUserApiDepsPromise;
@@ -1038,7 +1041,7 @@ api.get("/capabilities", async (c) => {
     ...(isMultiUserEnabled && await isSuperadminRequest(c) ? { gatewayUpdate: true } : {}),
     desktopSetup: access?.class !== "device" && desktopSetupAllowed(c, isMultiUserEnabled, config.ui?.port ?? 3000),
     ...(remoteAccess ? { remoteAccess } : {}),
-    ...(isMultiUserEnabled && mayUseModelAccess(authContext) ? { modelAccess: true } : {}),
+    ...(isMultiUserEnabled && mayUseModelAccess(authContext, (await loadMultiUserApiDeps()).getManagedKeyState) ? { modelAccess: true } : {}),
     ribbonAvatars: true,
     ...(isMultiUserEnabled
       ? {

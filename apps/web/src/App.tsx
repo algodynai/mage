@@ -125,7 +125,7 @@ const LinkedGatewaysRoute = () =>
   capabilities.remoteAccess === "device" ? <Navigate href="/settings/remote-access" /> : <LazyRemoteGateways />;
 const LazyGatewayLinks = lazyPage(() => import("./pages/GatewayLinks"), (m) => m.GatewayLinks);
 const LazyGatewayLink = lazyPage(() => import("./pages/GatewayLink"), (m) => m.GatewayLink);
-const LazyProviders = lazyPage(() => import("./pages/Providers"), (m) => m.Providers);
+const LazyProviders = lazy(async () => ({ default: (await import("./pages/Providers")).Providers }));
 const LazyProvidersPage = lazy(async () => ({ default: (await import("./pages/SettingsRoutes")).ProvidersPage }));
 const LazyLocalClis = lazyPage(() => import("./pages/LocalClis"), (m) => m.LocalClis);
 const LazyAdminUsersPage = lazy(() => import("./pages/admin/Users"));

@@ -5,7 +5,7 @@ import { AgentReportRows, AskedRows, handedOffRuns } from "./AgentHandoff";
 import { Icon, type IconName } from "../ui/Icon";
 import type { Drawing } from "./MessageBody";
 import type { Answering } from "./drawn-block/open-state";
-import { LoginFailureRow } from "./LoginFailureRow";
+import { LoginFailureRow, type ProvidersLink } from "./LoginFailureRow";
 import { UserImageThumbnails, createUserImages, type UserAttachmentUrl } from "./UserImageThumbnails";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { A } from "@solidjs/router";
@@ -114,7 +114,7 @@ type TranscriptProps = {
   gateway?: string;
   gatewayPending?: boolean;
   /** Only the agent chat, of an agent on this gateway: a failed login then leads to Settings > Providers. */
-  providersLink?: boolean;
+  providersLink?: ProvidersLink;
   sessionId?: string;
   mode: HistoryViewMode;
   appViews: AppViews;

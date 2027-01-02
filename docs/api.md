@@ -306,13 +306,15 @@ request passes the desktop access checks below.
 
 ### Multi-user gateways
 
-A multi-user gateway opens these model access routes to a superadmin with a
-normal signed-in session, for Settings > Providers: `GET /api/model-access`,
+A multi-user gateway opens these model access routes, for Settings > Providers,
+to a superadmin with a normal signed-in session or with the active key of their
+[gateway link](linked-gateways.md#providers-of-a-linked-gateway): `GET /api/model-access`,
 `POST /api/model-access/oauth/:provider`, the read, answer and cancel routes of an
 attempt, `POST /api/model-access/api-key` and `DELETE /api/model-access/:provider`.
 
 - A request without a session gets `401`.
-- All other users, a link device, an API key and an impersonation get `403`.
+- All other users, a link device, all other API keys and an impersonation get `403`.
+- The role of the user is read on each request. A revoked or expired link key gets `401`.
 - All other model access routes answer `403`, also to a superadmin.
 - A write needs a known `Origin` or no `Origin` header (`403 untrusted_origin`).
 - Each answer has `Cache-Control: no-store`, and none has a CORS header.
@@ -331,6 +333,7 @@ The settings audit gets one entry for each change, with `targetType: "provider"`
 and the provider ID as `targetId`: `model_access.sign_in`,
 `model_access.sign_out`, `model_access.key_save` and `model_access.key_remove`.
 `changes` holds only `oauth` or `api_key` with `secret: "set"` or `"removed"`.
+A change through a gateway link has the owner of the link as its actor.
 
 Attempt `state` is `waiting-browser`, `waiting-code`, `done`, `failed`, or
 `cancelled`. Model access responses never return a full stored key, only a masked hint. Use

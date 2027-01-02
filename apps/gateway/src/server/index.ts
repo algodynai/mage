@@ -255,11 +255,15 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
-const multiUserModelAccess = multiUserModelAccessGuard({
-  authContext: async (c) => (await loadMultiUserMiddlewareModule()).getRequestAuthContext(c),
-  allowsWriteOrigin: allowsCatalogWriteOrigin,
+app.use(`${MODEL_ACCESS_PATH}/*`, async (c, next) => {
+  if (!currentExtensionRuntime().isEnabled("multiUser")) return next();
+  const { getRequestAuthContext, getManagedKeyState } = await loadMultiUserMiddlewareModule();
+  return multiUserModelAccessGuard({
+    authContext: async (context) => getRequestAuthContext(context),
+    allowsWriteOrigin: allowsCatalogWriteOrigin,
+    keyState: getManagedKeyState,
+  })(c, next);
 });
-app.use(`${MODEL_ACCESS_PATH}/*`, (c, next) => currentExtensionRuntime().isEnabled("multiUser") ? multiUserModelAccess(c, next) : next());
 app.route(MODEL_ACCESS_PATH, modelAccess.routes);
 
 // The signed-in routes of Remote access in multi-user mode. The public ones answered before the sign-in check.

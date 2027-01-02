@@ -1,9 +1,12 @@
 import { Navigate, useLocation, useParams } from "@solidjs/router";
 import { Show, lazy, type Accessor, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { SettingsPage } from "../components/settings";
 import { SettingsSidebar } from "../components/SettingsSidebar";
 import { isSuperadmin } from "../lib/roles";
 import { providersPageAvailable, capabilities, capabilitiesFailed, capabilitiesReady, isExtensionEnabled } from "../lib/capabilities";
+import type { GatewayName } from "../api/gateway";
+import { PageVisit } from "../lib/page-visit";
 import { stripBase } from "../lib/path";
 import { useRequester } from "../lib/requester";
 import { useSectionGateways } from "../lib/section-gateway";
@@ -90,21 +93,54 @@ export function ServerClisPage() {
   </Show>;
 }
 
+type ProvidersComponent = Component<{ gateway?: GatewayName; localClis?: boolean }>;
+
 /**
  * Providers exists only where the model access routes answer this viewer. A single-user gateway has it under
- * This computer, and a multi-user one in Administration, never for a linked gateway. Anything else goes to
- * General after a good read of the capabilities.
+ * This computer, and a multi-user one in Administration, also with `?gateway` for a linked one. Anything else
+ * goes to General after a good read of the capabilities.
  */
-export function ProvidersPage(props: { component: Component; administration?: boolean }) {
+export function ProvidersPage(props: { component: ProvidersComponent; administration?: boolean }) {
   const location = useLocation();
-  const available = () => providersPageAvailable() && !new URLSearchParams(location.search).has("gateway")
-    && (!props.administration || capabilities.multiUser);
+  return <Show when={new URLSearchParams(location.search).has("gateway")} fallback={<OwnProvidersPage {...props} />}>
+    <LinkedProvidersPage {...props} />
+  </Show>;
+}
+
+/** The page of the gateway that serves the app. */
+function OwnProvidersPage(props: { component: ProvidersComponent; administration?: boolean }) {
+  const available = () => providersPageAvailable() && (!props.administration || capabilities.multiUser);
   const unavailable = () => capabilitiesReady() && !capabilitiesFailed() && !available();
   // "Open Providers" links to the short URL on every gateway.
   const moved = () => available() && !props.administration && capabilities.multiUser;
   return <Show when={!unavailable()} fallback={<Navigate href="/settings/general" />}>
     <Show when={!moved()} fallback={<Navigate href="/settings/admin/providers" />}>
       <Show when={available()}><Dynamic component={props.component} /></Show>
+    </Show>
+  </Show>;
+}
+
+/** The page of a linked gateway. A failed read of its capabilities offers a Retry, as on its other pages. */
+function LinkedProvidersPage(props: { component: ProvidersComponent; administration?: boolean }) {
+  const location = useLocation();
+  // A multi-user gateway has no linked ones.
+  const gateway = () => capabilities.multiUser ? undefined : adminGatewayFromSearch(location.search);
+  return <Show when={capabilitiesReady() && !capabilitiesFailed()}>
+    <Show when={gateway() !== undefined} fallback={<Navigate href="/settings/general" />}>
+      <PageVisit gateway={gateway} identity={() => []} pending="Loading permissions…"
+        failure={`Could not read your permissions on ${gateway()}.`}>
+        {(visit) => <Show when={visit.requester().ready}>
+          <Show when={visit.requester().modelAccess} fallback={
+            // A linked gateway that refuses the key names no user: the link ended. Say so, as its other pages do.
+            visit.requester().multiUser && !visit.requester().user
+              ? <SettingsPage title="Providers"><p role="alert">You do not have access to this page.</p></SettingsPage> : <Navigate href="/settings/general" />
+          }>
+            <Show when={props.administration} fallback={<Navigate href={adminHref("providers", visit.gateway)} />}>
+              <Dynamic component={props.component} gateway={visit.gateway} localClis={visit.requester().localClis} />
+            </Show>
+          </Show>
+        </Show>}
+      </PageVisit>
     </Show>
   </Show>;
 }

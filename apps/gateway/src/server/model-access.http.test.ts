@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -172,7 +173,73 @@ describe("model access on a multi-user gateway", () => {
     const audit = await call("GET", "/api/audit/settings?action=model_access.sign_out", superadmin);
     expect(audit.body.entries).toMatchObject([{ targetId: "anthropic", actorUserId: gateway.accountId("alice"), actorEmail: "alice@example.test", changes: [{ field: "oauth", secret: "removed" }] }]);
   });
+
+  it("gives the link key of a superadmin the same routes, and refuses that of a member", async () => {
+    const owner = await linkKey(superadmin);
+    const read = await call("GET", base, owner.headers);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ owned: [], attempts: [], cliRuntimes: [] });
+    expectPrivate(read, "read");
+    expect(await capability(owner.headers)).toMatchObject({ modelAccess: true });
+    for (const [method, target, body] of closedRoutes) {
+      expect((await call(method, target, owner.headers, body)).status, `${method} ${target}`).toBe(403);
+    }
+    for (const account of [admin, member]) {
+      const other = await linkKey(account);
+      for (const [method, target, body] of openRoutes) {
+        expect((await call(method, target, other.headers, body)).status, `${method} ${target}`).toBe(403);
+      }
+      expect(await capability(other.headers)).not.toHaveProperty("modelAccess");
+    }
+  }, 30_000);
+
+  it("refuses a link key that was revoked, and one whose owner is no longer a superadmin", async () => {
+    const owner = await linkKey(await login("alice"));
+    const role = (next: string) => call("PATCH", `/api/admin/users/${gateway.accountId("dave")}`, superadmin, { role: next });
+    expect((await role("superadmin")).status).toBe(200);
+    const promoted = await linkKey(await login("dave"));
+    expect((await call("GET", base, promoted.headers)).status).toBe(200);
+    expect((await role("user")).status).toBe(200);
+    expect((await call("GET", base, promoted.headers)).status).toBe(403);
+    expect(await capability(promoted.headers)).not.toHaveProperty("modelAccess");
+
+    expect((await call("POST", "/api/auth/gateway-link/revoke", owner.headers, {})).status).toBe(200);
+    for (const [method, target, body] of openRoutes) {
+      expect((await call(method, target, owner.headers, body)).status, `${method} ${target}`).toBe(401);
+    }
+  }, 30_000);
+
+  it("records a change through a link with its owner, the same as in their browser", async () => {
+    const owner = await linkKey(superadmin);
+    const key = "fake-linked-api-key-1234567890";
+    expect((await call("POST", `${base}/api-key`, owner.headers, { provider: "openai", key })).status).toBe(200);
+    expect((await call("DELETE", `${base}/openai`, owner.headers)).status).toBe(204);
+    const audit = await call("GET", "/api/audit/settings", superadmin);
+    const entries = audit.body.entries.filter((entry: { targetType: string }) => entry.targetType === "provider").slice(0, 2);
+    expect(entries).toMatchObject(["key_remove", "key_save"].map((action) => ({
+      action: `model_access.${action}`, actorUserId: gateway.accountId("alice"), actorEmail: "alice@example.test",
+    })));
+  }, 30_000);
 });
+
+/** The key that a linked gateway of this account holds, made as `mage connect` does. */
+let links = 0;
+async function linkKey(account: Record<string, string>) {
+  const verifier = randomBytes(32).toString("base64url");
+  const callbackUri = "http://127.0.0.1:4555/api/relay/link/callback";
+  // A loopback peer may name the sender, so the start limit does not block the tests.
+  const started = await call("POST", "/api/auth/gateway-link/requests", { "x-forwarded-for": `10.0.0.${++links}` }, {
+    challenge: createHash("sha256").update(verifier).digest("base64url"), state: randomBytes(32).toString("base64url"), callbackUri, deviceLabel: "Laptop",
+  });
+  expect(started.status).toBe(201);
+  const consent = await call("GET", `/api/auth/gateway-link/requests/${started.body.requestId}`, account);
+  const approved = await call("POST", "/api/auth/gateway-link/approve", { ...account, origin: WEB }, { requestId: started.body.requestId, nonce: consent.body.nonce });
+  expect(approved.status).toBe(200);
+  const code = new URLSearchParams(new URL(approved.body.redirectUrl).hash.slice(1)).get("code");
+  const exchanged = await call("POST", "/api/auth/gateway-link/token", {}, { code, verifier, callbackUri });
+  expect(exchanged.status).toBe(200);
+  return { headers: { authorization: `Bearer ${exchanged.body.key}` } };
+}
 
 async function fetchAs(target: string, headers: Record<string, string>, body: unknown) {
   const { request } = await import("node:http");

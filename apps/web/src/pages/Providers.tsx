@@ -1,5 +1,6 @@
 import { A } from "@solidjs/router";
-import { For, Match, Show, Switch, createResource, createSignal, createUniqueId, type Signal } from "solid-js";
+import { For, Match, Show, Switch, createResource, createSignal, createUniqueId, untrack, type Signal } from "solid-js";
+import type { GatewayName } from "../api/gateway";
 import { SettingsPage, SettingsSection } from "../components/settings";
 import { ActionMenu, type ActionMenuItem } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui/Button";
@@ -9,11 +10,12 @@ import { Modal } from "../components/ui/Modal";
 import { Notice, WarningBox } from "../components/ui/Notice";
 import { Skeleton } from "../components/ui/Skeleton";
 import { StatusWord } from "../components/ui/StatusWord";
-import { errorText, readAccess, signOutProvider, type Access } from "../desktop-setup/api";
+import { errorText, forgetLink, readAccess, signOutProvider, type Access } from "../desktop-setup/api";
 import { ModelSourceIcon } from "../desktop-setup/ModelSourceIcon";
 import { ApiKeyFields, createKeyForm, createModelSignIn, type KeyForm, type Question } from "../desktop-setup/model-sign-in";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
 import { capabilities, configuredPlatformName } from "../lib/capabilities";
+import { adminHref } from "../lib/settings-nav";
 import "./Providers.css";
 
 const subscriptions = [
@@ -95,22 +97,31 @@ function KeyDialog(props: {
   </Modal>;
 }
 
-/** Settings > Providers: the logins and API keys that run models on this computer, or on this multi-user gateway. */
-export function Providers() {
-  const shared = () => capabilities.multiUser;
+/**
+ * Settings > Providers: the logins and API keys that run models on this computer, on this multi-user gateway,
+ * or on the linked `gateway`. The page keeps one gateway: its owner mounts it again for another one.
+ */
+export function Providers(props: { gateway?: GatewayName; /** As `capabilities.localClis` of `gateway`. */ localClis?: boolean }) {
+  const gateway = untrack(() => props.gateway);
+  if (gateway !== undefined) forgetLink(gateway);
+  // Only a multi-user gateway can be linked to for this page.
+  const shared = () => gateway !== undefined || capabilities.multiUser;
+  const serverClis = () => gateway === undefined ? capabilities.localClis : props.localClis;
   let firstRead = true;
-  const [access, { refetch }] = createResource(() => readAccess().then((read) => {
+  const [access, { refetch }] = createResource(() => readAccess(gateway).then((read) => {
     if (firstRead) { flow.resume(read.attempts); firstRead = false; }
     return read;
   }).catch(() => null));
   const data = () => access.state === "ready" || access.state === "refreshing" ? access.latest : undefined;
   const signedIn = (id: string) => data()?.owned.find((row) => row.providerId === id && row.type === "oauth");
 
-  const setup = useOptionalSetup();
+  // The setup models are those of this computer, not of a linked gateway.
+  const setup = gateway === undefined ? useOptionalSetup() : undefined;
   /** After each change: read the logins again and refresh the setup models, as the model picker does. */
   const reload = async () => { await Promise.all([refetch(), setup?.refreshModels()]); };
   const [question, setQuestion] = createSignal<Question>();
   const flow = createModelSignIn({
+    gateway,
     reload,
     // The page asks only for the terms. A replacement question means the logins changed: show them.
     ask: (next) => { if (next.code === "warning_required") setQuestion(next); else void reload(); },
@@ -121,7 +132,7 @@ export function Providers() {
   const remove = async (provider: string) => {
     setRemovalError("");
     try {
-      await signOutProvider(provider);
+      await (gateway === undefined ? signOutProvider(provider) : signOutProvider(provider, gateway));
       flow.clearRowErrors(provider);
       await reload();
       setRemoval(undefined);
@@ -138,6 +149,7 @@ export function Providers() {
   const [keyDialog, setKeyDialog] = createSignal<{ title: string; replace?: boolean }>();
   const [keyQuestion, setKeyQuestion] = createSignal<Question>();
   const keys = createKeyForm({
+    gateway,
     providers: () => data()?.apiKeyProviders ?? [],
     ask: setKeyQuestion,
     withdraw: () => setKeyQuestion(undefined),
@@ -272,7 +284,7 @@ export function Providers() {
         </SettingsSection>
         <p class="providers-also">Claude Code, Codex and other CLIs keep their own logins.<Switch>
           <Match when={!shared()}> See them in <A href="/settings/local-clis">Local CLIs</A>.</Match>
-          <Match when={capabilities.localClis}> See them in <A href="/settings/admin/server-clis">Server CLIs</A>.</Match>
+          <Match when={serverClis()}> See them in <A href={adminHref("server-clis", gateway)}>Server CLIs</A>.</Match>
         </Switch></p>
       </Match>
     </Switch>

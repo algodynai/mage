@@ -15,7 +15,7 @@ afterEach(() => { dispose?.(); document.body.replaceChildren(); });
 const reply = "Before.\n\n```openui-lang\nroot = Heading(\"Seed order\")\n```\n\nAfter.";
 const at = Date.UTC(2026, 9, 1, 10, 0);
 
-function mountFailure(mode: HistoryViewMode, providersLink: boolean, asked?: string) {
+function mountFailure(mode: HistoryViewMode, providersLink: boolean | string, asked?: string) {
   const meta = { stopReason: "error", failure: { kind: "generic" as const, page: "providers" as const } };
   const text = "Mage can’t use your Claude subscription. Sign in again, or pick another model.";
   const question: SimpleViewMessage[] = asked ? [{ id: "q", role: "user", content: asked, timestamp: at }] : [];
@@ -24,7 +24,7 @@ function mountFailure(mode: HistoryViewMode, providersLink: boolean, asked?: str
     [...stored, { role: "assistant", content: [{ type: "text", text }], timestamp: at, meta }], providersLink);
 }
 
-function mount(mode: HistoryViewMode, history: "stored" | "live", messages?: SimpleViewMessage[], stored?: FullHistoryMessage[], providersLink?: boolean) {
+function mount(mode: HistoryViewMode, history: "stored" | "live", messages?: SimpleViewMessage[], stored?: FullHistoryMessage[], providersLink?: boolean | string) {
   const [text, setText] = createSignal(history === "live" ? "```openui-lang\nroot = Stack([h])\n" : "");
   const simple: SimpleViewMessage[] = messages ?? (history === "stored" ? [{ id: "a", role: "assistant", content: reply, timestamp: at }] : []);
   const full: FullHistoryMessage[] = stored ?? (history === "stored"
@@ -105,6 +105,13 @@ it.each(["simple", "full"] as const)("opens Providers from a failed login of the
   } finally {
     resetCapabilitiesForTests();
   }
+});
+
+// This computer has no Providers here: the page is the one of the linked gateway.
+it.each(["simple", "full"] as const)("opens Providers of the linked gateway of the agent in the %s view", (mode) => {
+  mountFailure(mode, "Harbor");
+  const row = getByRole(document.body, "status");
+  expect(getByRole(row, "link", { name: "Open Providers" }).getAttribute("href")).toBe("/settings/admin/providers?gateway=Harbor");
 });
 
 it.each(["simple", "full"] as const)("keeps the time of a failed login with its row, apart from other messages, in the %s view", (mode) => {

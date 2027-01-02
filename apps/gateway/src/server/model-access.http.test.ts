@@ -170,7 +170,7 @@ describe("model access on a multi-user gateway", () => {
     await fs.writeFile(path.join(gateway.home, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "fake", refresh: "fake", expires: 0 } }), { mode: 0o600 });
     expect((await call("DELETE", `${base}/anthropic`, superadmin)).status).toBe(204);
     const audit = await call("GET", "/api/audit/settings?action=model_access.sign_out", superadmin);
-    expect(audit.body.entries).toMatchObject([{ targetId: "anthropic", changes: [{ field: "oauth", secret: "removed" }] }]);
+    expect(audit.body.entries).toMatchObject([{ targetId: "anthropic", actorUserId: gateway.accountId("alice"), actorEmail: "alice@example.test", changes: [{ field: "oauth", secret: "removed" }] }]);
   });
 });
 

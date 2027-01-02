@@ -7,6 +7,16 @@ export type SidebarFace = "hash" | { icon: IconName } | { avatar: () => JSX.Elem
 export type SidebarAction = { label: string; icon?: IconName; danger?: boolean; disabled?: boolean; note?: string; run: () => void };
 
 /** The fields are read where they show, so a getter keeps its row current. */
+/** What only the ⌘K palette needs. An item without it is not a result. */
+export type SidebarPalettePart = {
+  /** The time of its last message. Absent without a message. */
+  at?: number;
+  /** The agent or room of a thread. */
+  owner?: string;
+  /** A main chat: it has the large face, and its name matches come first. */
+  main?: boolean;
+};
+
 export type SidebarItem = {
   readonly key: string;
   readonly name: string;
@@ -22,6 +32,7 @@ export type SidebarItem = {
   readonly line?: () => JSX.Element;
   readonly time?: { at: number; label: string };
   readonly gateway?: string;
+  readonly palette?: SidebarPalettePart;
   readonly unread: boolean;
   /** A question of the item waits for the person. Such an item is also `unread`, so it has the dot. */
   readonly needsYou?: boolean;

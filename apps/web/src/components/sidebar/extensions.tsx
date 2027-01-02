@@ -80,6 +80,13 @@ export function extensionSource(props: {
         get face() { return { icon: iconName(type()?.icon) }; },
         get name() { return item().title; },
         get about() { return type()?.name; },
+        // A list is a page, not a chat. Without a message, `activityAt` is the time of the creation.
+        get palette() {
+          const { list, lastMessage, activityAt } = item();
+          if (list !== undefined) return undefined;
+          const dated = lastMessage && activityAt && !Number.isNaN(new Date(activityAt).getTime());
+          return { at: dated ? activityAt : undefined };
+        },
         get preview() { return item().lastMessage; },
         // As a thread row does, an item with a thread names its gateway in the tooltip only.
         get gateway() { return item().thread || item().list !== undefined ? undefined : found().extension.gateway; },

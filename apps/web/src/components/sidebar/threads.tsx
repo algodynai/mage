@@ -27,6 +27,8 @@ export function threadSource(props: {
   now: number;
   relativeTime: (timestamp: number, now: number) => string;
   onSelect?: () => void;
+  /** Act as with "Show threads as tabs" off. */
+  tabsOff?: boolean;
 }): SidebarSourceFactory {
   return (host) => {
     const newThread = useNewThread(props.onSelect);
@@ -42,7 +44,7 @@ export function threadSource(props: {
       return room && { room };
     };
     const listed = createMemo(() => new Map(openThreads().items
-      .filter((thread) => threadsInSidebar(thread.gateway) && ownerOf(thread))
+      .filter((thread) => threadsInSidebar(thread.gateway, props.tabsOff) && ownerOf(thread))
       .map((thread) => [threadKey(thread), thread])));
 
     // A closed thread loses its place, so that it is a new item when it is reopened. This runs with tabs on too.
@@ -123,6 +125,8 @@ export function threadSource(props: {
         big: { face: agentId !== undefined ? { avatar } : "hash", badge: "message-square" },
         get name() { return thread().title; },
         get about() { return about(); },
+        // Without a message, `lastActivityAt` is the time of the creation.
+        get palette() { return { at: thread().excerpt ? thread().lastActivityAt : undefined, owner: ownerName() }; },
         get preview() { return preview() ?? "No messages yet"; },
         get href() {
           const base = agentId !== undefined ? `/chat/${encodeURIComponent(agentId)}` : roomHref(room()!);

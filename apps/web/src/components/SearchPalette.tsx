@@ -11,12 +11,12 @@ import {
   onMount,
   on,
   Show,
-  type Accessor,
+  untrack,
 } from "solid-js";
-import { useNavigate } from "@solidjs/router";
+import { A, useLocation, useNavigate } from "@solidjs/router";
 import { Modal } from "./ui/Modal";
 import { searchGatewayChats, searchSessions } from "../api/chat";
-import { getDurableMode } from "../api/durable-mode";
+import { getDurableMode, useDurableMode } from "../api/durable-mode";
 import { fetchGatewayList, rawAgentId } from "../api/gateway";
 import { roomHref } from "../api/rooms";
 import { API_BASE, apiFetch } from "../api/core";
@@ -24,6 +24,8 @@ import type { ChatSearchHit } from "@mage/shared/types";
 import type { Agent, SessionSearchResult } from "../api/types";
 import { AgentAvatarFill } from "./AgentAvatarFill";
 import { searchTime } from "../lib/search-time";
+import { goToResults, recentResults, type PaletteResult } from "./palette/results";
+import { createResultSources } from "./palette/sources";
 
 /** A conversation hit, with the linked gateway that answered it. */
 type ChatHit = ChatSearchHit & { gateway?: string };
@@ -33,6 +35,12 @@ type SearchHit = SessionSearchResult | ChatHit;
 const CHAT_HIT_LIMIT = 50;
 // The limit that room requests of a linked gateway use.
 const LINKED_TIMEOUT_MS = 15_000;
+// With more name matches than this and one more, this many show, and then "Show more".
+const GO_TO_LIMIT = 5;
+const MORE = "more";
+
+const hitKey = (hit: SearchHit) => JSON.stringify("sessionId" in hit ? ["session", hit.agentId, hit.sessionId]
+  : ["chat", hit.gateway, hit.kind === "chat" ? hit.agentId : hit.roomId, hit.threadId, hit.id]);
 
 function isOlderChat(item: SearchHit): boolean {
   return "sessionId" in item && item.legacy === true && !item.agentId.includes("@");
@@ -110,13 +118,25 @@ export function SearchPalette(props: { onClose: () => void }) {
   const [stale, setStale] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal(false);
-  const [selected, setSelected] = createSignal(0);
+  /** The row that the person selected. Without one, the first row is selected. */
+  const [chosen, setChosen] = createSignal<string>();
+  const [expanded, setExpanded] = createSignal(false);
   const [retry, setRetry] = createSignal(0);
   const [agents, setAgents] = createSignal<Agent[]>([]);
   const [pending, setPending] = createSignal<string[]>([]);
   const [capped, setCapped] = createSignal<(string | undefined)[]>([]);
   const [failed, setFailed] = createSignal<string[]>([]);
   let inputRef!: HTMLInputElement;
+  let listRef: HTMLDivElement | undefined;
+  const location = useLocation();
+  // With Natural conversations off, the sidebar lists sessions, so no source starts.
+  const durable = useDurableMode();
+  const sources = createMemo(() => durable() ? untrack(() => createResultSources(location, () => props.onClose())) : []);
+  const typed = () => query().trim();
+  const recent = createMemo(() => typed() ? [] : recentResults(sources()));
+  const goTo = createMemo(() => typed() ? goToResults(sources(), typed()) : []);
+  const goToShown = createMemo(() => expanded() || goTo().length <= GO_TO_LIMIT + 1 ? goTo() : goTo().slice(0, GO_TO_LIMIT));
+  const held = () => goTo().length - goToShown().length;
   let touchStart: { x: number; y: number; scrolled: boolean } | undefined;
   const touchStartAt = (event: TouchEvent & { target: Element }) => {
     const touch = event.touches[0];
@@ -142,12 +162,34 @@ export function SearchPalette(props: { onClose: () => void }) {
     const index = items().findIndex(isOlderChat);
     return index < 0 ? items().length : index;
   });
+  const results = () => typed() ? goToShown() : recent();
+  /** The keys of all rows, in their order. */
+  const rows = createMemo(() => [
+    ...results().map((result) => result.key),
+    ...(held() ? [MORE] : []),
+    ...items().map(hitKey),
+  ]);
+  const selected = () => {
+    const key = chosen();
+    return key !== undefined && rows().includes(key) ? key : rows()[0];
+  };
+  const optionId = (key: string) => `${listId}-${rows().indexOf(key)}`;
+  // A newer match can push the selected row past the limit. The row stays, so the rest opens.
+  createEffect(() => {
+    if (goTo().findIndex((result) => result.key === chosen()) >= goToShown().length) setExpanded(true);
+  });
+  const showMore = () => {
+    const next = goTo()[GO_TO_LIMIT]?.key;
+    batch(() => {
+      setExpanded(true);
+      setChosen(next);
+    });
+  };
   const agentName = (id: string) => agents().find((agent) => agent.id === id)?.name || id;
   const stillSearching = () => {
-    if (!items().length || !pending().length) return "Searching…";
+    if (!items().length || !pending().length) return durable() ? "Searching messages…" : "Searching…";
     return `Still searching ${new Intl.ListFormat("en", { type: "conjunction" }).format(pending())}…`;
   };
-  let movedSelection = false;
   onMount(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -180,7 +222,6 @@ export function SearchPalette(props: { onClose: () => void }) {
       setError(false);
       setLoading(Boolean(value));
     });
-    movedSelection = false;
     if (!value) return;
     let current = true;
     const controller = new AbortController();
@@ -189,7 +230,6 @@ export function SearchPalette(props: { onClose: () => void }) {
       let sessionHits: SessionSearchResult[] = [];
       const publish = () => {
         if (!current) return;
-        const selectedHit = items()[selected()];
         const next = [
           ...chatHits,
           ...sessionHits.filter((hit) => !isOlderChat(hit)),
@@ -199,7 +239,6 @@ export function SearchPalette(props: { onClose: () => void }) {
         batch(() => {
           setStale(false);
           setItems(next);
-          setSelected(movedSelection ? Math.max(0, next.indexOf(selectedHit)) : 0);
         });
       };
       void Promise.allSettled([
@@ -236,20 +275,78 @@ export function SearchPalette(props: { onClose: () => void }) {
       controller.abort();
     });
   }));
+  // A new query selects the first row and closes "Show more".
+  createEffect(on(typed, () => {
+    batch(() => {
+      setChosen(undefined);
+      setExpanded(false);
+    });
+    if (listRef) listRef.scrollTop = 0;
+  }, { defer: true }));
+  const move = (by: 1 | -1) => {
+    const all = rows();
+    const next = all[(all.indexOf(selected()!) + by + all.length) % all.length]!;
+    setChosen(next);
+    document.getElementById(optionId(next))?.scrollIntoView?.({ block: "nearest" });
+  };
+  const openSelected = () => {
+    const key = selected()!;
+    const hit = items().find((item) => hitKey(item) === key);
+    // A result and "Show more" open with a click on the row, so that a link does what its own click does.
+    if (!hit) document.getElementById(optionId(key))?.click();
+    else if (!stale()) open(hit);
+  };
   const searchStatus = () => <>
     <Icon name="loader-circle" size={12} aria-hidden="true" />
     <span>{stillSearching()}</span>
   </>;
-  const renderOption = (item: SearchHit, index: Accessor<number>) => {
+  const renderResult = (result: PaletteResult) => {
+    const time = () => result.at === undefined ? undefined : searchTime(result.at);
+    const face = () => {
+      const value = result.face;
+      if (value === "hash") return <span class="session-search-sign">#</span>;
+      if ("icon" in value) return <span class="session-search-sign"><Icon name={value.icon} aria-hidden="true" /></span>;
+      return <span class="session-search-portrait">{value.avatar()}</span>;
+    };
+    return (
+      <A
+        class="session-search-result session-search-go"
+        classList={{ "session-search-large": result.large, "session-search-unread": result.unread }}
+        activeClass="route-active"
+        inactiveClass=""
+        id={optionId(result.key)}
+        href={result.href}
+        title={result.title}
+        draggable={false}
+        role="option"
+        tabIndex={-1}
+        aria-selected={selected() === result.key}
+        onClick={(event: MouseEvent) => result.onClick?.(event)}
+      >
+        <span class="session-search-face" aria-hidden="true">{face()}</span>
+        <span class="session-search-go-line">
+          <span class="session-search-name">{result.name}</span>
+          <span class="session-search-what">{result.gateway ? `@${result.gateway} · ` : ""}{result.what}</span>
+        </span>
+        <span class="session-search-end">
+          <Show when={result.unread}>
+            <span class="session-search-dot" role="img" aria-label={result.needsYou ? "Needs you" : "Unread"} />
+          </Show>
+          <Show when={time()}>{(value) => <time title={value().title}>{value().label}</time>}</Show>
+        </span>
+      </A>
+    );
+  };
+  const renderOption = (item: SearchHit) => {
     const time = searchTime("sessionId" in item ? item.lastActivity : item.timestamp);
     return (
       <button
         class="session-search-result"
-        id={`${listId}-${index()}`}
+        id={optionId(hitKey(item))}
         type="button"
         role="option"
         tabIndex={-1}
-        aria-selected={selected() === index()}
+        aria-selected={selected() === hitKey(item)}
         onClick={() => open(item)}
       >
         <span class="session-search-avatar" aria-hidden="true">
@@ -288,6 +385,7 @@ export function SearchPalette(props: { onClose: () => void }) {
   return (
     <div
       class="session-search"
+      classList={{ "session-search-palette": durable() }}
       onTouchStart={touchStartAt}
       onTouchEnd={touchEnded}
       onTouchCancel={() => { touchStart = undefined; }}
@@ -301,38 +399,28 @@ export function SearchPalette(props: { onClose: () => void }) {
             aria-label="Search chats"
             aria-autocomplete="list"
             aria-controls={listId}
-            aria-expanded={items().length > 0}
-            aria-activedescendant={
-              items().length ? `${listId}-${selected()}` : undefined
-            }
-            placeholder="Search your chats"
+            aria-expanded={rows().length > 0}
+            aria-activedescendant={rows().length ? optionId(selected()!) : undefined}
+            placeholder={durable() ? "Go to a chat or search messages" : "Search your chats"}
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (!items().length) return;
-              if (stale()) {
-                if (event.key === "Enter") event.preventDefault();
-                return;
-              }
+              if (!rows().length || event.isComposing) return;
               if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
-                movedSelection = true;
-                setSelected(
-                  (index) =>
-                    (index +
-                      (event.key === "ArrowDown" ? 1 : items().length - 1)) %
-                    items().length
-                );
-                document
-                  .getElementById(`${listId}-${selected()}`)
-                  ?.scrollIntoView?.({ block: "nearest" });
+                move(event.key === "ArrowDown" ? 1 : -1);
               } else if (event.key === "Enter") {
                 event.preventDefault();
-                open(items()[selected()]);
+                openSelected();
               }
             }}
           />
-          <Show when={query()} fallback={<kbd class="session-search-key session-search-esc">esc</kbd>}>
+          <Show when={query()} fallback={<>
+            <kbd class="session-search-key session-search-esc">esc</kbd>
+            <Button variant="ghost" icon="x" class="session-search-shut" aria-label="Close" tabIndex={-1} onClick={props.onClose}>
+              {null}
+            </Button>
+          </>}>
             <Button
               variant="ghost"
               icon="x"
@@ -347,6 +435,79 @@ export function SearchPalette(props: { onClose: () => void }) {
             </Button>
           </Show>
         </div>
+        <Show when={typed() && !error() && !rows().length}>
+          <div class="session-search-state" role="status">
+            <Show
+              when={loading()}
+              fallback={durable()
+                ? `No chat or message matches “${typed()}”. Try fewer or different words.`
+                : `No chat mentions “${typed()}”. Try fewer or different words.`}
+            >
+              {searchStatus()}
+            </Show>
+          </div>
+        </Show>
+        <Show when={!rows().length}>
+          <For each={failed()}>{(name) => <div class="session-search-state">Could not search {name}.</div>}</For>
+        </Show>
+        <Show when={rows().length}>
+          <div
+            ref={listRef}
+            class="session-search-results"
+            aria-busy={stale()}
+            id={listId}
+            role="listbox"
+            aria-label={!durable() ? "Matching chats" : typed() ? "Results" : "Recent"}
+          >
+            <Show when={typed()} fallback={<For each={recent()}>{renderResult}</For>}>
+              <Show when={goTo().length}>
+                <div role="group" aria-labelledby={`${listId}-go`}>
+                  <div class="session-search-group-head">
+                    <h2 class="session-search-group-title" id={`${listId}-go`}>Go to</h2>
+                  </div>
+                  <For each={goToShown()}>{renderResult}</For>
+                  <Show when={held()}>
+                    <button
+                      class="session-search-result session-search-more"
+                      id={optionId(MORE)}
+                      type="button"
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={selected() === MORE}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={showMore}
+                    >
+                      <span>Show {held()} more</span>
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+            </Show>
+            <Show when={items().length}>
+              <div class="session-search-hits" classList={{ "session-search-stale": stale() }} role="presentation">
+                <Show when={olderStart()}>
+                  <Show when={durable()} fallback={<For each={items().slice(0, olderStart())}>{renderOption}</For>}>
+                    <div role="group" aria-labelledby={`${listId}-messages`}>
+                      <div class="session-search-group-head">
+                        <h2 class="session-search-group-title" id={`${listId}-messages`}>Messages</h2>
+                      </div>
+                      <For each={items().slice(0, olderStart())}>{renderOption}</For>
+                    </div>
+                  </Show>
+                </Show>
+                <Show when={olderStart() < items().length}>
+                  <div role="group" aria-labelledby={`${listId}-older`}>
+                    <div class="session-search-group-head">
+                      <h2 class="session-search-group-title" id={`${listId}-older`}>Older chats</h2>
+                      <span>Before Natural conversations · open read-only</span>
+                    </div>
+                    <For each={items().slice(olderStart())}>{renderOption}</For>
+                  </div>
+                </Show>
+              </div>
+            </Show>
+          </div>
+        </Show>
         <Show when={error()}>
           <div class="session-search-state session-search-error" role="alert">
             <Icon name="circle-alert" size={16} aria-hidden="true" />
@@ -354,41 +515,7 @@ export function SearchPalette(props: { onClose: () => void }) {
             <Button variant="ghost" size="sm" onClick={() => setRetry((count) => count + 1)}>Try again</Button>
           </div>
         </Show>
-        <Show when={query().trim() && !error() && !items().length}>
-          <div class="session-search-state" role="status">
-            <Show
-              when={loading()}
-              fallback={`No chat mentions “${query().trim()}”. Try fewer or different words.`}
-            >
-              {searchStatus()}
-            </Show>
-          </div>
-        </Show>
-        <Show when={!items().length}>
-          <For each={failed()}>{(name) => <div class="session-search-state">Could not search {name}.</div>}</For>
-        </Show>
-        <Show when={items().length}>
-          <div
-            class="session-search-results"
-            classList={{ "session-search-stale": stale() }}
-            aria-busy={stale()}
-            id={listId}
-            role="listbox"
-            aria-label="Matching chats"
-          >
-            <For each={items().slice(0, olderStart())}>{renderOption}</For>
-            <Show when={olderStart() < items().length}>
-              <div role="group" aria-labelledby={`${listId}-older`}>
-                <div class="session-search-group-head">
-                  <h2 class="session-search-group-title" id={`${listId}-older`}>Older chats</h2>
-                  <span>Before Natural conversations · open read-only</span>
-                </div>
-                <For each={items().slice(olderStart())}>
-                  {(item, index) => renderOption(item, () => olderStart() + index())}
-                </For>
-              </div>
-            </Show>
-          </div>
+        <Show when={rows().length}>
           <div class="session-search-footer">
             {/* In the footer, so that the hits above do not move when a search starts or ends. */}
             <Show when={!loading()} fallback={<div class="session-search-progress" role="status">{searchStatus()}</div>}>
@@ -454,9 +581,9 @@ export function SearchPalette(props: { onClose: () => void }) {
         box-shadow: inset 0 1px 0 var(--line); scrollbar-width: thin;
         scrollbar-color: var(--ink-faint) transparent;
       }
-      .session-search-results > * { transition: opacity 120ms ease; }
+      .session-search-hits { transition: opacity 120ms ease; }
       /* The delay hides the change when the answer comes quickly. */
-      .session-search-stale > * { opacity: .55; transition-delay: 120ms; }
+      .session-search-stale { opacity: .55; transition-delay: 120ms; }
       .session-search-group-head { display: flex; align-items: baseline; gap: 8px; padding: 14px 12px 4px; }
       .session-search-group-title { margin: 0; color: var(--ink-muted); font-size: 12px; line-height: 16px; font-weight: 600; }
       .session-search-group-head span { color: var(--ink-faint); font-size: 12px; line-height: 16px; }
@@ -498,11 +625,59 @@ export function SearchPalette(props: { onClose: () => void }) {
       .session-search-progress > svg { flex: none; }
       .session-search-progress > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .session-search-capped { margin-left: auto; }
+      /* The palette: one row for each kind of result, and message rows with the same face column. */
+      .session-search-palette .ui-modal { -webkit-font-smoothing: antialiased; }
+      .session-search-palette .session-search-field { padding-left: 20px; }
+      .session-search-palette .session-search-field > svg { margin: 0 5px; }
+      .session-search-palette .session-search-results { max-height: min(60vh, 486px); scrollbar-color: var(--line-control) transparent; }
+      .session-search-palette .session-search-group-head { padding: 14px 14px 4px; }
+      .session-search-palette .session-search-results > [role="group"]:first-child > .session-search-group-head { padding-top: 8px; }
+      .session-search-palette .session-search-result { grid-template-columns: 28px minmax(0, 1fr); padding: 10px 14px; }
+      .session-search-palette .session-search-avatar { width: 28px; height: 28px; background: transparent; font: 500 16px/1 var(--font); }
+      .session-search-palette .session-search-footer { min-height: 40px; padding-block: 0; padding-inline: 20px; }
+      .session-search-palette .session-search-state { padding-inline: 20px; }
+      .session-search-palette .session-search-go {
+        grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; min-height: 44px; padding-block: 0; text-decoration: none;
+      }
+      .session-search-face { display: grid; place-items: center; width: 28px; height: 28px; }
+      .session-search-sign { display: grid; place-items: center; color: var(--ink-muted); font: 500 16px/1 var(--font); }
+      .session-search-portrait { display: block; width: 20px; height: 20px; border-radius: 50%; overflow: hidden; }
+      .session-search-large .session-search-portrait { width: 28px; height: 28px; }
+      .session-search-portrait img, .session-search-portrait canvas { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+      .session-search-go-line { display: flex; align-items: baseline; gap: 7px; min-width: 0; white-space: nowrap; }
+      .session-search-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; line-height: 20px; }
+      .session-search-large .session-search-name { font-weight: 600; }
+      .session-search-unread .session-search-name { font-weight: 650; }
+      .session-search-what {
+        flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+        color: var(--ink-muted); font-size: 13px; line-height: 20px;
+      }
+      .session-search-end {
+        display: flex; align-items: center; gap: 10px; color: var(--ink-faint); font-size: 12px; line-height: 16px;
+        font-variant-numeric: tabular-nums; white-space: nowrap;
+      }
+      .session-search-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+      .session-search-palette .session-search-more {
+        align-items: center; min-height: 36px; padding-block: 0; color: var(--ink-muted); font-size: 13px; line-height: 20px;
+      }
+      .session-search-more span { grid-column: 2; }
+      .session-search-palette [aria-selected="true"] :is(.session-search-end, .session-search-muted, .session-search-time) { color: var(--ink-muted); }
+      .session-search-palette [aria-selected="true"] mark { background: color-mix(in oklch, var(--warning) 24%, transparent); }
+      .session-search .session-search-field > .ui-button.session-search-shut { display: none; }
       @media (max-width: 480px) {
         .session-search .ui-modal-overlay { padding: 0; align-items: stretch; }
         .session-search .ui-modal { width: 100%; max-height: none; border-radius: 0; }
         .session-search-results { flex: 1; max-height: none; }
         .session-search-esc, .session-search-hint { display: none; }
+        .session-search .session-search-field > .ui-button,
+        .session-search .session-search-field > .ui-button.session-search-shut { display: inline-flex; width: 44px; height: 44px; }
+        .session-search-palette .session-search-field { padding-left: 16px; }
+        .session-search-palette .session-search-results { flex: 1; max-height: none; }
+        .session-search-palette .session-search-result,
+        .session-search-palette .session-search-group-head { padding-inline: 10px; }
+        .session-search-palette .session-search-go { min-height: 52px; }
+        .session-search-palette .session-search-go .session-search-name { font-size: 16px; }
+        .session-search-palette .session-search-more { min-height: 44px; }
         .session-search-footer:not(:has(.session-search-capped, .session-search-failed, .session-search-progress)) { display: none; }
         .session-search-capped { margin-left: 0; }
       }

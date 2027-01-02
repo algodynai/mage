@@ -211,6 +211,12 @@ it("draws a comparison with the picked option, its notes and for or against as t
   expect(queryByText(element, PARTIAL)).toBeNull();
 });
 
+it("says My pick for a picked option with an empty note", async () => {
+  const { element } = mount(around('root = Compare([{name: "Kale", pick: true, note: ""}], [{point: "Days", values: ["55"]}])'));
+  const table = await waitFor(() => getByRole(element, "table"));
+  expect(rowTexts(table)[0]).toEqual(["", "KaleMy pick"]);
+});
+
 it("shows a dash for an option that is null", async () => {
   const { element } = mount(around('root = Compare([{name: "Kale"}, null], [{point: "Days", values: ["55", "120"]}])'));
   const table = await waitFor(() => getByRole(element, "table"));
@@ -342,7 +348,7 @@ it("draws the stored message with all 16 components", async () => {
     "Water early", "Shade", " at noon",
     "Planting script", "sow --crop kale",
     "Crop", "Days", "Kale", "55", "Leek", "120",
-    "Raised bed", "Warm", "Ground", "Drainage", "fast", "slow",
+    "Raised bed", "My pick · Warm", "Ground", "Drainage", "fast", "slow",
     "Kale", "55 days", "Leek", "90–120 days", "Limit: ", "100 days",
     "Compost", "30 kg / 50 kg",
     "Order seeds", "Done", "Mon", "From the co-op", "Sow", "Current", "Thin", "Next", "Net", "Failed",

@@ -3,7 +3,7 @@ import { matchesName, nameWords } from "@mage/shared/name-match";
 import type { ChatSearchItem } from "@mage/shared";
 import { platformName } from "@mage/shared/branding";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
@@ -390,11 +390,13 @@ export class DurableHost {
           this.harness.snapshot(LiveDoc, conversation.id, context),
         ]);
         // Already-admitted mirror work has a persisted prompt. Startup can recover it while its host is offline.
-        const { change } = await this.configureFor(conversation.id, mirror ? current?.instructions ?? null : undefined, false);
+        const { change, primary, fallback } = await this.configureFor(conversation.id, mirror ? current?.instructions ?? null : undefined, false);
         await conversation.configure({
           ...change, model: current?.model ?? change.model,
           instructions: live?.run ? current?.instructions ?? change.instructions : change.instructions,
         }, context);
+        // The stored hash must describe the prompt that a waiting turn gets.
+        if (!live?.run) await this.harness.commit((tx) => setModelPolicy(tx, conversation.id, primary, fallback), context);
       },
       answer: async (conversation, id) => {
         const answer = await this.publicAnswer(conversation, id);
@@ -461,6 +463,7 @@ export class DurableHost {
       const seam = !host.rooms?.opens(id);
       return {
         agent, config, principal, conversation, harness, forkedAt, renewable, seam, captureToolViews, tools: host.tools, env,
+        instructions: (await getModelPolicy(harness, id)).primary?.instructions,
         onTraceClassified: options.runtimeTraceFixture?.onClassified,
         registerLiveTools(state: RuntimeLiveTools) {
           opened.liveRuntimeTools.set(id, state);
@@ -2862,7 +2865,9 @@ export class DurableHost {
         instructions: [prompt.text, agentsBlock, (await roomProject?.prompt())?.agents,
           "User messages carry a [from <name> via web] header.", activityInstructions].filter(Boolean).join("\n\n"),
       };
-      return { change, primary: { ...model, ...(lead && { lead }) }, fallback: undefined };
+      const fixed = [prompt.fixed, activityInstructions].join("\n\n");
+      const instructions = createHash("sha256").update(fixed).digest("hex").slice(0, 16);
+      return { change, primary: { ...model, ...(lead && { lead }), instructions }, fallback: undefined };
     }
     const { installed, summary } = await this.tools.extensions(id, next);
     const provider = agent.model.provider;

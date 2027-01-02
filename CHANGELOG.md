@@ -87,6 +87,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- A Codex chat now follows a change to AGENTS.md, another system file or the Mage prompt on your next message. Mage starts a new Codex session and gives it the earlier conversation. Each older Codex chat renews once. Needs Codex extension 0.1.9.
 - Web app: when a run fails in a Durable Main chat, only the error row in the chat shows. **Something went wrong, please try again.** no longer shows above the message box too.
 - Web app: in a drawn comparison, the recommended option keeps **My pick** when it has a note, for example **My pick · 10 easels**.
 - Open loops posts: an empty suggested answer, due date or link now counts as left out. An agent that posts a block that cannot be drawn, or a block without its fence lines, now gets an error and can send it again.

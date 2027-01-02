@@ -29,7 +29,9 @@ const context = BACKGROUND_CONTEXT;
 type ReportedWindow = { model: string; contextWindow: number; maxOutputTokens?: number };
 
 /** The CLI session a Durable conversation is using: its runtime, first input, estimated size in tokens and model window. */
-type CliSession = { runtime: string; since: EntryId; tokens: number; window?: ReportedWindow };
+type CliSession = { runtime: string; since: EntryId; tokens: number; window?: ReportedWindow;
+  /** A hash of the fixed instructions that the session started with. */
+  instructions?: string };
 
 /** The session size at which a CLI session on the configured model is renewed. */
 export function cliSessionCeiling(session: CliSession | undefined, model: string) {
@@ -68,6 +70,8 @@ export type RuntimeConversation = {
     renewable: boolean;
     /** Whether a renewal leaves a notice in the conversation's own feed. Shared room feeds show none. */
     seam: boolean;
+    /** A hash of the fixed instructions of this turn. */
+    instructions?: string;
     /** Earlier conversation (Memory and messages before `before`) to open a new CLI session with. */
     handoff: (before: EntryId) => Promise<{ text: string; indexed: number }>;
     captureToolViews: boolean;
@@ -106,7 +110,7 @@ export async function preventRuntimeReplay(harness: Harness, id: ConversationId)
   }
 }
 
-type Session = { runtime: string; model: string; promptTokens: number; seam: boolean };
+type Session = { runtime: string; model: string; promptTokens: number; seam: boolean; instructions?: string; fixedInstructions?: boolean };
 const SEED_HEADER = "Earlier conversation follows, because this session is new. Bracketed ids can be opened with session_history read, around: <id>.";
 
 async function consumeInputs(conversation: Conversation, transcript: TranscriptContext, forkedAt?: EntryId, session?: Session) {
@@ -152,7 +156,10 @@ async function consumeInputs(conversation: Conversation, transcript: TranscriptC
     let seedBefore: EntryId | undefined;
     let renewedAt: EntryId | undefined;
     if (session && first !== undefined) {
-      const fresh = { runtime: session.runtime, since: first, tokens: session.promptTokens };
+      const { instructions } = session;
+      const fresh = { runtime: session.runtime, since: first, tokens: session.promptTokens, ...(instructions && { instructions }) };
+      // A turn that was configured before the hash existed has none, and cannot say whether the instructions changed.
+      const fixed = session.fixedInstructions === true && instructions !== undefined;
       const answered = entries.some((entry) => entry.id < first! && entry.id > (forkedAt ?? 0) &&
         entry.model?.some((message) => message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted"));
       const prefix = JSON.stringify([session.runtime]).slice(0, -1) + ",";
@@ -167,10 +174,17 @@ async function consumeInputs(conversation: Conversation, transcript: TranscriptC
       const outdated = answeredBy?.role === "assistant" &&
         (answeredBy.api !== RUNTIME_API || answeredBy.provider !== session.runtime);
       if (!current) {
-        if (!answered) doc.session = fresh;
-        else if (handles().length) {
-          doc.session = { ...fresh, tokens: 0 };
-        } else {
+        if (fixed && handles().length) {
+          // A handle without a record: nothing says which instructions that session started with.
+          forget();
+          seedBefore = first;
+          doc.session = fresh;
+          if (answered) renewedAt = first;
+        } else if (handles().length) {
+          // Nothing says which instructions an adopted session started with.
+          doc.session = { runtime: fresh.runtime, since: first, tokens: answered ? 0 : fresh.tokens };
+        } else if (!answered) doc.session = fresh;
+        else {
           seedBefore = first;
           doc.session = fresh;
         }
@@ -178,11 +192,15 @@ async function consumeInputs(conversation: Conversation, transcript: TranscriptC
         forget();
         seedBefore = first;
         doc.session = fresh;
-      } else if (current.tokens >= cliSessionCeiling(current, session.model)) {
-        forget();
-        seedBefore = first;
-        doc.session = { ...fresh, ...(current.window && { window: { ...current.window } }) };
-        renewedAt = first;
+      } else {
+        const full = current.tokens >= cliSessionCeiling(current, session.model);
+        if (full || (fixed && current.instructions !== instructions)) {
+          forget();
+          seedBefore = first;
+          doc.session = { ...fresh, ...(current.window && { window: { ...current.window } }) };
+          // A chat without an answer shows no notice for its instructions.
+          if (full || answered) renewedAt = first;
+        }
       }
     }
     return { input: input.join("\n\n"), images, task, seedBefore, renewedAt: session?.seam ? renewedAt : undefined };
@@ -372,7 +390,7 @@ export function streamRuntime(
       message.content = message.content.filter((block) => block.type !== "toolCall");
     }
     try {
-      const { agent, principal, config, conversation, harness, forkedAt, renewable, seam, handoff, captureToolViews, tools, env, registerLiveTools, onTraceClassified } = await resolveConversation(options?.sessionId);
+      const { agent, principal, config, conversation, harness, forkedAt, renewable, seam, instructions, handoff, captureToolViews, tools, env, registerLiveTools, onTraceClassified } = await resolveConversation(options?.sessionId);
       const calls = new Map<string, RuntimeToolView>();
       const progress = new Map<string, string>();
       function countEvent(event: StreamEvent) {
@@ -435,8 +453,9 @@ export function streamRuntime(
         }
       }
       const runtimeId = getExtensionRuntime().getAgentRuntimes().get(model.provider)?.runtime.id ?? model.provider;
+      const fixedInstructions = getExtensionRuntime().getAgentRuntimes().get(model.provider)?.runtime.capabilities.fixedInstructions;
       const consumed = await consumeInputs(conversation, transcript, forkedAt,
-        renewable ? { runtime: runtimeId, model: model.id, promptTokens: Math.ceil(getCurrentSystemPrompt(transcript.messages).length / 4), seam } : undefined);
+        renewable ? { runtime: runtimeId, model: model.id, promptTokens: Math.ceil(getCurrentSystemPrompt(transcript.messages).length / 4), seam, instructions, fixedInstructions } : undefined);
       if (renewable) sized = { conversation, runtime: runtimeId };
       signal.throwIfAborted();
       let input = consumed.input;

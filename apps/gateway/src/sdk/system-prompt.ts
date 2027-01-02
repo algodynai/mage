@@ -48,7 +48,12 @@ export async function buildRuntimeSystemPrompt(
   tools: { contributions: string[]; runtimePath: string; deferredToolsSummary?: string },
   /** A fixed text. It goes before the text of the extensions, which changes, so that the prompt cache holds. */
   drawing?: string,
-): Promise<{ text: string; renderedContext?: string }> {
+): Promise<{
+  text: string;
+  /** The part of `text` that changes only when a person changes the agent or Mage. */
+  fixed: string;
+  renderedContext?: string;
+}> {
   const { loadSkillsFromDir } = await import("@earendil-works/pi-coding-agent");
   const workspaceSkillsDir = path.join(workspaceDir, "skills");
   const skills = loadSkillsFromDir({ dir: workspaceSkillsDir, source: "workspace" }).skills;
@@ -66,6 +71,14 @@ export async function buildRuntimeSystemPrompt(
     `Runtime: ${displayName}`,
   ].filter(Boolean).join("\n");
   const skillList = available.map((skill) => `- ${skill.name}: ${skill.description} (${skill.filePath})`).join("\n");
+  const selfImprovement = selfImprovementPrompt(agent);
+  // Agents edit memory.md themselves.
+  const fixed = [
+    preamble,
+    ...files.filter((file) => path.basename(file.path).toLowerCase() !== "memory.md").map((file) => file.content),
+    drawing,
+    selfImprovement,
+  ].filter(Boolean).join("\n\n");
   const text = [
     preamble,
     ...files.map((file) => file.content),
@@ -74,9 +87,9 @@ export async function buildRuntimeSystemPrompt(
     bootstrap,
     ...tools.contributions,
     tools.deferredToolsSummary,
-    selfImprovementPrompt(agent),
+    selfImprovement,
     `Conversation files: ${tools.runtimePath}. Download and edit files here; use send_file to share the result with the user.`,
     skillList && `Available skills:\n${skillList}`,
   ].filter(Boolean).join("\n\n");
-  return { text, renderedContext: renderedContext || undefined };
+  return { text, fixed, renderedContext: renderedContext || undefined };
 }

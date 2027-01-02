@@ -299,3 +299,28 @@ it("reads inclusive ranges and expands only public text and tool names", async (
     await gateway.close();
   }
 }, 20000);
+
+it("searches the readable text of a drawn block, not its source", async () => {
+  const gateway = await startGateway(false);
+  try {
+    gateway.script('The plan is ready.\n\n```openui-lang\nroot = Stack([steps])\nsteps = Timeline([{title: "Prune the quince", state: "done"}])\n```');
+    expect((await gateway.send("local", "Plan the orchard.", { clientSendId: "plan" })).status).toBe(202);
+    const search = async (query: string, clientSendId: string) => {
+      gateway.script({ tool: "session_history", args: { action: "search", query, role: "assistant" } }, "Searched.");
+      expect((await gateway.send("local", "Search it.", { clientSendId })).status).toBe(202);
+      await gateway.waitForIdle("local");
+      const block = lastToolResult(gateway)?.content[0];
+      return block && "text" in block ? block.text : "";
+    };
+    const found = await search("quince", "first");
+    expect(found).toContain("The plan is ready.\n\n1. **Prune the quince** (done)");
+    expect(found).not.toContain("openui-lang");
+    expect(await search("Stack(", "second")).toMatch(/no matches$/);
+    gateway.script({ tool: "session_history", args: { action: "read" } }, "Read.");
+    expect((await gateway.send("local", "Read it.", { clientSendId: "read" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(lastToolResult(gateway)?.content[0]).toMatchObject({ text: expect.stringContaining("root = Stack([steps])") });
+  } finally {
+    await gateway.close();
+  }
+}, 20000);

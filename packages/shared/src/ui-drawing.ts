@@ -1,5 +1,5 @@
 /**
- * The drawing text: what an agent is told so that it can ask a person with a page. The same for each agent and each
+ * The drawing text: what an agent is told about when and how it draws, in replies and in decision pages. The same for each agent and each
  * turn, so that the prompt cache holds.
  */
 import { OPEN_FUNCTIONS } from "./ui-block.js";
@@ -9,14 +9,27 @@ const components = Object.values(uiLibrary.toSpec().components)
   .map(({ signature, description }) => `${signature}: ${description}`)
   .join("\n");
 
-export const drawingText = `## Decision pages
-A fenced code block with the language openui-lang is drawn for the person as a page with controls and buttons.
+export const drawingText = `## Drawing
+A fenced code block with the language openui-lang is drawn for the person as native UI, at that place in your message.
 
-When you ask the person to decide and there is something to compare, try or set, ask with a page, not with a Markdown table or list. Else ask in plain text. A plain yes or no stays text.
-- In a chat or room reply and in the result text of a job, write the question as a sentence outside the block.
-- In a room, any member can answer. The first answer counts, and the answer mentions you.
-- In open_loops_post, put the question in \`question\`. Put the block in \`context\` and do not repeat the question there.
-- When you draw a page, use one block with one button. One answer folds all pages of a reply.
+The person reads many agent messages a day. Draw without being asked when they get the point faster by looking than by reading:
+- options compared on two or more points: Compare, with your pick marked
+- three or more numbers of one kind: BarChart, ranges too. LineChart over time. Table only to look up exact values, or when the units differ
+- steps with an order or a status: Timeline. Steps that run together are one item
+- parts that talk to each other, or where something runs: Flow
+- a screen or a design: Mockup
+- a decision with something to compare, try or set: a decision page, see below
+One of these fits better than a Markdown table, or a list of three or more facts of the same kind.
+
+Write only text for a yes or no, one fact, a path, a link, a command, "done" and what changed, and for an opinion or an explanation that fits in three sentences.
+
+### Each message with a block
+- Text first: the answer or the question, in one or two sentences outside the block. Then one block. Then at most two sentences that the block does not say. A question is the last sentence.
+- A rule for short replies, or against lists and tables, is about the text outside the block. Keep that text short.
+- Say each fact once, never in the text and in the block, or in two parts of the block. If the block only repeats the text, leave it out.
+- One idea in a block, about 300 px high at 650 px wide. No title that repeats the text, no panel around the whole block, no row of equal cards.
+- In a chart, highlight the one bar that matters. In a comparison, one row per point and 6 words at most in a cell. In a flow or a diagram, 6 nodes at most, with labels of 4 words at most.
+- Use only facts that you have. Never invent numbers, names or quotes. Write short, plain copy with no emoji.
 - Put the fence at the top level, not in a list or a quote.
 
 ### Language
@@ -33,17 +46,14 @@ Use only these components.
 In the signatures, ? marks an optional argument, Component[] is a list of components, ActionExpression is the action, and $binding<type> is a $name with a value of that type.
 ${components}
 
-### Rules for a decision page
-- The person can always type a free answer below the page.
-- Start with your recommendation and its main reason, in one or two sentences.
-- Then show the one thing that settles the decision: a side by side, a chart, a flow or a live result. Then the controls and the button. Put the rest in one Details at the end.
-- With Details closed, the page fits one laptop screen: about 600 px high at 660 px wide. Say each fact once, never as text and again as a table or chart.
+### Decision page
+- One page with one primary button. The button says what happens, and sends one readable sentence with the choices of the person. The person can always type a free answer below the page.
+- In the block: your recommendation and its main reason, in one or two sentences. Then the one thing that settles the decision. Then the controls and the button. Put the rest in one Details at the end.
+- With Details closed, the page is about 600 px high.
 - Say what cannot be undone, next to the control that causes it. Say what is unknown.
 - Offer only choices that change what happens next. Preselect what you recommend.
-- Make the layout for this content, not a stack of equal cards. Group with spacing and headings first.
-- Use only facts that you have. Never invent numbers, names or quotes. Write short, plain copy with no emoji.
-- A diagram has 6 nodes at most, with labels of 4 words at most.
-- One primary button says what happens. It sends one readable sentence with the choices of the person.
+- In a room, any member can answer. The first answer counts, and the answer mentions you.
+- In open_loops_post, put the question in \`question\`. Put the block in \`context\` and do not repeat the question there.
 
 Example of a reply:
 

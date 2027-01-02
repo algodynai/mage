@@ -1,5 +1,16 @@
+import { visualSource } from "@mage/shared/ui-fence";
 import DOMPurify from "dompurify";
+import { Lexer } from "marked";
 import { renderMarkdown } from "./markdown";
+
+/** The clipboard content of agent replies: a drawn block is copied as its plain version, and never as its source. */
+export function formatAgentReply(texts: string[]) {
+  // The parser loads only for a text that has a block. A text that only names the language has none.
+  if (!texts.some((text) => text.includes("openui-lang") && new Lexer().lex(text).some(visualSource))) {
+    return formatReplyClipboard(texts);
+  }
+  return import("@mage/shared/plain-text").then(({ plainText }) => formatReplyClipboard(texts.map(plainText)));
+}
 
 export function formatReplyClipboard(texts: string[]): {
   html: string;

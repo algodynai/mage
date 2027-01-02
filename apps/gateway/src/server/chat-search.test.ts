@@ -136,3 +136,32 @@ it("never gives a user the private chats of another user or a room that they can
     await gateway.close();
   }
 }, 30_000);
+
+const drawn = 'The plan is ready.\n\n```openui-lang\nroot = Stack([steps])\nsteps = Timeline([{title: "Prune the quince", state: "done"}])\n```';
+const readable = "The plan is ready.\n\n1. **Prune the quince** (done)";
+
+it("finds the words of a drawn block in Main, a thread and a room, and no source", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: true });
+  try {
+    await send(gateway, "Plan the orchard.", drawn);
+    const thread = await post(gateway, "local", agent + "/threads", { title: "Quince" });
+    await send(gateway, "Plan again.", drawn, thread.id);
+    const { id } = await post(gateway, "local", "/api/chat-projects", { name: "Orchard" });
+    const room = "/api/rooms/" + id;
+    await post(gateway, "local", room + "/agents", { agentId: "pilot" });
+    gateway.script(drawn);
+    await post(gateway, "local", room + "/messages", { clientSendId: "ask", message: "@pilot Plan the orchard." });
+    await expect.poll(async () => (await feed(gateway, room + "/feed")).items.at(-1)?.text, { timeout: 10_000 }).toBe(drawn);
+
+    const found = (await search(gateway, "quince")).items.filter(({ role }) => role === "assistant");
+    expect(found.map((hit) => [hit.kind, hit.kind === "chat" ? hit.threadId : undefined, hit.snippet]))
+      .toEqual([["room", undefined, readable], ["chat", thread.id, readable], ["chat", undefined, readable]]);
+    expect((await search(gateway, "Stack(")).items).toEqual([]);
+    expect((await search(gateway, "openui-lang")).items).toEqual([]);
+    // A fence of a person is shown as code, so its source is what search finds.
+    await send(gateway, drawn.replace("quince", "medlar"), "Noted.");
+    expect((await search(gateway, "Stack(")).items.map(({ role }) => role)).toEqual(["user"]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

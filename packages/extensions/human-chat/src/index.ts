@@ -33,7 +33,7 @@ function shapeConfig(agent: AgentConfig, room = false): Record<string, unknown> 
 function roomRule(limits: Partial<Limits>): string {
   const { maxSentences, maxSentenceWords } = resolveLimits(limits);
   return `Reply on one topic, in at most ${maxSentences} short sentences of at most ${maxSentenceWords} words each, ` +
-    "with at most one question, at the end, and no headings, lists or tables. Give the key point and offer more if asked.";
+    "with at most one question, at the end, and no headings, and no Markdown lists or tables. Give the key point and offer more if asked.";
 }
 
 function limitsFromConfig(config: Record<string, unknown>): Partial<Limits> {

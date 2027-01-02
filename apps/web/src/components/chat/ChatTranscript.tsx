@@ -6,7 +6,7 @@ import type { HistoryViewMode, FullHistoryMessage, FullToolResultMessage, Conten
 import type { StreamingBlock, CompactStatus } from "./createChatSession";
 import { groupActivityItems, streamingActivityItems, type ActivitySegment } from "../../lib/chat-activity";
 import { formatTimestamp } from "../../lib/format";
-import { formatReplyClipboard } from "../../lib/reply-clipboard";
+import { formatAgentReply } from "../../lib/reply-clipboard";
 import { writeReplyClipboard } from "../../lib/clipboard";
 import { CopyButton } from "../CopyButton";
 import { LegacyUserMessage } from "./UserImageThumbnails";
@@ -125,7 +125,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
     <div class="message-time">
       {formatTimestamp(item.timestamp)}
       <Show when={copyTurnFor(row)}>
-        {(texts) => <CopyButton label="Copy reply" copy={() => writeReplyClipboard(formatReplyClipboard(texts()))} />}
+        {(texts) => <CopyButton label="Copy reply" copy={() => writeReplyClipboard(formatAgentReply(texts()))} />}
       </Show>
     </div>
   );
@@ -316,7 +316,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                                 <div class="message-time">
                                   {formatTimestamp(assistantRow().timestamp)}
                                   <Show when={copyTurnFor(assistantRow().block)}>
-                                    {(texts) => <CopyButton label="Copy reply" copy={() => writeReplyClipboard(formatReplyClipboard(texts()))} />}
+                                    {(texts) => <CopyButton label="Copy reply" copy={() => writeReplyClipboard(formatAgentReply(texts()))} />}
                                   </Show>
                                 </div>
                               </Show>

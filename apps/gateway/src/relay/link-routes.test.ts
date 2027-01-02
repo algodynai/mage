@@ -381,9 +381,62 @@ describe("callback page", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(html).not.toMatch(/<script[^>]+src=/);
     expect(html).not.toMatch(/https?:\/\//);
-    // The fragment leaves the address bar before the first request.
+    // The fragment leaves the address bar before the result is posted.
     expect(html.indexOf("replaceState")).toBeGreaterThan(-1);
     expect(html.indexOf("replaceState")).toBeLessThan(html.indexOf("fetch("));
+  });
+
+  const pageView = (dom: JSDOM) => {
+    const document = dom.window.document;
+    return {
+      title: document.title,
+      icon: document.querySelector("main")?.getAttribute("data-icon"),
+      heading: document.querySelector("h1")?.textContent,
+      message: document.querySelector('[role="status"]')?.textContent,
+    };
+  };
+
+  it("shows the finishing state in the return page design with a hashed style", async () => {
+    const response = await call("/api/relay/link/callback");
+    const html = await response.text();
+    expect(pageView(new JSDOM(html))).toEqual({ title: "Finishing the link · Mage", icon: "wait", heading: "Finishing the link", message: "Please wait." });
+    const csp = response.headers.get("content-security-policy") ?? "";
+    const style = new JSDOM(html).window.document.querySelector("style")!.textContent!;
+    expect(csp.split("; ")).toContain(`style-src 'sha256-${createHash("sha256").update(style).digest("base64")}'`);
+    expect(csp.split("; ")).toContain("img-src 'self'");
+    expect(csp).not.toContain("unsafe-inline");
+    expect(html).not.toMatch(/ style=/);
+  });
+
+  it("shows the configured logo", async () => {
+    vi.mocked(config.loadConfig).mockReturnValue(GatewayConfigSchema.parse({ version: 3, agents: [], branding: { name: "Acme", logo: "logo.svg" } }));
+    const document = new JSDOM(await (await call("/api/relay/link/callback")).text()).window.document;
+    expect(document.querySelector(".brand img")?.getAttribute("src")).toBe("/api/branding/logo");
+  });
+
+  it.each([
+    ["linked", "code=c1", { ok: true, data: { status: "linked" } }, { title: "Gateway linked · Mage", icon: "ok", heading: "Gateway linked", message: "You can close this tab and go back to Mage." }],
+    ["refused", "error=access_denied", { ok: true, data: { status: "denied" } }, { title: "Link refused · Mage", icon: "off", heading: "Link refused", message: "You refused the link. You can close this tab." }],
+    ["not finished with the gateway reason", "code=c1", { ok: false, data: { message: "This link attempt is not known." } }, { title: "Link not finished · Mage", icon: "bad", heading: "Link not finished", message: "This link attempt is not known." }],
+    ["not finished without an answer", "code=c1", undefined, { title: "Link not finished · Mage", icon: "bad", heading: "Link not finished", message: "This gateway did not answer. Start the link again from Mage." }],
+  ])("shows %s", async (_label, outcome, answer, expected) => {
+    const html = await (await call("/api/relay/link/callback")).text();
+    let hashAtPost: string | undefined;
+    const dom = new JSDOM(html, {
+      url: `${GATEWAY_ORIGIN}/api/relay/link/callback#state=s1&${outcome}`,
+      runScripts: "dangerously",
+      beforeParse: (window) => {
+        window.fetch = (async () => {
+          hashAtPost = window.location.hash;
+          if (!answer) throw new Error("offline");
+          return { ok: answer.ok, json: async () => answer.data };
+        }) as unknown as typeof window.fetch;
+      },
+    });
+    await vi.waitFor(() => expect(pageView(dom)).toEqual(expected));
+    expect(hashAtPost).toBe("");
+    expect(dom.window.document.querySelector(".col")?.outerHTML).not.toMatch(/\b(s1|c1)\b/);
+    dom.window.close();
   });
 
   it("changes no link state and accepts no write", async () => {

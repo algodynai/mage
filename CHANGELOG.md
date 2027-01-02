@@ -68,6 +68,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- The pages that the browser shows after a model provider sign-in, an account connection, or a gateway link have the current Mage design. They follow the system theme and fit a phone. The connection and link pages show your platform name and logo. The connection choice page names the provider.
 - A CLI session starts again with a handoff when another model answered in the chat since its last turn. Before, the CLI continued its old session and did not see those turns.
 - Projects: the Board opens at half of the chat area on a desktop, and no longer 384 px wide. The log of a worker has a **← Board** button that shows the Board again. Logs of workers and subagents open at their latest entry and follow new entries, with **Jump to latest** after a scroll up.
 - Durable chats refresh their memory later on large models: at 250,000 input tokens on a model with a context window above 262,144, else at 150,000 or lower. The 25% reduction is gone. Models with a max output near their window no longer refresh on each request. A CLI agent follows the same rule when its runtime reports the window (`contextWindow` and `maxOutputTokens` on the `meta` history event). The memory gauge shows the limit that applies.

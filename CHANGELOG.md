@@ -14,6 +14,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Added
 
 - Web app: **⌘K** (Ctrl+K) now switches chats. It opens with your agents, rooms, open threads and projects, newest message first, and shows matching names under **Go to** while you type, above the message search. Needs Natural conversations. See [Search](docs/web-ui.md#search).
+- **⌘K** also finds closed threads and archived projects by name when you type, and opens them without reopening or restoring. **Messages** also searches project chats, with the project’s name and icon. `GET /api/chat-search` has `closedChats` and `item`, and extensions can name their chats with `getThreadItems`. See [Chat search](docs/api.md#chat-search).
 - Web app: pick the Lead’s model and thinking level in the **New project** form. The header of an open project shows them, and **Model & thinking** changes them.
 - Projects: each project can have its own model and thinking level for the Lead. Set it at the create (`leadModel`, also in `project_create`) or later with `PATCH /api/projects/:id`, also through a linked gateway. `agent.yaml` of the Lead does not change. See [Lead model](packages/extensions/projects/README.md#lead-model).
 - The Projects page has a **New project** button in its header, and also below **No projects yet**. It opens the same form as **New → New project**.

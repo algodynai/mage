@@ -2095,12 +2095,44 @@ of the live rooms that this gateway hosts and that the caller can open, with the
 Matching is the same as in agent feed search. It answers for this gateway only. On a linked
 gateway use `/api/relay/gateways/:name/api/chat-search`.
 
-The response is `{ items, capped }`. `items` holds at most 50 hits, newest first. `capped`
-is true when more hits exist. An empty query returns no items. A hit has
-`{ id, role, timestamp, snippet, threadId?, threadTitle? }` and one of
+The response is `{ items, capped, closedChats }`. `items` holds at most 50 hits, newest first.
+`capped` is true when more hits exist. An empty query returns no items and `closedChats: []`.
+A hit has `{ id, role, timestamp, snippet, threadId?, threadTitle?, item? }` and one of
 `{ kind: "chat", agentId, agentName, avatar? }` or `{ kind: "room", roomId, roomName, sender }`.
 A message that a forked thread takes from Main is a hit of Main only. Search changes no read
-mark and creates no agent store. With Natural conversations off, the response has no hits.
+mark, reopens no thread and creates no agent store. With Natural conversations off, the
+response has no hits.
+
+A hidden thread of an extension is searched only when [`getThreadItems`](extensions.md#thread-items-in-chat-search)
+of that extension names it for the caller, such as the chat of a project. A hit of such a
+thread has `item`, and `threadTitle` is the title of the item:
+
+```ts
+type ChatSearchItem = {
+  extension: string; id: string; title: string;
+  type: { id: string; name: string; icon: string };
+  archived?: true;
+  role?: string; // for example "Lead"
+  panel?: { name: string; icon: string; path: string }; // the Board
+};
+```
+
+`closedChats` holds the closed threads and the archived items whose own title matches the
+query as a name: each word starts a word of the title, or from 3 letters is inside it. The
+name of an agent or a room alone brings none. It has at most 50 entries, newest
+`lastMessageAt` first, and an entry without a message is last. A closed thread without a
+message of its own gives no entry. An archived item without a message gives one. An active
+item is never in this list.
+
+```ts
+type ClosedChat = { threadId: string; title: string; lastMessageAt?: number } & (
+  | { kind: "chat"; agentId: string; agentName: string; avatar?: string; item?: ChatSearchItem } // `item`: an archived item
+  | { kind: "room"; roomId: string; roomName: string; messageId: string } // its newest message
+);
+```
+
+A link to a closed room thread needs `#m=<messageId>`; without it the room page leaves the
+thread. A linked gateway of an older release sends no `closedChats` and no `item`.
 
 ### Room threads
 

@@ -2012,6 +2012,14 @@ export const ExtensionSidebarSchema = z.object({
 });
 export type ExtensionSidebar = z.infer<typeof ExtensionSidebarSchema>;
 
+/** Every chat of an extension that one person may open, for the chat search. `types` is as for the sidebar. */
+export type ExtensionThreadItems = Pick<ExtensionSidebar, "types"> & {
+  items: (Pick<ExtensionSidebar["items"][number], "type" | "id" | "title"> & {
+    archived?: true;
+    thread: NonNullable<ExtensionSidebar["items"][number]["thread"]>;
+  })[];
+};
+
 export type ExtensionSidebarAction = { type: string; id: string } & ({ rename: string } | { action: string });
 
 export type PrivateThreadOptions = { title: string; hiddenFromSidebar?: boolean };
@@ -2492,6 +2500,8 @@ export interface Extension {
    * `userId` is the account ID, or `local` on a single-user gateway.
    */
   getSidebar?(person: { userId: string }): Promise<ExtensionSidebar>;
+  /** Every chat of this extension that the person may open, also an archived one. Fast, with no other data. */
+  getThreadItems?(person: { userId: string }): Promise<ExtensionThreadItems>;
   /** Runs a rename or a row action of one item. Check the access of this person again. */
   runSidebarAction?(person: { userId: string }, action: ExtensionSidebarAction): Promise<void>;
   /** POST patterns relative to the page prefix; extension-issued tokens replace cookies. */
@@ -2600,6 +2610,7 @@ export const ExtensionDefinitionSchema = z.object({
   registerRoutes: z.function().args(z.unknown()).returns(z.void()),
   registerPageRoutes: z.function().args(z.unknown()).returns(z.void()).optional(),
   getSidebar: z.function().optional(),
+  getThreadItems: z.function().optional(),
   runSidebarAction: z.function().optional(),
   tokenAuthenticatedRoutes: z.array(z.object({ method: z.literal("POST"), path: z.string().startsWith("/") })).optional(),
   start: z.function().args(z.unknown()).returns(z.promise(z.void())),
@@ -3214,12 +3225,30 @@ export type FeedPart =
 
 export type FeedDetail = FeedMessage & { reasoning: string[]; toolCalls: FeedToolCall[]; parts?: FeedPart[] };
 export type FeedHit = Pick<FeedMessage, "id" | "timestamp"> & { role: "user" | "assistant"; snippet: string };
+/** The item of an extension that a thread is the chat of, such as a project. */
+export type ChatSearchItem = {
+  extension: string; id: string; title: string;
+  type: { id: string; name: string; icon: string };
+  archived?: true;
+  /** As in the sidebar item, for example "Lead". */
+  role?: string;
+  /** The page beside the chat, such as the Board. */
+  panel?: { name: string; icon: string; path: string };
+};
 /** A hit of `GET /api/chat-search`: a message of a Main chat, an agent thread, a room or a room thread. */
-export type ChatSearchHit = FeedHit & { threadId?: string; threadTitle?: string } & (
+export type ChatSearchHit = FeedHit & { threadId?: string; threadTitle?: string; item?: ChatSearchItem } & (
   | { kind: "chat"; agentId: string; agentName: string; avatar?: string }
   | { kind: "room"; roomId: string; roomName: string; sender: string }
 );
-export type ChatSearchResult = { items: ChatSearchHit[]; capped: boolean };
+/** A closed thread, or an archived item of an extension, whose own name matches the search. */
+export type ClosedChat = { threadId: string; title: string; lastMessageAt?: number } & (
+  /** `item` is an archived item. */
+  | { kind: "chat"; agentId: string; agentName: string; avatar?: string; item?: ChatSearchItem }
+  /** `messageId` is the newest message of the thread: a link to it shows the thread and does not reopen it. */
+  | { kind: "room"; roomId: string; roomName: string; messageId: string }
+);
+/** A new gateway always sends `closedChats`. An older one does not. */
+export type ChatSearchResult = { items: ChatSearchHit[]; capped: boolean; closedChats?: ClosedChat[] };
 export type FeedLive = Pick<FeedDetail, "text" | "reasoning" | "toolCalls"> & { runId?: string; plan?: TurnPlan; activity?: string; /** Thinking, text and calls in the order they happened. */ parts?: FeedPart[] };
 
 export type RoomRunStatus = { agentId: string; messageId: string; runId: string; startedBy: { id: string; name: string } };

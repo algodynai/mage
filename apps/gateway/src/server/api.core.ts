@@ -2253,6 +2253,7 @@ api.get("/chat-search", async (c) => {
     agents: await getVisibleAgents(c),
     durableWeb,
     ...(mayUseRooms && { rooms }),
+    threadItems: sidebarExtensions.threadItems,
     signal: c.req.raw.signal,
   }));
 });

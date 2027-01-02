@@ -1,4 +1,4 @@
-import { Icon } from "./ui/Icon";
+import { Icon, iconName } from "./ui/Icon";
 import { Button } from "./ui/Button";
 import {
   batch,
@@ -26,6 +26,8 @@ import { AgentAvatarFill } from "./AgentAvatarFill";
 import { searchTime } from "../lib/search-time";
 import { goToResults, recentResults, type PaletteResult } from "./palette/results";
 import { createResultSources } from "./palette/sources";
+import { rememberArchivedItem } from "../lib/extension-items";
+import type { ClosedRow } from "./palette/closed-results";
 
 /** A conversation hit, with the linked gateway that answered it. */
 type ChatHit = ChatSearchHit & { gateway?: string };
@@ -55,6 +57,8 @@ type ChatRun = {
   /** The linked gateways that did not answer. */
   failed: (names: string[]) => void;
   hits: (hits: ChatHit[]) => void;
+  /** The closed threads and archived items whose name matches. */
+  closed: (chats: ClosedRow[]) => void;
 };
 
 /** One request to each gateway. It rejects only when the local gateway fails. */
@@ -71,6 +75,8 @@ async function searchChats(query: string, signal: AbortSignal, run: ChatRun) {
       else capped.push(gateway);
       run.capped([...capped]);
     }
+    // An older gateway sends no closed chats.
+    run.closed((result.closedChats ?? []).map((chat) => ({ ...chat, gateway })));
     run.hits(result.items.map((hit) => ({ ...hit, gateway })));
   };
   const searchLinked = async (name: string) => {
@@ -126,12 +132,13 @@ export function SearchPalette(props: { onClose: () => void }) {
   const [pending, setPending] = createSignal<string[]>([]);
   const [capped, setCapped] = createSignal<(string | undefined)[]>([]);
   const [failed, setFailed] = createSignal<string[]>([]);
+  const [closed, setClosed] = createSignal<ClosedRow[]>([]);
   let inputRef!: HTMLInputElement;
   let listRef: HTMLDivElement | undefined;
   const location = useLocation();
   // With Natural conversations off, the sidebar lists sessions, so no source starts.
   const durable = useDurableMode();
-  const sources = createMemo(() => durable() ? untrack(() => createResultSources(location, () => props.onClose())) : []);
+  const sources = createMemo(() => durable() ? untrack(() => createResultSources(location, () => props.onClose(), closed)) : []);
   const typed = () => query().trim();
   const recent = createMemo(() => typed() ? [] : recentResults(sources()));
   const goTo = createMemo(() => typed() ? goToResults(sources(), typed()) : []);
@@ -205,6 +212,9 @@ export function SearchPalette(props: { onClose: () => void }) {
         ? `#legacy-message=${item.messageIndex}` : "";
       navigate(`${chat}?session=${encodeURIComponent(item.sessionId)}${anchor}`);
     } else {
+      if (item.kind === "chat" && item.item?.archived && item.threadId !== undefined) {
+        rememberArchivedItem({ gateway: item.gateway, agentId: item.agentId, threadId: item.threadId }, item.item);
+      }
       const page = item.kind === "chat" ? `/chat/${encodeURIComponent(item.agentId)}`
         : roomHref({ id: rawAgentId(item.roomId, item.gateway), gateway: item.gateway });
       const thread = item.threadId === undefined ? "" : `?thread=${encodeURIComponent(item.threadId)}`;
@@ -212,9 +222,20 @@ export function SearchPalette(props: { onClose: () => void }) {
       navigate(`${page}${thread}#m=${encodeURIComponent(item.id)}`, { state: { feedSearch: Date.now() } });
     }
   };
+  /** Closed rows show above other rows, so new ones leave the selection where it is. A stale hit is not held. */
+  const showClosed = (chats: ClosedRow[]) => {
+    const first = selected();
+    const kept = goTo().some((result) => result.key === first)
+      || (!stale() && items().some((hit) => hitKey(hit) === first));
+    if (kept && chats.some((chat) => !closed().includes(chat))) setChosen(first);
+    setClosed(chats);
+  };
   createEffect(on([() => query().trim(), retry], ([value]) => {
     batch(() => {
-      if (!value) setItems([]);
+      if (!value) {
+        setItems([]);
+        setClosed([]);
+      }
       setStale(items().length > 0);
       setPending([]);
       setCapped([]);
@@ -228,6 +249,7 @@ export function SearchPalette(props: { onClose: () => void }) {
     const timer = setTimeout(() => {
       let chatHits: ChatHit[] = [];
       let sessionHits: SessionSearchResult[] = [];
+      let closedChats: ClosedRow[] = [];
       const publish = () => {
         if (!current) return;
         const next = [
@@ -235,8 +257,9 @@ export function SearchPalette(props: { onClose: () => void }) {
           ...sessionHits.filter((hit) => !isOlderChat(hit)),
           ...sessionHits.filter(isOlderChat),
         ];
-        if (stale() && !next.length) return;
+        if (stale() && !next.length && !closedChats.length) return;
         batch(() => {
+          showClosed(closedChats);
           setStale(false);
           setItems(next);
         });
@@ -250,6 +273,7 @@ export function SearchPalette(props: { onClose: () => void }) {
           pending: (names) => current && setPending(names),
           capped: (gateways) => current && setCapped(gateways),
           failed: (names) => current && setFailed(names),
+          closed: (chats) => { closedChats = [...closedChats, ...chats]; },
           hits: (result) => {
             chatHits = [...chatHits, ...result].sort((a, b) => b.timestamp - a.timestamp);
             publish();
@@ -261,6 +285,7 @@ export function SearchPalette(props: { onClose: () => void }) {
         if (!current) return;
         batch(() => {
           if (stale()) setItems([]);
+          showClosed(closedChats);
           setStale(false);
           setLoading(false);
         });
@@ -339,6 +364,8 @@ export function SearchPalette(props: { onClose: () => void }) {
   };
   const renderOption = (item: SearchHit) => {
     const time = searchTime("sessionId" in item ? item.lastActivity : item.timestamp);
+    // A hit of the chat of an item, such as a project, shows as the item and not as a thread of an agent.
+    const chatItem = "kind" in item ? item.item : undefined;
     return (
       <button
         class="session-search-result"
@@ -350,7 +377,8 @@ export function SearchPalette(props: { onClose: () => void }) {
         onClick={() => open(item)}
       >
         <span class="session-search-avatar" aria-hidden="true">
-          {"kind" in item && item.kind === "room"
+          {chatItem ? <Icon name={iconName(chatItem.type.icon)} aria-hidden="true" />
+            : "kind" in item && item.kind === "room"
             ? "#"
             : <AgentAvatarFill avatar={item.avatar} agentId={item.agentId} />}
         </span>
@@ -358,12 +386,12 @@ export function SearchPalette(props: { onClose: () => void }) {
           <b class="session-search-title">
             {"sessionId" in item
               ? <Highlight text={item.title || item.firstUserMessage || item.sessionId} query={query()} />
-              : item.kind === "room" ? item.roomName : item.agentName}
+              : item.kind === "room" ? item.roomName : chatItem?.title ?? item.agentName}
           </b>
           <Show when={"gateway" in item && item.gateway}>
             {(gateway) => <span class="session-search-muted">@{gateway()}</span>}
           </Show>
-          <Show when={"kind" in item && item.threadTitle}>
+          <Show when={!chatItem && "kind" in item && item.threadTitle}>
             {(title) => <span class="session-search-muted session-search-thread">· {title()}</span>}
           </Show>
           <Show when={"sessionId" in item ? agentName(item.agentId)

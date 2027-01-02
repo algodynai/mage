@@ -56,6 +56,11 @@
       "import": "./dist/local-profile.js",
       "types": "./dist/local-profile.d.ts"
     },
+    "./name-match": {
+      "development": "./src/name-match.ts",
+      "import": "./dist/name-match.js",
+      "types": "./dist/name-match.d.ts"
+    },
     "./activity-summary": {
       "development": "./src/activity-summary.ts",
       "import": "./dist/activity-summary.js",

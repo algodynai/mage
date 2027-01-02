@@ -680,6 +680,16 @@ async function promptText(project: Project, sandboxed: boolean): Promise<string>
   ].join("\n");
 }
 
+const PROJECT_TYPE = { id: "project", name: "Project", icon: "square-kanban" };
+
+/** The chat of a project, as the sidebar and the chat search name it. */
+const projectThread = (project: Project) => ({
+  agentId: project.leadAgentId,
+  id: project.threadId,
+  ...(project.leadAgentId === LEAD && { role: "Lead" }),
+  panel: { name: "Board", icon: "square-kanban", path: `/x/projects/board/${project.id}` },
+});
+
 export const projectsExtension: Extension = {
   id: "projects",
   displayName: "Projects",
@@ -760,18 +770,13 @@ export const projectsExtension: Extension = {
     const tasksOf = sidebarTasks(taskHost(), store, paths);
     return {
       newProject: await canCreateProject(context.getConfig(), userId),
-      types: [{ id: "project", name: "Project", icon: "square-kanban" }, { id: "list", name: "Project list", icon: "folder-kanban" }],
+      types: [PROJECT_TYPE, { id: "list", name: "Project list", icon: "folder-kanban" }],
       // The saved sidebar order of each person has the IDs of the list item, so they must not change.
       items: [...owner ? [{ type: "list", id: "all", title: "Projects", list: "project" }] : [], ...await Promise.all(projects.map(async (project) => ({
         type: "project",
         id: project.id,
         title: project.title,
-        thread: {
-          agentId: project.leadAgentId,
-          id: project.threadId,
-          ...(project.leadAgentId === LEAD && { role: "Lead" }),
-          panel: { name: "Board", icon: "square-kanban", path: `/x/projects/board/${project.id}` },
-        },
+        thread: projectThread(project),
         ...await tasksOf(project),
         ...await sidebarPills(project, paths),
         canRename: true,
@@ -787,6 +792,21 @@ export const projectsExtension: Extension = {
     if ("rename" in action) await store.rename(owner, action.id, action.rename);
     else await archive(owner, action.id, true);
     context.notifySidebarChanged?.(owner);
+  },
+  async getThreadItems({ userId }) {
+    const { context, store } = running();
+    const owner = await projectAccount(context.getConfig(), userId);
+    const projects = owner ? await store.list(owner) : [];
+    return {
+      types: [PROJECT_TYPE],
+      items: projects.map((project) => ({
+        type: "project",
+        id: project.id,
+        title: project.title,
+        ...(project.status === "archived" && { archived: true as const }),
+        thread: projectThread(project),
+      })),
+    };
   },
   // The switch of one agent does not count here: it takes the tools away, not the thread.
   async getPrivateThreadScope(agent, { owner, threadId }) {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { ChatSearchHit, FeedWindow } from "@mage/shared";
+import type { ChatSearchResult, FeedWindow } from "@mage/shared";
 import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
@@ -19,7 +19,7 @@ async function post(gateway: Gateway, user: User, pathname: string, body: object
 async function search(gateway: Gateway, query: string, user: User = "local") {
   const response = await gateway.request(user, "/api/chat-search?q=" + encodeURIComponent(query));
   expect(response.status).toBe(200);
-  return await response.json() as { items: ChatSearchHit[]; capped: boolean };
+  return await response.json() as ChatSearchResult;
 }
 
 async function feed(gateway: Gateway, path: string, user: User = "local") {
@@ -90,6 +90,67 @@ it("finds room and room thread messages, also in closed threads, and leaves read
   }
 }, 30_000);
 
+it("finds a closed thread of an agent by its own name, and it stays closed", async () => {
+  const gateway = await startDurableTestGateway();
+  try {
+    const close = (thread: { id: string; generation: number }) =>
+      post(gateway, "local", agent + "/threads/" + thread.id + "/close", { generation: thread.generation });
+    const thread = (title: string) => post(gateway, "local", agent + "/threads", { title });
+    const older = await thread("Lantern paint");
+    await send(gateway, "Paint it.", "Painted.", older.id);
+    await close(older);
+    const newer = await thread("Lantern wiring");
+    await send(gateway, "Fix it.", "Fixed.", newer.id);
+    await close(newer);
+    const open = await thread("Lantern shelf");
+    await send(gateway, "Build it.", "Built.", open.id);
+    await close(await thread("Lantern without a message"));
+
+    const closed = { kind: "chat", agentId: "pilot", agentName: expect.any(String), lastMessageAt: expect.any(Number) };
+    expect((await search(gateway, "lant")).closedChats).toEqual([
+      { ...closed, threadId: newer.id, title: "Lantern wiring" },
+      { ...closed, threadId: older.id, title: "Lantern paint" },
+    ]);
+    // The name of the agent does not bring its closed threads, and a word of a message is not a name.
+    expect((await search(gateway, "pilot")).closedChats).toEqual([]);
+    expect((await search(gateway, "painted")).closedChats).toEqual([]);
+    expect(await search(gateway, "  ")).toEqual({ items: [], capped: false, closedChats: [] });
+    const threads = await (await gateway.request("local", agent + "/threads")).json() as { id: string; closed: boolean }[];
+    expect(threads.find(({ id }) => id === newer.id)!.closed).toBe(true);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("finds a closed thread of a room by its own name, with its newest message", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: true });
+  try {
+    const { id } = await post(gateway, "local", "/api/chat-projects", { name: "Orchard" });
+    const room = "/api/rooms/" + id;
+    const thread = await post(gateway, "local", room + "/threads", {});
+    const say = (message: string, clientSendId: string) =>
+      post(gateway, "local", room + "/threads/" + thread.id + "/messages", { clientSendId, message });
+    await say("Hang each lantern high.", "t1");
+    await say("Use brass hooks.", "t2");
+    const empty = await post(gateway, "local", room + "/threads", {});
+    await post(gateway, "local", room + "/threads/" + empty.id + "/close", { generation: 1 });
+    expect((await search(gateway, "lantern")).closedChats).toEqual([]);
+    await post(gateway, "local", room + "/threads/" + thread.id + "/close", { generation: 1 });
+
+    expect((await search(gateway, "lantern")).closedChats).toEqual([{
+      kind: "room", roomId: id, roomName: "Orchard", threadId: thread.id, title: "Hang each lantern high.",
+      messageId: "t_2", lastMessageAt: expect.any(Number),
+    }]);
+    // The name of the room does not bring its closed threads, and a thread with no message gives no entry.
+    expect((await search(gateway, "orchard")).closedChats).toEqual([]);
+    expect((await search(gateway, "new thread")).closedChats).toEqual([]);
+    expect((await (await gateway.request("local", room + "/threads")).json()).items)
+      .toMatchObject([{ closed: true }, { closed: true }]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
 it("answers the 50 newest hits and says that more exist", async () => {
   const gateway = await startDurableTestGateway({ enableDurableMode: true });
   try {
@@ -119,6 +180,16 @@ it("never gives a user the private chats of another user or a room that they can
     expect((await search(gateway, "lantern", "alice")).items.map(({ snippet }) => snippet))
       .toEqual(["Room lantern.", "The lantern is in the thread.", "Alice keeps a secret lantern."]);
     expect((await search(gateway, "lantern", "bob")).items).toEqual([]);
+
+    const closed = await post(gateway, "alice", agent + "/threads", { title: "Quiet orchard" });
+    await send(gateway, "Prune.", "Pruned.", closed.id, "alice");
+    await post(gateway, "alice", agent + "/threads/" + closed.id + "/close", { generation: closed.generation });
+    const aside = await post(gateway, "alice", "/api/rooms/" + id + "/threads", {});
+    await post(gateway, "alice", "/api/rooms/" + id + "/threads/" + aside.id + "/messages", { clientSendId: "q1", message: "Quiet aside." });
+    await post(gateway, "alice", "/api/rooms/" + id + "/threads/" + aside.id + "/close", { generation: 1 });
+    const closedNames = async (user: User) => (await search(gateway, "quiet", user)).closedChats!.map(({ title }) => title).sort();
+    expect(await closedNames("alice")).toEqual(["Quiet aside.", "Quiet orchard"]);
+    expect(await closedNames("bob")).toEqual([]);
 
     await post(gateway, "alice", "/api/rooms/" + id + "/members", { userId: gateway.accountId("bob"), mode: "read" });
     const bobUnread = async () => (await (await gateway.request("bob", "/api/rooms")).json()).items[0].unread;

@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { ExtensionSidebarSchema, getUserFacingErrorMessage, isExtensionPageUrl, type Extension, type GatewayConfig } from "@mage/shared";
+import { ExtensionSidebarSchema, getUserFacingErrorMessage, isExtensionPageUrl, type ChatSearchItem, type Extension, type GatewayConfig } from "@mage/shared";
 import { z } from "zod";
 import { getAgent } from "../config/index.js";
 import { envLimit } from "../config/limits.js";
@@ -26,11 +26,15 @@ const actionSchema = z.union([
   z.object({ ...target, action: z.string().min(1) }).strict(),
 ]);
 
-/** The gateway adds `reply` and `workers` to a thread item. A linked gateway sends them, and an extension cannot set them. */
+/**
+ * The gateway adds `reply` and `workers` to a thread item. A linked gateway sends them, and an extension cannot set them.
+ * `archived` is of `getThreadItems` only.
+ */
 const AnswerSchema = ExtensionSidebarSchema.extend({
   items: z.array(ExtensionSidebarSchema.shape.items.element.extend({
     reply: z.object({ startedAt: z.number(), finishedAt: z.number() }).optional(),
     workers: z.number().int().nonnegative().optional(),
+    archived: z.literal(true).optional().catch(undefined),
   })),
 });
 type Item = z.infer<typeof AnswerSchema>["items"][number];
@@ -76,6 +80,12 @@ function thrownBy(hook: unknown): { error: Error; userFacing?: string; slow?: bo
     return { error: new Error("Threw a value that cannot be read") };
   }
 }
+
+/**
+ * The items of extensions that threads are the chats of, by agent ID, thread ID and then extension ID. Any extension can
+ * name any thread, so only the item of the extension that made the thread counts.
+ */
+export type ThreadItems = Map<string, Map<string, Map<string, ChatSearchItem>>>;
 
 /** The key of one item. The local gateway is an empty part. */
 const itemKey = (...parts: string[]) => ["ext", ...parts.map(encodeURIComponent)].join("/");
@@ -180,8 +190,8 @@ async function askLink(gateway: RemoteGateway) {
 }
 
 /**
- * The sidebar items of extensions: the reads, their checks, the last known answers, the routes and the kind for the
- * saved order.
+ * The items of extensions: the sidebar reads, their checks, the last known answers, the routes and the kind for the
+ * saved order, and the thread items of the chat search.
  */
 export function createSidebarExtensions(deps: {
   getRuntime(): ExtensionRuntime;
@@ -189,7 +199,7 @@ export function createSidebarExtensions(deps: {
   getUserId(c: Context): Promise<string | undefined>;
   isMultiUser(): boolean;
   dataDir: string;
-}): { routes: Hono; kind: SidebarKind } {
+}): { routes: Hono; kind: SidebarKind; threadItems(userId: string): Promise<ThreadItems> } {
   const routes = new Hono();
   /**
    * The item keys of the last answer, by person, then gateway, then extension. A restart empties it.
@@ -208,10 +218,10 @@ export function createSidebarExtensions(deps: {
     answersOf(userId).set("", local.set(extensionId, keys));
   }
 
-  function providers() {
+  function providers(hook: "getSidebar" | "getThreadItems" = "getSidebar") {
     const runtime = deps.getRuntime();
     const config = deps.getConfig();
-    return runtime.getLoadedExtensions().filter((extension) => extension.getSidebar && runtime.isEnabled(extension.id, config));
+    return runtime.getLoadedExtensions().filter((extension) => extension[hook] && runtime.isEnabled(extension.id, config));
   }
 
   const durableWeb = (c: Context) => (c.env as { durableWeb?: DurableWeb } | undefined)?.durableWeb;
@@ -264,9 +274,33 @@ export function createSidebarExtensions(deps: {
     }
   }
 
-  async function checked(extension: Extension, userId: string) {
-    const answer = await within(envLimit("MAGE_SIDEBAR_LIST_TIMEOUT_MS", LIST_TIMEOUT_MS), () => extension.getSidebar!({ userId }));
+  async function checked(extension: Extension, userId: string, hook: "getSidebar" | "getThreadItems" = "getSidebar") {
+    const answer = await within(envLimit("MAGE_SIDEBAR_LIST_TIMEOUT_MS", LIST_TIMEOUT_MS), () => extension[hook]!({ userId }));
     return checkAnswer(extension.id, extension.displayName, "", answer);
+  }
+
+  /** What `getThreadItems` of each extension names for the person. A failed or slow extension names nothing. */
+  async function threadItems(userId: string) {
+    const found: ThreadItems = new Map();
+    await Promise.all(providers("getThreadItems").map(async (extension) => {
+      try {
+        const { types, items } = await checked(extension, userId, "getThreadItems");
+        for (const { type, id, title, archived, thread } of items) {
+          if (!thread) continue;
+          const threads = found.get(thread.agentId) ?? new Map<string, Map<string, ChatSearchItem>>();
+          const claims = threads.get(thread.id) ?? new Map<string, ChatSearchItem>();
+          found.set(thread.agentId, threads.set(thread.id, claims.set(extension.id, {
+            extension: extension.id, id, title, type: types.find((declared) => declared.id === type)!,
+            ...(archived && { archived }), ...(thread.role && { role: thread.role }), ...(thread.panel && { panel: thread.panel }),
+          })));
+        }
+      } catch (error) {
+        logWarn(`[extensions] "${extension.id}" thread items are unavailable`, {
+          extensionId: extension.id, reason: thrownBy(error).error.message,
+        });
+      }
+    }));
+    return found;
   }
 
   /** The account of the request, `local` on a single-user gateway, or nothing without a needed account. */
@@ -351,5 +385,5 @@ export function createSidebarExtensions(deps: {
     },
   };
 
-  return { routes, kind };
+  return { routes, kind, threadItems };
 }

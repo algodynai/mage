@@ -4,6 +4,7 @@ import { fireEvent, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { A, Route, Router } from "@solidjs/router";
 import { ChatView } from "./ChatView";
+import { openSessionSearch, SessionSearch } from "./SessionSearch";
 import { setImpersonationStatus } from "./ImpersonationBanner";
 import { ToolbarOnlyShell } from "./ChatView.test-shell";
 import { clearCached, putCached } from "../api/cache";
@@ -111,6 +112,7 @@ async function mount({ agentId = "lead", phone = false, width, threadsAsTabs = t
     <Route path="/chat/:agentId/:view?" component={() => <>
       <ToolbarOnlyShell><ChatView /></ToolbarOnlyShell>
       <ToastHost />
+      <SessionSearch />
       <A href={`/chat/${encodeURIComponent(agentId)}`} state={{ newThread: {} }}>Sidebar: new thread</A>
     </>} />
     <Route path="/" component={() => <p>Chats</p>} />
@@ -1252,4 +1254,43 @@ it("closes only an open picker on a tap outside its sheet on a phone", async () 
   if (fireEvent.pointerDown(sheet, { clientY: -1 })) fireEvent.mouseDown(dialog()!.parentElement!);
   expect(field("Model").getAttribute("aria-expanded")).toBe("false");
   expect(dialog()).toBeTruthy();
+});
+
+it.each([
+  ["its name", { items: [], closedChats: "row" }],
+  ["a message of it", { items: "hit", closedChats: [] }],
+])("opens an archived project from the palette by %s as a project with its Board", async (_, found) => {
+  give(projects());
+  const item = { extension: "projects", id: "old", title: "Billing import", archived: true, role: "Lead",
+    type: { id: "project", name: "Project", icon: "square-kanban" },
+    panel: { name: "Board", icon: "square-kanban", path: "/x/projects/board/old" } };
+  const chat = { kind: "chat", agentId: "lead", agentName: "Project Lead", threadId: "t-9", item };
+  const answer = {
+    items: found.items === "hit" ? [{ ...chat, id: "m_1", role: "user", snippet: "Billing invoices", timestamp: Date.now(), threadTitle: item.title }] : [],
+    capped: false,
+    closedChats: found.closedChats === "row" ? [{ ...chat, title: item.title, lastMessageAt: Date.now() }] : [],
+  };
+  const { header, view, shown } = await mount({ path: "/chat/lead", width: 1400, respond: (url) => {
+    if (url.includes("/api/chat-search")) return Response.json(answer);
+    if (url === "/api/me/sidebar-arrangement") return Response.json({ items: [], pinned: [], groups: [] });
+    if (url === "/api/me/agent-activity") return Response.json({ agents: {}, threads: [], threadGateways: {} });
+    if (url === "/api/rooms") return Response.json({ items: [] });
+    if (url === "/api/relay/gateways") return Response.json({ gateways: [] });
+    if (url.startsWith("/api/agents/sessions/search")) return Response.json({ items: [] });
+  } });
+  await vi.waitFor(() => expect(view.getByText("Four areas have no tests.")).toBeTruthy());
+  openSessionSearch();
+  const input = await vi.waitFor(() => view.getByRole<HTMLInputElement>("combobox", { name: "Search chats" }));
+  fireEvent.input(input, { target: { value: "billing" } });
+  const row = await vi.waitFor(() => view.getByRole("option", { name: /Billing import/ }));
+  row.click();
+  await shown("Billing import");
+  expect(header().getByRole("button", { name: "Board" })).toBeTruthy();
+  expect(header().getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Board"]);
+  await vi.waitFor(() => expect(view.getByRole("region", { name: "Board" })).toBeTruthy());
+  // The sidebar answer never has an archived item, so the next read leaves the page as it is.
+  window.dispatchEvent(new Event("focus"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(header().getByRole("heading", { name: "Billing import" })).toBeTruthy();
+  expect(location.search).toBe("?thread=t-9");
 });

@@ -1031,6 +1031,145 @@ describe("command palette", () => {
     await listed(["New sidebar", "Iris", "website", "Jony", "Empty thread", "Pom"]);
   });
 
+  const kanban = { id: "project", name: "Project", icon: "square-kanban" };
+  const board = { name: "Board", icon: "square-kanban", path: "/x/projects/board/imp" };
+  const archived = { extension: "projects", id: "imp", title: "Billing import", type: kanban, archived: true, role: "Lead", panel: board };
+  const closedProject = (minutes: number) => ({ kind: "chat", agentId: "lead", agentName: "Project Lead", threadId: "imp1",
+    title: "Billing import", lastMessageAt: ago(minutes), item: archived });
+  const closedThread = (title: string, minutes: number, more: object = {}) =>
+    ({ kind: "chat", agentId: "pom", agentName: "Pom", threadId: "c1", title, lastMessageAt: ago(minutes), ...more });
+  const closedRoomThread = (title: string, minutes: number, more: object = {}) =>
+    ({ kind: "room", roomId: "web", roomName: "website", threadId: "c2", messageId: "t_4", title, lastMessageAt: ago(minutes), ...more });
+  const closedAnswer = (...closedChats: object[]) => Response.json({ items: [], capped: false, closedChats });
+
+  it("shows closed threads and archived projects below the active name matches, only when the person types", async () => {
+    world.extensions = [projects];
+    world.rooms = [room("web", "website", 20), room("bill", "billing", 30)];
+    world.threads = [thread("t1", "Export", 9, { agentId: "iris" })];
+    world.chat = () => closedAnswer(closedThread("Billing notes", 1), closedRoomThread("Billing refunds", 2), closedProject(3));
+    await openPalette("/agents");
+    await listed(["Billing tests", "Export", "Iris", "website", "billing", "Jony", "Pom"]);
+    typeQuery("bill");
+    await listed(["Billing tests", "billing", "Billing notes", "Billing refunds", "Billing import"]);
+    expect(options().slice(2).map((option) => option.textContent)).toEqual([
+      "Billing notesClosed thread with Pom1m", "#Billing refundsClosed thread in #website2m", "Billing importArchived project3m",
+    ]);
+    expect(options().slice(2).map((option) => option.getAttribute("href"))).toEqual([
+      "/chat/pom?thread=c1", "/rooms/web?thread=c2#m=t_4", "/chat/lead?thread=imp1",
+    ]);
+    expect(options()[3]!.querySelector(".session-search-sign")?.textContent).toBe("#");
+    expect(options().slice(2).map((option) => option.querySelector('[role="img"]'))).toEqual([null, null, null]);
+    expect(selected()).toBe("Billing tests");
+    // A row that does not match the new text goes at once, while the search runs.
+    typeQuery("billing ref");
+    expect(names()).toEqual(["Billing refunds"]);
+    press("Enter");
+    await vi.waitFor(() => expect(url()).toBe("/rooms/web?thread=c2#m=t_4"));
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("puts closed rows before the threads of a matching agent, and the name of that agent brings none", async () => {
+    world.threads = [thread("t1", "New sidebar", 8, { agentId: "jony" })];
+    world.chat = () => closedAnswer(closedThread("Jony handbook", 500, { agentId: "jony", agentName: "Jony" }), closedThread("Old plan", 1, { threadId: "c3", agentId: "jony", agentName: "Jony" }));
+    await openPalette();
+    typeQuery("jony");
+    await listed(["Jony", "Jony handbook", "New sidebar"]);
+  });
+
+  it("shows no closed row for the answer of an older gateway", async () => {
+    await openPalette();
+    await listed(["New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    typeQuery("web");
+    await vi.waitFor(() => expect(container.querySelector('.session-search-progress')).toBeNull());
+    expect(names()).toEqual(["website"]);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('.session-search-failed')).toBeNull();
+  });
+
+  it("shows and opens the closed rows of a linked gateway", async () => {
+    world.linkedRooms = [room("r9", "band", 4)];
+    world.chat = (url) => url.startsWith("/api/relay/gateways/mbp/") ? closedAnswer(
+      closedThread("Probe notes", 2, { agentId: "scout@mbp", agentName: "Scout" }),
+      closedRoomThread("Probe takes", 3, { roomId: "r9@mbp", roomName: "band" }),
+    ) : closedAnswer();
+    await openPalette("/agents");
+    typeQuery("probe");
+    await listed(["Probe notes", "Probe takes"]);
+    expect(options().map((option) => option.textContent)).toEqual([
+      "Probe notes@mbp · Closed thread with Scout2m", "#Probe takes@mbp · Closed thread in #band3m",
+    ]);
+    expect(options().map((option) => option.getAttribute("href"))).toEqual([
+      "/chat/scout%40mbp?thread=c1", "/rooms/mbp/r9?thread=c2#m=t_4",
+    ]);
+  });
+
+  it("shows the row of the sidebar alone for a thread or item that the answer still has as closed", async () => {
+    world.extensions = [projects];
+    world.threads = [thread("t1", "Billing export", 8, { agentId: "jony" })];
+    world.chat = () => closedAnswer(
+      closedThread("Billing export", 1, { agentId: "jony", agentName: "Jony", threadId: "t1" }),
+      { ...closedProject(2), threadId: "th1", title: "Billing tests" },
+      closedProject(3),
+    );
+    await openPalette();
+    typeQuery("bill");
+    await listed(["Billing tests", "Billing export", "Billing import"]);
+    expect(options().map((option) => option.textContent)).toEqual([
+      "Billing testsProject5m", "Billing exportThread with Jony8m", "Billing importArchived project3m",
+    ]);
+  });
+
+  it("keeps the selected row when closed rows arrive above it", async () => {
+    let reply!: (response: Response) => void;
+    world.chat = () => new Promise((resolve) => { reply = resolve; });
+    await openPalette();
+    await listed(["New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    // Only a thread of a matching agent: its name alone does not match.
+    typeQuery("jony side");
+    expect(names()).toEqual(["New sidebar"]);
+    await vi.waitFor(() => expect(reply).toBeDefined());
+    reply(closedAnswer(closedThread("Jony side notes", 1)));
+    await listed(["Jony side notes", "New sidebar"]);
+    expect(selected()).toBe("New sidebar");
+    // A new text selects the first row again.
+    typeQuery("jony sid");
+    expect(selected()).toBe("Jony side notes");
+  });
+
+  it("keeps a selected message when the closed rows of a linked gateway arrive later", async () => {
+    world.linkedRooms = [room("r9", "band", 4)];
+    let reply!: (response: Response) => void;
+    world.chat = (url) => url.startsWith("/api/relay/gateways/mbp/")
+      ? new Promise((resolve) => { reply = resolve; })
+      : answer([chatHit("The harvest is in.", ago(2), { threadId: "c9" })]);
+    await openPalette("/agents");
+    typeQuery("harvest");
+    await listed(["Pif"]);
+    await vi.waitFor(() => expect(reply).toBeDefined());
+    reply(closedAnswer(closedThread("Harvest notes", 1, { agentId: "scout@mbp", agentName: "Scout" })));
+    await listed(["Harvest notes", "Pif"]);
+    expect(selected()).toBe("Pif");
+    press("Enter");
+    await vi.waitFor(() => expect(url()).toBe("/chat/pif?thread=c9#m=m_1"));
+  });
+
+  it("shows a message of a project with its icon and name, never with the name of the lead", async () => {
+    const hit = (role: string, id: string, minutes: number) => chatHit("The invoices are in.", ago(minutes), {
+      agentId: "lead", agentName: "Project Lead", id, role, threadId: "imp1", threadTitle: "Billing import", item: archived,
+    });
+    world.chat = () => answer([hit("user", "m_2", 2), hit("assistant", "m_3", 3)]);
+    await openPalette("/agents");
+    typeQuery("invoices");
+    await listed(["Billing import", "Billing import"]);
+    expect(options().map((option) => option.textContent)).toEqual([
+      "Billing import· You2mThe invoices are in.", "Billing import3mThe invoices are in.",
+    ]);
+    const face = options()[0]!.querySelector(".session-search-avatar")!;
+    expect(face.querySelector(".lucide-square-kanban")).not.toBeNull();
+    options()[1]!.click();
+    await vi.waitFor(() => expect(url()).toBe("/chat/lead?thread=imp1#m=m_3"));
+  });
+
   it("has a close button for a phone", async () => {
     await openPalette();
     container.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();

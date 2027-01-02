@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import type { Extension } from "@mage/shared";
+import type { ChatSearchResult, Extension } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { fixtureThreadOwner } from "../test-utils/durable-gateway.js";
 import { call, request, sendId, startGateway, type Gateway, type User } from "../test-utils/projects-gateway.js";
@@ -921,6 +921,103 @@ it("accepts an interrupt send that the gateway stored before the right went", as
     expect((await gateway.postMessage("alice", "Plant the quinces.", { sessionId, clientSendId: "interrupt" })).status).toBe(202);
     await gateway.waitForIdle("alice", sessionId);
     expect(gateway.callCount()).toBe(calls);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+// ALG-1310: ⌘K finds archived projects by name, and the messages of project chats.
+async function chatSearch(gateway: Gateway, query: string, user: User = "local") {
+  const response = await gateway.request(user, "/api/chat-search?q=" + encodeURIComponent(query));
+  expect(response.status).toBe(200);
+  return await response.json() as ChatSearchResult;
+}
+
+const projectChat = (id: string, title: string, lead: { role?: string }, projectId: string) => ({
+  extension: "projects", id: projectId, title, type: { id: "project", name: "Project", icon: "square-kanban" },
+  ...lead, panel: { name: "Board", icon: "square-kanban", path: "/x/projects/board/" + id },
+});
+
+it("finds an archived project by its name, and the messages of active and archived project chats", async () => {
+  const gateway = await startGateway();
+  try {
+    const create = async (title: string, lead?: string) =>
+      (await call(gateway, "project_create", { title, ...(lead && { lead }) })).json();
+    const kiln = await create("Kiln import");
+    gateway.script("Noted.");
+    expect((await gateway.request("local", "/api/agents/project-lead/messages",
+      json({ message: "Status?", sessionId: "thread:" + kiln.threadId, clientSendId: "kiln" }))).status).toBe(202);
+    await vi.waitFor(async () => expect((await sidebar(gateway)).items[0]!.lastMessage).toBe("Lead: Noted."), { timeout: 10_000 });
+    const live = await create("Kiln tests", "pilot");
+    await request(gateway, "thread:" + live.threadId);
+    // No message of its own.
+    const silent = await create("Kiln notes", "pilot");
+    await call(gateway, "project_archive", { project: kiln.id });
+    await call(gateway, "project_archive", { project: silent.id });
+
+    const archived = { ...projectChat(kiln.id, "Kiln import", { role: "Lead" }, kiln.id), archived: true };
+    const silentItem = { ...projectChat(silent.id, "Kiln notes", {}, silent.id), archived: true };
+    const found = await chatSearch(gateway, "kiln");
+    expect(found.closedChats).toEqual([
+      {
+        kind: "chat", agentId: "project-lead", agentName: "Project Lead", avatar: expect.any(String), threadId: kiln.threadId, title: "Kiln import",
+        lastMessageAt: expect.any(Number), item: archived,
+      },
+      { kind: "chat", agentId: "pilot", agentName: "pilot", threadId: silent.threadId, title: "Kiln notes", item: silentItem },
+    ]);
+
+    const hits = (await chatSearch(gateway, "status")).items;
+    const hit = { kind: "chat", role: "user", snippet: "Status?", id: expect.any(String), timestamp: expect.any(Number) };
+    expect(hits).toEqual([
+      { ...hit, agentId: "pilot", agentName: "pilot", threadId: live.threadId, threadTitle: "Kiln tests", item: projectChat(live.id, "Kiln tests", {}, live.id) },
+      { ...hit, agentId: "project-lead", agentName: "Project Lead", avatar: expect.any(String), threadId: kiln.threadId, threadTitle: "Kiln import", item: archived },
+    ]);
+
+    // The name of the project record counts, also after a rename.
+    expect((await gateway.request("local", "/api/me/sidebar-extensions/action",
+      json({ extension: "projects", type: "project", id: live.id, rename: "Glaze tests" }))).status).toBe(200);
+    expect((await chatSearch(gateway, "status")).items[0]).toMatchObject({ threadTitle: "Glaze tests", item: { title: "Glaze tests" } });
+    await call(gateway, "project_archive", { project: live.id });
+    expect((await chatSearch(gateway, "glaze")).closedChats).toMatchObject([{ threadId: live.threadId, title: "Glaze tests" }]);
+    expect((await (await gateway.request("local", "/api/agents/pilot/feed?thread=" + live.threadId)).json()).project)
+      .toMatchObject({ archived: true });
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("names no project to another person, below the use level or with Projects off", async () => {
+  const gateway = await startGateway({ multiUser: true });
+  try {
+    const { getMultiUserRuntime } = await import("@mage/extension-multi-user");
+    const role = (user: User, value: string) =>
+      getMultiUserRuntime()!.db.prepare("UPDATE user SET role = ? WHERE id = ?").run(value, gateway.accountId(user));
+    role("alice", "admin");
+    role("bob", "admin");
+    const create = async (title: string) =>
+      (await call(gateway, "project_create", { title, lead: "pilot" }, { user: "alice" })).json();
+    const live = await create("Kiln tests");
+    await request(gateway, "thread:" + live.threadId, "alice");
+    const old = await create("Kiln import");
+    await request(gateway, "thread:" + old.threadId, "alice");
+    await call(gateway, "project_archive", { project: old.id }, { user: "alice" });
+    /** The project hits and closed chats of the person for the word that the projects have. */
+    const projectRows = async (user: User) => {
+      const name = await chatSearch(gateway, "kiln", user);
+      const said = await chatSearch(gateway, "status", user);
+      return [name.closedChats!.map(({ threadId }) => threadId), said.items.filter((hit) => hit.threadId).map(({ threadId }) => threadId)];
+    };
+    const all = [[old.threadId], [old.threadId, live.threadId]];
+
+    expect(await projectRows("alice")).toEqual(all);
+    expect(await projectRows("bob")).toEqual([[], []]);
+    // A person below the use level.
+    role("alice", "user");
+    expect(await projectRows("alice")).toEqual([[], []]);
+    role("alice", "admin");
+    expect(await projectRows("alice")).toEqual(all);
+    expect((await gateway.request("alice", "/api/admin/features/projects", json({ enabled: false }, "PUT"))).status).toBe(200);
+    expect(await projectRows("alice")).toEqual([[], []]);
   } finally {
     await gateway.close();
   }

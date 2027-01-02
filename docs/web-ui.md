@@ -50,7 +50,14 @@ linked gateways. A thread of a linked gateway without a thread list does not sho
 
 When you type, **Go to** shows matching names at once: agents first, then other names,
 then open threads whose agent or room also matches. From seven matches it shows five
-and **Show N more**. **Messages** and **Older chats** follow. On a phone the palette is
+and **Show N more**. **Messages** and **Older chats** follow.
+
+**Go to** also finds closed threads and archived projects by their own name, once the
+message search answers. They show only when you type, below the active matches of the same
+step, marked **Closed thread with <agent>**, **Closed thread in #<room>** or **Archived
+project**. Opening one does not reopen or restore it. An archived project opened from the
+palette shows as a project with its Board; after a reload or on a direct link it shows as a
+thread of its lead. A message hit in a project chat shows the project, not the lead. On a phone the palette is
 full screen and has a close button.
 
 With Natural conversations off, the palette opens with a focused input and no recent-session list. Results show

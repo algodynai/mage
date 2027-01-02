@@ -214,7 +214,7 @@ it("expires attempts after ten minutes and refuses other browser hosts", async (
   await vi.advanceTimersByTimeAsync(1);
   expect(attempts.status(wrong.handle)?.state).toBe("failed");
   await vi.advanceTimersByTimeAsync(599_999);
-  expect(attempts.status(expired.handle)).toMatchObject({ state: "failed", message: "The sign-in time expired. Start again." });
+  expect(attempts.status(expired.handle)).toMatchObject({ state: "failed", message: "The sign-in took too long. Try again." });
   expect(attempts.answer(expired.handle, "fake-late-code")).toBeUndefined();
   expect(opener).not.toHaveBeenCalled();
 });
@@ -479,4 +479,164 @@ it("shows the new hint after a key is replaced", async () => {
   const saved = await routes.request("/api-key", { method: "POST", body: JSON.stringify({ provider: "openai", key: "fresh-replacement-key-2222", replace: true }) });
   expect(saved.status).toBe(200);
   expect(await hint()).toBe("fres…2222");
+});
+
+type OwnedRow = { providerId: string; type: string; status?: string };
+
+/** The status route with the real token resolver. Only the provider's refresh is a fake. */
+async function statusRoutes(getAuth: (provider: string) => Promise<unknown>) {
+  await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({
+    anthropic: { type: "oauth", access: "fake-claude-access", refresh: "fake-claude-refresh", expires: 0 },
+    "openai-codex": { type: "oauth", access: "fake-chatgpt-access", refresh: "fake-chatgpt-refresh", expires: 0 },
+    openai: { type: "api_key", key: "fake-openai-key-0123456789" },
+  }));
+  const { resolveOAuthToken } = await import("../sdk/container/oauth-tokens.js");
+  const { createModelAccess } = await import("./model-access.js");
+  const { routes } = createModelAccess(home, {
+    resolveToken: (provider, allowed, deps) => resolveOAuthToken(provider, allowed, { ...deps!, createRuntime: async () => ({ getAuth }) }),
+  });
+  return async () => {
+    const response = await routes.request("/");
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    for (const secret of ["fake-claude-access", "fake-claude-refresh", "fake-chatgpt-access", "fake-chatgpt-refresh", "fake-openai-key-0123456789"]) {
+      expect(text).not.toContain(secret);
+    }
+    const { owned } = JSON.parse(text) as { owned: OwnedRow[] };
+    return Object.fromEntries(owned.map((row) => [row.providerId, row]));
+  };
+}
+
+const refused = (body: string) => new Error("OAuth refresh failed", { cause: new Error(`token refresh failed (400): ${body}`) });
+
+it("says which saved sign-in the provider rejects, and gives API keys no status", async () => {
+  const read = await statusRoutes(async (provider) => {
+    if (provider === "anthropic") throw refused('{"error":"invalid_grant"}');
+    return {};
+  });
+  const owned = await read();
+  expect(owned.anthropic!.status).toBe("expired");
+  expect(owned["openai-codex"]!.status).toBe("ok");
+  expect(owned.openai).not.toHaveProperty("status");
+});
+
+it.each(["refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated"])("shows a ChatGPT sign-in refused with %s as expired", async (code) => {
+  const read = await statusRoutes(async (provider) => {
+    if (provider === "openai-codex") throw refused(`{"error":{"code":"${code}"}}`);
+    return {};
+  });
+  const owned = await read();
+  expect(owned["openai-codex"]!.status).toBe("expired");
+  expect(owned.anthropic!.status).toBe("ok");
+});
+
+it.each([
+  ["a network error", new Error("fetch failed", { cause: new Error("ENOTFOUND auth.openai.com") })],
+  ["a timeout", new DOMException("The operation was aborted due to timeout", "TimeoutError")],
+  ["a 503", new Error("token refresh failed (503): Service Unavailable")],
+  ["a 503 that quotes a rejection code", new Error('token refresh failed (503): {"error":"invalid_grant"}')],
+  ["a 502 with a status field", new Error("HTTP request failed. status=502; body=refresh_token_expired")],
+  ["a longer code that only starts like a rejection", new Error('token refresh failed (400): {"error":"invalid_grant_type"}')],
+  ["a token that expires too soon", new Error("OAuth refresh returned a token that expires too soon")],
+])("keeps a sign-in as ok after %s", async (_name, failure) => {
+  const read = await statusRoutes(async () => { throw failure; });
+  const owned = await read();
+  expect(owned.anthropic!.status).toBe("ok");
+  expect(owned["openai-codex"]!.status).toBe("ok");
+});
+
+it("answers ok at five seconds for a refresh that does not end, and lets that refresh finish", async () => {
+  let refreshes = 0;
+  let finishRefresh!: () => void;
+  let refreshSettled = false;
+  const read = await statusRoutes((provider) => {
+    refreshes += 1;
+    if (provider === "anthropic") return Promise.resolve({});
+    return new Promise((resolve) => { finishRefresh = () => resolve({}); }).then((auth) => { refreshSettled = true; return auth; });
+  });
+  const started = Date.now();
+  const owned = await read();
+  expect(Date.now() - started).toBeGreaterThanOrEqual(4_900);
+  expect(Date.now() - started).toBeLessThan(7_000);
+  expect(owned["openai-codex"]!.status).toBe("ok");
+  expect(refreshes).toBe(2);
+  // The same refresh still runs: a second read joins it and does not start another one for this login.
+  const again = read();
+  await vi.waitFor(() => expect(refreshes).toBe(3));
+  finishRefresh();
+  expect((await again)["openai-codex"]!.status).toBe("ok");
+  expect(refreshSettled).toBe(true);
+}, 15_000);
+
+// Pi's real sign-in and refresh run here. Only the provider's token endpoint and the browser are fake.
+async function signInAgain(tokenEndpoint: (body: { grant_type: string }) => Response) {
+  const file = path.join(home, "auth.json");
+  await fs.writeFile(file, JSON.stringify({ anthropic: { type: "oauth", access: "fake-old-access", refresh: "fake-old-refresh", expires: 0 } }));
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => tokenEndpoint(JSON.parse(String(init.body)))));
+  const { createModelAccess } = await import("./model-access.js");
+  let state = "";
+  const { routes } = createModelAccess(home, { open: async (url) => { state = new URL(url).searchParams.get("state")!; } });
+  const status = async () => ((await (await routes.request("/")).json()) as { owned: OwnedRow[] }).owned[0]!.status;
+  expect(await status()).toBe("expired");
+  const post = async (url: string, body?: unknown) => (await routes.request(url, {
+    method: "POST", ...(body ? { body: JSON.stringify(body) } : {}),
+  })).json() as Promise<{ handle: string; state: string }>;
+  const { handle } = await post("/oauth/anthropic", { warningAccepted: true, replace: true });
+  const read = async () => (await (await routes.request(`/oauth/attempts/${handle}`)).json()) as { state: string };
+  await vi.waitFor(async () => expect((await read()).state).toBe("waiting-code"));
+  return {
+    status, read,
+    cancel: () => post(`/oauth/attempts/${handle}/cancel`),
+    submitCode: () => post(`/oauth/attempts/${handle}/answer`, { code: `fake-code#${state}` }),
+    saved: async () => JSON.parse(await fs.readFile(file, "utf8")).anthropic as { access: string; refresh: string },
+  };
+}
+const invalidGrant = () => new Response('{"error":"invalid_grant"}', { status: 400 });
+
+it("gives the next run the new login after Sign in again, without a restart", async () => {
+  const flow = await signInAgain((body) => body.grant_type === "refresh_token" ? invalidGrant()
+    : Response.json({ access_token: "fake-new-access", refresh_token: "fake-new-refresh", expires_in: 3600 }));
+  await flow.submitCode();
+  await vi.waitFor(async () => expect((await flow.read()).state).toBe("done"));
+  expect(await flow.status()).toBe("ok");
+  const { resolveOAuthTokens } = await import("../sdk/container/oauth-tokens.js");
+  const tokens = await resolveOAuthTokens({ id: "sage", auth: { mode: "oauth" }, model: { provider: "anthropic", model: "haiku" } } as never);
+  expect(tokens?.anthropic?.accessToken).toBe("fake-new-access");
+});
+
+it.each(["cancelled", "failed", "timed out"])("leaves the saved login as it was when the sign-in is %s", async (end) => {
+  if (end === "timed out") vi.useFakeTimers({ shouldAdvanceTime: true });
+  const flow = await signInAgain(invalidGrant);
+  if (end === "cancelled") await flow.cancel();
+  if (end === "failed") await flow.submitCode();
+  if (end === "timed out") await vi.advanceTimersByTimeAsync(600_000);
+  await vi.waitFor(async () => expect((await flow.read()).state).toBe(end === "cancelled" ? "cancelled" : "failed"));
+  expect(await flow.saved()).toMatchObject({ access: "fake-old-access", refresh: "fake-old-refresh" });
+  expect(await flow.status()).toBe("expired");
+});
+
+it("lists a sign-in that ends during the status checks as still open, so the page reads the new login", async () => {
+  await fs.writeFile(path.join(home, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "fake-anthropic-key-0123456789" }, "openai-codex": { type: "oauth", access: "a", refresh: "r", expires: 0 } }));
+  const { createModelAuth } = await import("./model-auth.js");
+  const { createModelAccess } = await import("./model-access.js");
+  let finishLogin!: () => void;
+  let finishCheck!: () => void;
+  const resolveToken = vi.fn(() => new Promise<never>((_resolve, reject) => { finishCheck = () => reject(new Error("offline")); }));
+  const { routes } = createModelAccess(home, {
+    resolveToken,
+    createAuth: async (options) => {
+      const auth = await createModelAuth(options);
+      auth.runtime.login = () => new Promise((resolve) => { finishLogin = () => resolve(undefined as never); });
+      return auth;
+    },
+  });
+  const started = await (await routes.request("/oauth/anthropic", { method: "POST", body: JSON.stringify({ warningAccepted: true, replace: true }) })).json() as { handle: string };
+  await vi.waitFor(() => expect(finishLogin).toBeTypeOf("function"));
+  const reading = routes.request("/");
+  await vi.waitFor(() => expect(resolveToken).toHaveBeenCalled());
+  finishLogin();
+  await vi.waitFor(async () => expect(await (await routes.request(`/oauth/attempts/${started.handle}`)).json()).toMatchObject({ state: "done" }));
+  finishCheck();
+  const { attempts } = await (await reading).json() as { attempts: { handle: string }[] };
+  expect(attempts.map((row) => row.handle)).toEqual([started.handle]);
 });

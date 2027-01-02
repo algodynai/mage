@@ -29,6 +29,7 @@ const quota: SettingsItem = { page: "quota", label: "Quota", icon: "gauge" };
 /** This computer's own setup, for a single-user gateway. */
 export const configurationItems: SettingsItem[] = [
   features,
+  { page: "providers", label: "Providers", icon: "key-round" },
   { page: "local-clis", label: "Local CLIs", icon: "terminal" },
   ...linkedItems,
   agentConversations,

@@ -14,6 +14,7 @@ import { cliRuntimeById, createHiddenRuntimes, readCliRuntimeStatuses } from "./
 import type { LoadedAgentRuntime } from "../extensions/runtime.js";
 import { loadedExtensionIcon } from "../extensions/runtime-status.js";
 import { logWarn } from "../logging.js";
+import { checkOAuthLogin, type resolveOAuthToken } from "../sdk/container/oauth-tokens.js";
 import { createOAuthAttempts, isOAuthProvider, OAUTH_HOSTS, type openDesktopBrowser } from "./oauth-attempts.js";
 
 export const CLAUDE_WARNING = "Anthropic terms do not allow a Claude subscription in third-party apps. Anthropic can limit or close your account. Use an API key to stay inside the terms.";
@@ -26,6 +27,8 @@ const codeSchema = z.object({ code: z.string().min(1).max(8192) }).strict();
 const API_KEY_LOGIN_REQUIRES_MORE_INPUT = new Set([
   "amazon-bedrock", "cloudflare-ai-gateway", "cloudflare-workers-ai", "google-vertex",
 ]);
+// The page read stops at 8 seconds, and one refresh can take 15.
+const STATUS_LIMIT_MS = 5_000;
 const modelSchema = z.object({ provider: z.string(), model: z.string(), source: ModelSourceSchema.optional() }).strict();
 
 const deviceTabs = new Map<string, ModelSource>([
@@ -122,6 +125,7 @@ type ModelAccessDeps = {
   createAuth?: typeof createModelAuth;
   checkKey?: typeof checkLiteralModelKey;
   open?: typeof openDesktopBrowser;
+  resolveToken?: typeof resolveOAuthToken;
 };
 
 /**
@@ -153,8 +157,22 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
     modelReadiness.clear("owned", provider);
   }, deps.open);
   const locks = new Set<string>();
+  /** One time limit for all the checks. A refresh that is still running goes on and saves its token. */
+  const withStatus = async <T extends { providerId: string; type: string }>(owned: T[]) => {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<"ok">((resolve) => { timer = setTimeout(resolve, STATUS_LIMIT_MS, "ok"); });
+    try {
+      return await Promise.all(owned.map(async (entry) => entry.type === "oauth"
+        ? { ...entry, status: await Promise.race([checkOAuthLogin(entry.providerId, path.join(home, "auth.json"), deps.resolveToken), limit]) }
+        : entry));
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   routes.onError((_error, c) => c.json({ error: "model_access_failed", message: "The model access request failed." }, 500));
   routes.get("/", async (c) => {
+    // Read the open attempts before the logins: one that ends meanwhile is then polled, and the logins are read again.
+    const open = attempts.openAttempts();
     const { runtime } = await getAuth();
     const { readStoredCredential } = await import("@earendil-works/pi-coding-agent");
     const owned = (await runtime.listCredentials()).flatMap((entry) => {
@@ -167,7 +185,8 @@ export function createModelAccess(home: string, deps: ModelAccessDeps = {}) {
     const apiKeyProviders = runtime.getProviders()
       .filter((provider) => !API_KEY_LOGIN_REQUIRES_MORE_INPUT.has(provider.id) && provider.auth.apiKey?.login && paidModels(runtime.getModels(provider.id)).length > 0)
       .map(({ id, name }) => ({ id, name }));
-    return c.json({ cliRuntimes: await readCliRuntimeStatuses(await hidden.ids()), owned, oauthProviders: Object.keys(OAUTH_HOSTS), apiKeyProviders, attempts: attempts.openAttempts() });
+    const [checked, cliRuntimes] = await Promise.all([withStatus(owned), hidden.ids().then(readCliRuntimeStatuses)]);
+    return c.json({ cliRuntimes, owned: checked, oauthProviders: Object.keys(OAUTH_HOSTS), apiKeyProviders, attempts: open });
   });
   routes.post("/oauth/:provider", async (c) => {
     const provider = c.req.param("provider");

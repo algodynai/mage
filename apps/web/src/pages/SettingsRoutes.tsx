@@ -90,6 +90,20 @@ export function ServerClisPage() {
   </Show>;
 }
 
+/**
+ * Providers exists only where the model access routes answer: this computer, single-user. There is no
+ * Administration version of it. Anything else goes to General after a good read of the capabilities.
+ */
+export function ProvidersPage(props: { component: Component }) {
+  const location = useLocation();
+  const available = () => capabilities.desktopSetup === true && !capabilities.multiUser
+    && !new URLSearchParams(location.search).has("gateway");
+  const unavailable = () => capabilitiesReady() && !capabilitiesFailed() && !available();
+  return <Show when={!unavailable()} fallback={<Navigate href="/settings/general" />}>
+    <Show when={available()}><Dynamic component={props.component} /></Show>
+  </Show>;
+}
+
 /** The first Administration page of the gateway that `?gateway` names. */
 export function QuotaPage(props: { local: Component }) {
   const location = useLocation();

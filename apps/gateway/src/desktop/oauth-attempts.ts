@@ -50,7 +50,7 @@ export function createOAuthAttempts(
     attempts.set(attempt.handle, attempt);
     active.set(provider, attempt);
     const expiry = setTimeout(() => {
-      if (active.get(provider) === attempt && !signal.aborted) terminal(attempt, "failed", "The sign-in time expired. Start again.");
+      if (active.get(provider) === attempt && !signal.aborted) terminal(attempt, "failed", "The sign-in took too long. Try again.");
       setTimeout(() => attempts.delete(attempt.handle), lifetime).unref();
     }, lifetime);
     expiry.unref();

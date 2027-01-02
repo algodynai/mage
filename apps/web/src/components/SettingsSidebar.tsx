@@ -64,7 +64,9 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
   }
 
   // A feature that is off has no menu item.
-  const computerItems = () => configurationItems.filter((item) => !isPageOff(item.page, isExtensionEnabled));
+  // Providers also needs the desktop setup routes, which answer only on this computer.
+  const computerItems = () => configurationItems.filter((item) => !isPageOff(item.page, isExtensionEnabled)
+    && (item.page !== "providers" || capabilities.desktopSetup === true));
   const trailing = () => props.list ? "chevron-right" as const : undefined;
   const pairings = () => capabilities.multiUser || yourTeams.linkedNames().length > 0;
   const accountItem = (page: string, icon: IconName, label: string, count?: () => number | undefined) =>

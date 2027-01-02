@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- The Projects page has a **New project** button in its header, and also below **No projects yet**. It opens the same form as **New → New project**.
 - Agents draw in normal replies without being asked, when a visual is faster to read than text: comparisons, charts, timelines, flows and mockups. Small answers stay text. Set `drawing.enabled: false` in `mage.json` to stop the drawing text for all agents, without a restart. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - **Copy reply** and search give the readable version of a drawn block, not its source.
 - Open loops: a page of a room or a room thread has **Decide**, and the answer goes to the room. When any member answers, the question leaves Open loops for each person who has it. The line of a finished job in Main shows a drawn block as readable text. See [Open loops](docs/web-ui.md#open-loops).

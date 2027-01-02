@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { within } from "@testing-library/dom";
+import { fireEvent, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import { Route, Router } from "@solidjs/router";
 import { saveDurableMode } from "../api/durable-mode";
@@ -507,6 +507,127 @@ describe("a list page without its items", () => {
     await read();
     expect(view.getByText("Projects did not answer.")).toBeTruthy();
     expect(view.queryByText("This item is not available")).toBeNull();
+  });
+});
+
+const button = (view: ReturnType<typeof within>) => view.queryAllByRole("button", { name: "New project" });
+/** The two routes of the form. Other requests keep the answers of this file. */
+function formRoutes(at = "", agentId = "lead") {
+  const sent: [string, unknown][] = [];
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === `/api${at}/projects/new`) return Response.json({ chooseFolder: false, leads: [{ id: "project-lead", name: "Project Lead" }] });
+    if (url === `/api${at}/projects`) {
+      sent.push([url, JSON.parse(String(init!.body))]);
+      return Response.json({ id: "p1", leadAgentId: agentId, threadId: "t-9" });
+    }
+    return base(input, init);
+  }));
+  return sent;
+}
+const dialog = () => within(document.body).findByRole("dialog", { name: "New project" });
+const create = async (name: string) => {
+  const form = within(await dialog());
+  fireEvent.input(form.getByLabelText("Name"), { target: { value: name } });
+  const submit = () => form.getByRole("button", { name: "Create project" }) as HTMLButtonElement;
+  await vi.waitFor(() => expect(submit().disabled).toBe(false));
+  submit().click();
+};
+const allowed = (...items: object[]) => ({ ...projects(...items), newProject: true });
+
+describe("New project on the page of a list", () => {
+  it("creates from the header and opens the chat", async () => {
+    give(allowed(entry, project("Kiln")));
+    const sent = formRoutes();
+    const { view, container } = await mount(listPath);
+    (await within(container.querySelector("header")!).findByRole("button", { name: "New project" })).click();
+    await create("Orchard");
+    await vi.waitFor(() => expect(view.getByText("Chat page")).toBeTruthy());
+    expect(location.pathname + location.search).toBe("/chat/lead?thread=t-9");
+    expect(sent).toEqual([["/api/projects", { title: "Orchard", lead: "project-lead" }]]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("has the button below the empty line, which creates too", async () => {
+    give(allowed(entry));
+    const sent = formRoutes();
+    const { view } = await mount(listPath);
+    const empty = await vi.waitFor(() => view.getByText("No projects yet"));
+    expect(button(view)).toHaveLength(2);
+    const below = button(view)[1]!;
+    expect(empty.compareDocumentPosition(below)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    below.click();
+    await create("Orchard");
+    await vi.waitFor(() => expect(view.getByText("Chat page")).toBeTruthy());
+    expect(sent).toEqual([["/api/projects", { title: "Orchard", lead: "project-lead" }]]);
+  });
+
+  it("stays on the page after Cancel", async () => {
+    give(allowed(entry, project("Kiln")));
+    formRoutes();
+    const { view } = await mount(listPath);
+    (await view.findByRole("button", { name: "New project" })).click();
+    within(await dialog()).getByRole("button", { name: "Cancel" }).click();
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(location.pathname).toBe(listPath);
+    expect(view.getByRole("heading", { level: 3, name: "Kiln" })).toBeTruthy();
+  });
+
+  it("brings the button and takes it away when the right changes, and keeps an open form", async () => {
+    give(projects(entry));
+    formRoutes();
+    const { view } = await mount(listPath);
+    await vi.waitFor(() => expect(view.getByText("No projects yet")).toBeTruthy());
+    expect(button(view)).toHaveLength(0);
+    give(allowed(entry));
+    changed();
+    await vi.waitFor(() => expect(button(view)).toHaveLength(2));
+    button(view)[0]!.click();
+    await dialog();
+    give(projects(entry));
+    changed();
+    await vi.waitFor(() => expect(button(view)).toHaveLength(0));
+    expect(await dialog()).toBeTruthy();
+  });
+
+  it("has no button during impersonation", async () => {
+    setImpersonationStatus({ active: true } as never);
+    give(allowed(entry));
+    const { view } = await mount(listPath);
+    await vi.waitFor(() => expect(view.getByText("No projects yet")).toBeTruthy());
+    expect(button(view)).toHaveLength(0);
+  });
+
+  it("creates on a linked gateway when only it allows a project", async () => {
+    giveBoth([projects(entry)], { gateway: "Mac-Studio", status: "ok", extensions: [allowed()] });
+    const sent = formRoutes("/relay/gateways/Mac-Studio/api", "scout");
+    const { view } = await mount(listPath);
+    await vi.waitFor(() => expect(button(view)).toHaveLength(2));
+    button(view)[0]!.click();
+    await create("Orchard");
+    await vi.waitFor(() => expect(view.getByText("Chat page")).toBeTruthy());
+    expect(location.pathname + location.search).toBe("/chat/scout%40Mac-Studio?thread=t-9");
+    expect(sent).toEqual([["/api/relay/gateways/Mac-Studio/api/projects", { title: "Orchard", lead: "project-lead" }]]);
+  });
+
+  it("has only the header button while a gateway does not answer", async () => {
+    giveBoth([allowed(entry)], { gateway: "Mac-Studio", status: "ok", extensions: [projects(project("Barn", {}, "scout@Mac-Studio"))] });
+    const { view, container } = await mount(listPath);
+    await vi.waitFor(() => expect(view.getByRole("heading", { level: 3, name: "Barn" })).toBeTruthy());
+    giveBoth([allowed(entry)], away);
+    changed();
+    await vi.waitFor(() => expect(view.getByText("Mac-Studio did not answer.")).toBeTruthy());
+    expect(button(view)).toHaveLength(1);
+    expect(container.querySelector("header")!.contains(button(view)[0]!)).toBe(true);
+  });
+
+  it("has no button on the list of another extension", async () => {
+    const jars = { type: "list", id: "all", key: "ext//pantry/list/all", title: "Jars", list: "jar" };
+    give({ ...pantry([jars]), types: [{ id: "list", name: "Jar list" }, { id: "jar", name: "Jar" }] }, allowed());
+    const { view } = await mount("/items/pantry/list/all");
+    await vi.waitFor(() => expect(view.getByText("No jars yet")).toBeTruthy());
+    expect(button(view)).toHaveLength(0);
   });
 });
 

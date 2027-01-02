@@ -462,7 +462,7 @@ gateway. During impersonation it is the viewed person.
 | ----- | ------- |
 | `types[]` | `id`, `name`, `icon`. Each item has one of these types. |
 | `entries[]` | `name`, `icon`, `path`. One list for the New menu and for Add on a group page. |
-| `newProject` | Only `projects` sets it. With `true` on one gateway or more, New and Add have **New project**. An older gateway drops the field. |
+| `newProject` | Only `projects` sets it. With `true` on one gateway or more, New, Add and the Projects page have **New project**. An older gateway drops the field. |
 | `items[].type`, `id` | The type and the ID. They name the item and give its key. |
 | `items[].title` | The text of the row. |
 | `items[].path`, `thread` or `list` | What a click opens: a page, a chat, or [the list of a type](#a-list-item). An item has exactly one of them. |

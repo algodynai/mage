@@ -104,7 +104,7 @@ In the project's thread, `project` is optional. A rule is one line of at most 50
 
 ## New project form
 
-**New → New project** and **Add** on a group page create the same project as `project_create`, without an agent. See [New project](../../../docs/web-ui.md#new-project). A lead must pass one check, in the form and in the tool: you can use the agent, it is active, Projects is not off for it, and a sandboxed agent has `sandbox.durable: true` and the Pi runtime.
+**New → New project**, **Add** on a group page and **New project** on the Projects page create the same project as `project_create`, without an agent. See [New project](../../../docs/web-ui.md#new-project). A lead must pass one check, in the form and in the tool: you can use the agent, it is active, Projects is not off for it, and a sandboxed agent has `sandbox.durable: true` and the Pi runtime.
 
 ## Task list
 

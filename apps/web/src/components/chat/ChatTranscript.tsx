@@ -203,10 +203,9 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                         </Show>
                         <Show when={visible()}>
                           {(item) => (
-                            <Show when={item().meta?.failure?.page !== "providers"} fallback={<>
-                              <LoginFailureRow text={item().content} subscription={item().meta?.failure?.subscription} providersLink={props.providersLink} />
-                              {legacyTime(item(), row())}
-                            </>}>
+                            <Show when={item().meta?.failure?.page !== "providers"} fallback={
+                              <LoginFailureRow text={item().content} subscription={item().meta?.failure?.subscription} providersLink={props.providersLink} time={legacyTime(item(), row())} />
+                            }>
                             <Show when={item().role === "user"} fallback={
                             <div
                               class={`message ${item().role}${skipAnim ? " no-anim" : ""}`}
@@ -293,10 +292,10 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                             return assistantRow().meta?.failure?.page === "providers" && block.type === "text" ? block.text : undefined;
                           };
                           return (
-                            <Show when={login() === undefined} fallback={<>
-                              <LoginFailureRow text={login()!} subscription={assistantRow().meta?.failure?.subscription} providersLink={props.providersLink} />
-                              <div class="message-time">{formatTimestamp(assistantRow().timestamp)}</div>
-                            </>}>
+                            <Show when={login() === undefined} fallback={
+                              <LoginFailureRow text={login()!} subscription={assistantRow().meta?.failure?.subscription} providersLink={props.providersLink}
+                                time={<div class="message-time">{formatTimestamp(assistantRow().timestamp)}</div>} />
+                            }>
                             <div
                               class="message assistant full-message"
                               classList={{

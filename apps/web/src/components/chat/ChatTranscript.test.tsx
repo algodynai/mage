@@ -15,16 +15,18 @@ afterEach(() => { dispose?.(); document.body.replaceChildren(); });
 const reply = "Before.\n\n```openui-lang\nroot = Heading(\"Seed order\")\n```\n\nAfter.";
 const at = Date.UTC(2026, 9, 1, 10, 0);
 
-function mountFailure(mode: HistoryViewMode, providersLink: boolean) {
+function mountFailure(mode: HistoryViewMode, providersLink: boolean, asked?: string) {
   const meta = { stopReason: "error", failure: { kind: "generic" as const, page: "providers" as const } };
   const text = "Mage can’t use your Claude subscription. Sign in again, or pick another model.";
-  mount(mode, "stored", { id: "f", role: "assistant", content: text, timestamp: at, meta },
-    [{ role: "assistant", content: [{ type: "text", text }], timestamp: at, meta }], providersLink);
+  const question: SimpleViewMessage[] = asked ? [{ id: "q", role: "user", content: asked, timestamp: at }] : [];
+  const stored: FullHistoryMessage[] = asked ? [{ role: "user", content: [{ type: "text", text: asked }], timestamp: at }] : [];
+  mount(mode, "stored", [...question, { id: "f", role: "assistant", content: text, timestamp: at, meta }],
+    [...stored, { role: "assistant", content: [{ type: "text", text }], timestamp: at, meta }], providersLink);
 }
 
-function mount(mode: HistoryViewMode, history: "stored" | "live", message?: SimpleViewMessage, stored?: FullHistoryMessage[], providersLink?: boolean) {
+function mount(mode: HistoryViewMode, history: "stored" | "live", messages?: SimpleViewMessage[], stored?: FullHistoryMessage[], providersLink?: boolean) {
   const [text, setText] = createSignal(history === "live" ? "```openui-lang\nroot = Stack([h])\n" : "");
-  const simple: SimpleViewMessage[] = message ? [message] : history === "stored" ? [{ id: "a", role: "assistant", content: reply, timestamp: at }] : [];
+  const simple: SimpleViewMessage[] = messages ?? (history === "stored" ? [{ id: "a", role: "assistant", content: reply, timestamp: at }] : []);
   const full: FullHistoryMessage[] = stored ?? (history === "stored"
     ? [{ role: "assistant", content: [{ type: "text", text: reply }], timestamp: at }] : []);
   const session: ChatTranscriptSession = {
@@ -72,7 +74,7 @@ it.each(["simple", "full"] as const)("draws the block of a live reply in the %s 
 it("draws the controls of a stored reply off", async () => {
   const content = '```openui-lang\nroot = Stack([c, d])\n$on = true\nc = Toggle("Trash", $on)\nd = Details([why], "Why")\nwhy = Text("Frost.")\n```';
   const message: SimpleViewMessage = { id: "a", role: "assistant", content, timestamp: at };
-  mount("simple", "stored", message);
+  mount("simple", "stored", [message]);
   const toggle = await waitFor(() => getByRole<HTMLInputElement>(document.body, "checkbox", { name: "Trash" }));
   expect([toggle.checked, toggle.disabled]).toEqual([true, true]);
   fireEvent.click(getByText(document.body, "Why"));
@@ -103,4 +105,12 @@ it.each(["simple", "full"] as const)("opens Providers from a failed login of the
   } finally {
     resetCapabilitiesForTests();
   }
+});
+
+it.each(["simple", "full"] as const)("keeps the time of a failed login with its row, apart from other messages, in the %s view", (mode) => {
+  mountFailure(mode, true, "Water the beds.");
+  const row = getByRole(document.body, "status");
+  const group = row.parentElement!;
+  expect(group.textContent).toMatch(/^Mage can’t use your Claude subscription\..*\d{1,2}:\d{2}/);
+  expect(group.textContent).not.toContain("Water the beds.");
 });

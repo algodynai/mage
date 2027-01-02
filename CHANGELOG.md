@@ -13,7 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
-- When a Claude or ChatGPT sign-in expires, the usage popover, the Quota page and the agent chat name the login and show **Open Providers** (Mac app, single-user). The button opens Settings > Providers. A usage check that fails because of the network no longer shows **Sign-in expired**, and the popover recovers soon after you sign in again.
+- When a Claude or ChatGPT sign-in expires, the usage popover, the Quota page and the agent chat name the login and show **Open Providers** (Mac app, single-user). The button opens Settings > Providers. A usage check that fails because of the network no longer shows **Sign-in expired**, and the popover recovers soon after you sign in again. On a multi-user gateway, a user who is not a superadmin reads **Ask a superadmin** in the chat and the usage popover.
 - Web app: **⌘K** (Ctrl+K) now switches chats. It opens with your agents, rooms, open threads and projects, newest message first, and shows matching names under **Go to** while you type, above the message search. Needs Natural conversations. See [Search](docs/web-ui.md#search).
 - **⌘K** also finds closed threads and archived projects by name when you type, and opens them without reopening or restoring. **Messages** also searches project chats, with the project’s name and icon. `GET /api/chat-search` has `closedChats` and `item`, and extensions can name their chats with `getThreadItems`. See [Chat search](docs/api.md#chat-search).
 - Settings > Providers (Mac app, single-user): see your Claude and ChatGPT sign-ins and saved API keys. An expired sign-in shows as expired, and **Sign in again** opens the browser in one click. You can also sign out, and add, replace or remove a key.

@@ -1353,7 +1353,7 @@ export function FeedTranscript(props: TranscriptProps & {
             subagents={props.subagents} />}
         </Show>
         <Show when={failure()}>
-          {(notice) => <Show when={notice().page !== "providers"} fallback={<LoginFailureRow text={notice().text} providersLink={props.providersLink} />}>
+          {(notice) => <Show when={notice().page !== "providers"} fallback={<LoginFailureRow text={notice().text} subscription={notice().subscription} providersLink={props.providersLink} />}>
             <div class="message assistant system-message no-anim" role="status"
               classList={{ "tool-interrupted": notice().kind === "tool_interrupted" }}>{notice().text}</div>
           </Show>}

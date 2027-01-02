@@ -570,9 +570,9 @@ describe("runAgent silent response", () => {
   });
 
   it.each([
-    { text: "Mage can’t use your Claude subscription. Sign in again, or pick another model.", page: "providers" },
+    { text: "Mage can’t use your Claude subscription. Sign in again, or pick another model.", page: "providers", subscription: true },
     { text: "Environment credential is not available. Check your configuration or pick another source.", page: undefined },
-  ])("saves the Providers page with the notice of a failed login: $page", async ({ text, page }) => {
+  ])("saves the Providers page with the notice of a failed login: $page", async ({ text, page, subscription }) => {
     const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
     const shared = configHome.dir;
     const home = await mkdtemp(`${(await import("node:os")).tmpdir()}/mage-runner-login-`);
@@ -587,7 +587,7 @@ describe("runAgent silent response", () => {
       const { runAgent } = await import("./runner.js");
       await expect(runAgent({ agentId: "alpha", message: "hi", sessionId: "login-" + page })).rejects.toThrow(text);
 
-      expect(appendRunFailureNotice.mock.calls.at(-1)![2]).toEqual({ kind: "generic", text, ...(page && { page }) });
+      expect(appendRunFailureNotice.mock.calls.at(-1)![2]).toEqual({ kind: "generic", text, ...(page && { page, subscription }) });
     } finally {
       configHome.dir = shared;
       await rm(home, { recursive: true, force: true });

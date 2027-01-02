@@ -5,7 +5,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { getOpenCodeSessionHeaders, type AnyModel, type Api, type AssistantMessage, type AuthResult, type Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime, ModelRuntimeAuthOverrides } from "@earendil-works/pi-coding-agent";
-import { getProviderErrorCategory, isRetryableProviderError, type FailurePage, type ModelSource } from "@mage/shared";
+import { getProviderErrorCategory, isRetryableProviderError, type FailureMeta, type ModelSource } from "@mage/shared";
 import { classifyRunFailure } from "@mage/shared/run-failure";
 import { CONFIG_DIR, getLoadedConfig } from "../config/index.js";
 import { badRequestReason, isProviderBadRequest, reportedProviderStatus } from "../provider-bad-request.js";
@@ -116,17 +116,21 @@ export function apiKeyProviders(runtime: Pick<ModelRuntime, "getProviders" | "ge
     .map(({ id, name }) => ({ id, name }));
 }
 
-/** `"providers"` when Settings > Providers can fix the saved login that `message` reports for `provider`. */
-export async function failedLoginPage(message: string | undefined, provider: string | undefined, home = CONFIG_DIR): Promise<FailurePage | undefined> {
+/**
+ * Set when Settings > Providers can fix the saved login that `message` reports for `provider`.
+ * `subscription`: that login is a saved sign-in, so a viewer who cannot fix it reads so.
+ */
+export async function failedLogin(message: string | undefined, provider: string | undefined, home = CONFIG_DIR): Promise<Pick<FailureMeta, "page" | "subscription"> | undefined> {
   if (message === undefined || !provider || !isOwnedMessage(message)) return;
   try {
     const { ModelRuntime, readStoredCredential } = await import("@earendil-works/pi-coding-agent");
     const authPath = path.join(home, "auth.json");
     const saved = readStoredCredential(provider, authPath);
-    if (saved?.type === "oauth") return Object.hasOwn(subscriptions, provider) ? "providers" : undefined;
-    if (saved || provider === "openai-codex") return "providers";
+    const page = "providers" as const;
+    if (saved?.type === "oauth") return Object.hasOwn(subscriptions, provider) ? { page, subscription: true } : undefined;
+    if (saved || provider === "openai-codex") return { page };
     const runtime = await ModelRuntime.create({ authPath, modelsPath: path.join(home, "models.json"), refreshOnCreate: false });
-    return apiKeyProviders(runtime).some(({ id }) => id === provider) ? "providers" : undefined;
+    return apiKeyProviders(runtime).some(({ id }) => id === provider) ? { page } : undefined;
   } catch {
     // The failure must still be recorded: it then has no button.
   }

@@ -204,7 +204,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                         <Show when={visible()}>
                           {(item) => (
                             <Show when={item().meta?.failure?.page !== "providers"} fallback={<>
-                              <LoginFailureRow text={item().content} providersLink={props.providersLink} />
+                              <LoginFailureRow text={item().content} subscription={item().meta?.failure?.subscription} providersLink={props.providersLink} />
                               {legacyTime(item(), row())}
                             </>}>
                             <Show when={item().role === "user"} fallback={
@@ -294,7 +294,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                           };
                           return (
                             <Show when={login() === undefined} fallback={<>
-                              <LoginFailureRow text={login()!} providersLink={props.providersLink} />
+                              <LoginFailureRow text={login()!} subscription={assistantRow().meta?.failure?.subscription} providersLink={props.providersLink} />
                               <div class="message-time">{formatTimestamp(assistantRow().timestamp)}</div>
                             </>}>
                             <div

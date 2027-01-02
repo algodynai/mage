@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { AssistantEntry, CompactionEntry, ToolResultEntry, type EntryId, type EntryRecord, type LiveState, type TypedEntry } from "@earendil-works/pi-durable";
 import {
-  McpAppViewReferenceSchema, runFailureMessage, splitActivityText, type ContentBlock, type FailurePage, type FeedDelivery, type FeedDetail, type FeedHit, type FeedItem, type FeedLive, type FeedPart, type FeedToolCall, type FeedTrigger, type FullHistoryMessage,
+  McpAppViewReferenceSchema, runFailureMessage, splitActivityText, type ContentBlock, type FailureMeta, type FeedDelivery, type FeedDetail, type FeedHit, type FeedItem, type FeedLive, type FeedPart, type FeedToolCall, type FeedTrigger, type FullHistoryMessage,
   type McpAppViewReference, type ModelMeta, type RunFailureKind, type ToolCallBlock, type TurnPlan,
 } from "@mage/shared";
 import { storedModelAccessError } from "../desktop/model-auth.js";
@@ -128,10 +128,10 @@ function subagentEvent(entry: EntryRecord, digest: UserRecord): EventRecord | un
   } };
 }
 
-function failureRecord(id: EntryRecord["id"], timestamp: number, kind: RunFailureKind, text: string, page?: FailurePage): FailureRecord {
+function failureRecord(id: EntryRecord["id"], timestamp: number, kind: RunFailureKind, text: string, login?: Pick<FailureMeta, "page" | "subscription">): FailureRecord {
   return { kind: "failure", id: "m_" + id, message: {
     role: "assistant", timestamp, content: [{ type: "text", text }],
-    meta: { stopReason: "error", failure: { kind, ...(page && { page }) } },
+    meta: { stopReason: "error", failure: { kind, ...login } },
   } };
 }
 
@@ -484,9 +484,10 @@ export function projectRecords(
       anchor = undefined;
       const note = entry.model?.[0];
       if (!note) continue;
-      const { kind, accessError, userMessage, page } = entry.data;
+      const { kind, accessError, userMessage, page, subscription } = entry.data;
       records.push(failureRecord(entry.id, note.timestamp, kind,
-        userMessage ?? storedModelAccessError(accessError) ?? runFailureMessage(kind, language), page));
+        userMessage ?? storedModelAccessError(accessError) ?? runFailureMessage(kind, language),
+        { ...(page && { page }), ...(subscription && { subscription }) }));
     } else if (SessionRenewedEntry.is(entry)) {
       flush();
       anchor = undefined;

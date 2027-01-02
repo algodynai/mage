@@ -1,6 +1,6 @@
 import { assertCliRuntimeRun, readCliRuntimesMode } from "../agent-management/cli-runtimes.js";
 import { findChatCommand } from "./chat-command.js";
-import { failedLoginPage, isUnavailableModelSourceMessage } from "../desktop/model-auth.js";
+import { failedLogin, isUnavailableModelSourceMessage } from "../desktop/model-auth.js";
 import * as viewContext from "../mcp-apps/view-context.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -633,9 +633,9 @@ export async function runAgent(
       );
       const text = userMessage ?? (isUnavailableModelSourceMessage(errMessage) ? errMessage
         : runFailureMessage(kind, agent.language ?? "en", { retryOnAnotherProvider }));
-      const page = userMessage === undefined
-        ? await failedLoginPage(errMessage, (effectiveModel ?? agent.model).provider) : undefined;
-      await lifecycle.writeFailureNotice({ kind, text, ...(page && { page }) });
+      const login = userMessage === undefined
+        ? await failedLogin(errMessage, (effectiveModel ?? agent.model).provider) : undefined;
+      await lifecycle.writeFailureNotice({ kind, text, ...login });
       answerPersisted = true;
       emit({ type: "error", message: params.turnId ? text : errMessage, kind, userMessage: text });
       if (kind === "quota") {

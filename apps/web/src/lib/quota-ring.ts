@@ -1,4 +1,4 @@
-import { configuredPlatformName } from "./capabilities";
+import { canFixLogins, configuredPlatformName } from "./capabilities";
 import type { QuotaDisplay, QuotaLogin, QuotaWindow } from "../api/model-quota";
 import { resetText, untilText, updatedText } from "./quota-format";
 
@@ -45,6 +45,11 @@ const PROVIDER_ORDER = Object.keys(PROVIDER_NAMES);
  */
 export const GROUPED_PROVIDERS = new Set(["antigravity"]);
 const SIGN_IN_PROVIDERS = new Set(["anthropic", "openai-codex"]);
+/** For a viewer who cannot fix the login: who can. */
+const ASK_SUPERADMIN: Record<string, string> = {
+  token_error: "Sign-in expired. Ask a superadmin to sign in to {provider} again.",
+  no_account: "No account found. Ask a superadmin to sign in to {provider}.",
+};
 /** CLI-login providers: signing in again happens in the CLI, not in Settings. */
 const PROVIDER_ERROR_TEXT: Record<string, Record<string, string>> = {
   grok: { token_error: "Grok sign-in expired. Run `grok login` on this machine to see usage." },
@@ -158,6 +163,7 @@ export function quotaRing(login: QuotaLogin, now: number, display: QuotaDisplay 
     alert = dot > 0 ? { tone: "muted", lead: full.slice(0, dot + 1), text: full } : { tone: "muted", text: full };
     if (SIGN_IN_PROVIDERS.has(login.provider) && (login.error === "token_error" || login.error === "no_account")) {
       alert.signIn = { managed: login.managed === true };
+      if (alert.signIn.managed && !canFixLogins()) alert.text = ASK_SUPERADMIN[login.error]!.replace("{provider}", providerName);
     }
   }
   else if (stale) {

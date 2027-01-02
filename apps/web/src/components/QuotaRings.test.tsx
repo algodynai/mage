@@ -384,7 +384,7 @@ describe("an expired sign-in in the popover", () => {
 
   it.each([
     { case: "a CLI login", caps: { desktopSetup: true }, over: {} },
-    { case: "a multi-user gateway", caps: { desktopSetup: true, multiUser: true }, over: { managed: true as const } },
+    { case: "a multi-user superadmin", caps: { desktopSetup: true, multiUser: true, user: { id: "u", role: "superadmin" } as never }, over: { managed: true as const } },
     { case: "no desktop setup", caps: {}, over: { managed: true as const } },
   ])("keeps the text without the button for $case", async ({ caps, over }) => {
     setCapabilitiesForTests(caps);
@@ -401,5 +401,22 @@ describe("an expired sign-in in the popover", () => {
     expect(button(card)).toBeNull();
     expect(rings()[0]!.querySelector(".quota-ring-err--signin")).toBeNull();
     expect(rings()[0]!.querySelector(".quota-ring-err")).not.toBeNull();
+  });
+});
+
+// ALG-1308 multi-user addition: superadmin, admin and member (Pom's comment on the issue).
+describe.each([
+  { role: "superadmin", expired: "Sign-in expired. Sign in to Claude again to see usage.", missing: "No account found. Sign in to Claude to see usage." },
+  { role: "admin", expired: "Sign-in expired. Ask a superadmin to sign in to Claude again.", missing: "No account found. Ask a superadmin to sign in to Claude." },
+  { role: "user", expired: "Sign-in expired. Ask a superadmin to sign in to Claude again.", missing: "No account found. Ask a superadmin to sign in to Claude." },
+])("a login problem read by a multi-user $role", ({ role, expired, missing }) => {
+  it.each([["token_error"], ["no_account"]])("says who can fix %s, without a button", async (error) => {
+    setCapabilitiesForTests({ desktopSetup: true, multiUser: true, user: { id: "u", role } as never });
+    respond(ok([login({ error, stale: true, fiveHour: null, weekly: null, managed: true })]));
+    await mount();
+    fireEvent.click(rings()[0]!);
+    const card = getByRole(document.body, "dialog");
+    expect(card.querySelector(".quota-card-alert p")?.textContent).toBe(error === "token_error" ? expired : missing);
+    expect(queryByRole(card, "link", { name: "Open Providers" })).toBeNull();
   });
 });

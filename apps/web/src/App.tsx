@@ -125,6 +125,8 @@ const LinkedGatewaysRoute = () =>
   capabilities.remoteAccess === "device" ? <Navigate href="/settings/remote-access" /> : <LazyRemoteGateways />;
 const LazyGatewayLinks = lazyPage(() => import("./pages/GatewayLinks"), (m) => m.GatewayLinks);
 const LazyGatewayLink = lazyPage(() => import("./pages/GatewayLink"), (m) => m.GatewayLink);
+const LazyProviders = lazyPage(() => import("./pages/Providers"), (m) => m.Providers);
+const LazyProvidersPage = lazy(async () => ({ default: (await import("./pages/SettingsRoutes")).ProvidersPage }));
 const LazyLocalClis = lazyPage(() => import("./pages/LocalClis"), (m) => m.LocalClis);
 const LazyAdminUsersPage = lazy(() => import("./pages/admin/Users"));
 const LazyAdminTeamsPage = lazy(() => import("./pages/admin/Teams"));
@@ -520,6 +522,7 @@ export default function App() {
           <Route path="/remote-access" component={LazyRemoteAccess} />
           <Route path="/linked-devices" component={LazyGatewayLinks} preload={preloadSettings("linked-devices")} />
           <Route path="/features" component={settingsPage(LazyConfigurationRoute, "features", LazyFeaturesPage)} preload={preloadSettings("features")} />
+          <Route path="/providers" component={() => <LazyProvidersPage component={LazyProviders} />} />
           <Route path="/local-clis" component={settingsPage(LazyConfigurationRoute, "local-clis", LazyLocalClis)} preload={preloadSettings("local-clis")} />
           <Route path="/extensions/:tab?" component={settingsPage(LazyConfigurationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
           <Route path="/mcp-servers/:tab?" component={settingsPage(LazyConfigurationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />

@@ -15,6 +15,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 - Web app: **⌘K** (Ctrl+K) now switches chats. It opens with your agents, rooms, open threads and projects, newest message first, and shows matching names under **Go to** while you type, above the message search. Needs Natural conversations. See [Search](docs/web-ui.md#search).
 - **⌘K** also finds closed threads and archived projects by name when you type, and opens them without reopening or restoring. **Messages** also searches project chats, with the project’s name and icon. `GET /api/chat-search` has `closedChats` and `item`, and extensions can name their chats with `getThreadItems`. See [Chat search](docs/api.md#chat-search).
+- Settings > Providers (Mac app, single-user): see your Claude and ChatGPT sign-ins and saved API keys. An expired sign-in shows as expired, and **Sign in again** opens the browser in one click. You can also sign out, and add, replace or remove a key.
 - Web app: pick the Lead’s model and thinking level in the **New project** form. The header of an open project shows them, and **Model & thinking** changes them.
 - Projects: each project can have its own model and thinking level for the Lead. Set it at the create (`leadModel`, also in `project_create`) or later with `PATCH /api/projects/:id`, also through a linked gateway. `agent.yaml` of the Lead does not change. See [Lead model](packages/extensions/projects/README.md#lead-model).
 - The Projects page has a **New project** button in its header, and also below **No projects yet**. It opens the same form as **New → New project**.
@@ -71,6 +72,7 @@ Breaking changes are marked **⚠ BREAKING**.
 ### Changed
 
 - The pages that the browser shows after a model provider sign-in, an account connection, or a gateway link have the current Mage design. They follow the system theme and fit a phone. The connection and link pages show your platform name and logo. The connection choice page names the provider.
+- The Model access dialog and onboarding show no **Ready** on an expired sign-in. A sign-in that passes its 10-minute limit now says "The sign-in took too long. Try again."
 - A CLI session starts again with a handoff when another model answered in the chat since its last turn. Before, the CLI continued its old session and did not see those turns.
 - Projects: the Board opens at half of the chat area on a desktop, and no longer 384 px wide. The log of a worker has a **← Board** button that shows the Board again. Logs of workers and subagents open at their latest entry and follow new entries, with **Jump to latest** after a scroll up.
 - Durable chats refresh their memory later on large models: at 250,000 input tokens on a model with a context window above 262,144, else at 150,000 or lower. The 25% reduction is gone. Models with a max output near their window no longer refresh on each request. A CLI agent follows the same rule when its runtime reports the window (`contextWindow` and `maxOutputTokens` on the `meta` history event). The memory gauge shows the limit that applies.

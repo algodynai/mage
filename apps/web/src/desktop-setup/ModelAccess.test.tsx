@@ -681,3 +681,51 @@ it("adds a saved key to the list without a new mount", async () => {
     done();
   }
 });
+
+it("shows no Ready on an expired sign-in, and does not count it", async () => {
+  vi.mocked(readAccess).mockResolvedValue({
+    ...noAccess, cliRuntimes: [], owned: [
+      { providerId: "anthropic", type: "oauth", name: "Anthropic", status: "expired" },
+      { providerId: "openai-codex", type: "oauth", name: "OpenAI Codex", status: "ok" },
+    ],
+  });
+  vi.mocked(readModels).mockResolvedValue(["anthropic", "openai-codex"].map((provider) => ({
+    provider, model: "m", name: "M", source: "owned" as const, credentialType: "oauth" as const, ready: true, free: false,
+  })));
+  const { root, done } = mount(false);
+  try {
+    const row = (name: string) => within(getByRole(root, "region", { name, hidden: true }));
+    await waitFor(() => expect(row("ChatGPT subscription").getByText("Ready")).toBeTruthy());
+    expect(row("Claude subscription").queryByText("Ready")).toBeNull();
+    expect(getByText(root, "1 ready")).toBeTruthy();
+  } finally {
+    done();
+  }
+});
+
+it("does not keep the sign-in code of a cancelled attempt", async () => {
+  vi.mocked(readAccess).mockResolvedValue({ ...noAccess, cliRuntimes: [] });
+  vi.mocked(readModels).mockResolvedValue([]);
+  vi.mocked(request).mockImplementation(async (path) => ({
+    provider: "openai-codex", handle: "h", state: path.endsWith("/cancel") ? "cancelled" : "waiting-code",
+  }));
+  const { root, done } = mount(true);
+  try {
+    const row = () => within(getByRole(root, "region", { name: "ChatGPT subscription" }));
+    const signIn = () => waitFor(() => {
+      const button = row().getByRole<HTMLButtonElement>("button", { name: "Sign in" });
+      expect(button.disabled).toBe(false);
+      fireEvent.click(button);
+    });
+    const field = () => waitFor(() => row().getByLabelText<HTMLInputElement>("Sign-in code"));
+    await signIn();
+    fireEvent.input(await field(), { target: { value: "old-code" } });
+    await waitFor(() => expect(row().getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(false));
+    fireEvent.click(row().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(row().queryByLabelText("Sign-in code")).toBeNull());
+    await signIn();
+    expect((await field()).value).toBe("");
+  } finally {
+    done();
+  }
+});

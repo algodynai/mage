@@ -145,9 +145,19 @@ export function describeRefreshError(error: unknown, knownSecret?: string): stri
     .slice(0, 1000);
 }
 
+/**
+ * The provider refused the refresh token: only a new sign-in fixes the login.
+ * Anthropic answers `invalid_grant`. OpenAI also has its own three codes.
+ * A 5xx answer is an outage, whatever its body quotes.
+ */
+function isRejectedRefresh(refreshError: string): boolean {
+  if (/(?:status=|failed \()5\d\d/.test(refreshError)) return false;
+  return /\b(?:invalid_grant|refresh_token_(?:expired|reused|invalidated))\b/.test(refreshError);
+}
+
 function reportDeadLogin(key: string, provider: string, error: unknown): void {
   const refreshError = describeRefreshError(error);
-  if (!refreshError.includes("invalid_grant")) return;
+  if (!isRejectedRefresh(refreshError)) return;
   const loggedAt = deadLoginLoggedAt.get(key);
   if (loggedAt !== undefined && Date.now() - loggedAt < DEAD_LOGIN_LOG_COOLDOWN_MS) {
     return;
@@ -251,4 +261,22 @@ export async function resolveOAuthToken(
   const entry = await refreshOAuthTokenDeduped(provider, deps, runtime);
   if (!entry) return { status: "not_found" };
   return { status: "ok", ...entry };
+}
+
+/**
+ * Says if one saved OAuth login still works. It resolves the login as a run
+ * does, so it shares the refresh with sandboxed runs and the quota poller.
+ * Only a refused refresh is `expired`: a network error or an outage is `ok`.
+ */
+export async function checkOAuthLogin(
+  provider: string,
+  authPath: string,
+  resolve: typeof resolveOAuthToken = resolveOAuthToken
+): Promise<"ok" | "expired"> {
+  try {
+    await resolve(provider, [provider], { ...defaultDeps, authPath });
+    return "ok";
+  } catch (error) {
+    return isRejectedRefresh(describeRefreshError(error)) ? "expired" : "ok";
+  }
 }

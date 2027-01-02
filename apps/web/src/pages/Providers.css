@@ -1,0 +1,136 @@
+.settings-page .providers-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 14px 0;
+}
+.providers-row + .providers-row { box-shadow: 0 -1px 0 var(--line); }
+.providers-tile {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  color: var(--ink-muted);
+}
+.providers-tile > .lucide { width: 16px; height: 16px; }
+/* The marks keep their own colors, so their tile stays light in the dark theme. */
+[data-theme="dark"] .providers-tile--brand { background: var(--extension-logo-tile); color: var(--on-ink); }
+.providers-tile--brand .model-source-icon { display: grid; }
+.providers-text { min-width: 0; }
+.providers-text .ui-status-word { margin-top: 1px; }
+.providers-text .ui-status-word:is([data-tone="ok"], [data-tone="bad"]) { padding-bottom: 4px; }
+.providers-name { display: flex; align-items: center; gap: 8px; min-width: 0; font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
+.providers-tag {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--r-full);
+  background: var(--field);
+  color: var(--ink-muted);
+  font: 500 11px/14px var(--font);
+}
+.providers-why { margin: 1px 0 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.providers-text [role="alert"] { display: block; }
+.providers-text > :is(.ui-status-word, [role="alert"], .providers-waiting) { display: flex; }
+.providers-waiting { align-items: center; gap: 5px; margin-top: 1px; color: var(--ink-muted); font: 500 13px/18px var(--font); }
+.providers-spin {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 1.5px;
+  border: 1.5px solid var(--line-control);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: providers-spin 0.8s linear infinite;
+}
+@keyframes providers-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .providers-spin { animation-duration: 2.4s; } }
+.providers-hint { display: block; margin-top: 1px; color: var(--ink-muted); font: 400 12px/18px var(--mono); font-variant-ligatures: none; overflow-wrap: anywhere; }
+.providers-end { display: flex; align-items: center; gap: 6px; }
+
+/* The block under a row: the sign-in code, or the terms box. */
+.providers-more { grid-column: 2 / -1; margin-top: 10px; }
+.providers-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: 400 13px/18px var(--font);
+  text-decoration: underline;
+  text-decoration-color: var(--line-control);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.providers-link:hover { color: var(--ink); }
+.providers-code { display: flex; gap: 8px; max-width: 420px; margin-top: 10px; }
+.providers-code .setting-input { flex: 1; width: auto; min-width: 0; }
+.providers-code .ui-button { flex: none; height: 36px; padding: 0 12px; font-size: 13px; }
+.providers-error { margin: 6px 0 0; color: var(--danger); font: 400 13px/18px var(--font); }
+.providers-terms {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 12px 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--warning-wash);
+  font: 400 13px/19px var(--font);
+}
+.providers-terms > .lucide { width: 16px; height: 16px; margin-top: 1.5px; color: var(--warning); }
+.providers-terms p { margin: 0; }
+.providers-terms p + p { margin-top: 8px; }
+.providers-actions { display: flex; gap: 8px; }
+.providers-terms .providers-actions { grid-column: 2; }
+
+.providers-none { margin: 0; padding: 14px 0; color: var(--ink-faint); font: 400 13px/18px var(--font); }
+.providers-also { margin: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
+.providers-also a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-control); text-underline-offset: 3px; }
+.providers-also a:hover { text-decoration-color: var(--ink-muted); }
+
+/* Dialogs: 440 px, a bottom sheet on a phone (DialogSheet.css). */
+.ui-modal.ui-modal--sheet.providers-dialog,
+.ui-confirm-dialog.ui-confirm-dialog--sheet.providers-confirm { width: min(440px, 100%); }
+.providers-key-form { display: grid; gap: 16px; }
+.providers-key-form label { display: block; font: 500 13px/18px var(--font); }
+.providers-key-form .search-picker { gap: 6px; }
+.providers-key-form .search-picker-trigger { min-height: 36px; padding: 0 12px; border: 0; background: var(--field); font: 400 14px/20px var(--font); }
+.providers-key-form label > input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  margin-top: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--field);
+  color: var(--ink);
+  font: 400 14px/20px var(--font);
+  outline: none;
+}
+.providers-key-form label > input:focus { box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.providers-key-form label > input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--danger); }
+.providers-key-form .ui-warning-box { margin: 0; }
+.providers-key-form .ui-warning-box .providers-actions { margin-left: auto; }
+.providers-key-form .setup-key-error { display: flex; align-items: center; gap: 6px; margin: -8px 0 0; color: var(--danger); font: 400 13px/18px var(--font); }
+.providers-key-form .setup-key-error .lucide { flex: none; width: 15px; height: 15px; }
+
+@media (max-width: 768px) {
+  .settings-page .providers-row--wide { grid-template-columns: 32px minmax(0, 1fr); }
+  .providers-row--wide .providers-end { grid-column: 2; margin-top: 10px; }
+  .providers-row .providers-end .ui-button,
+  .providers-terms .ui-button,
+  .providers-code .ui-button,
+  .settings-page:has(.providers-row) .settings-section-right .ui-button,
+  .providers-dialog .ui-modal__footer .ui-button,
+  .providers-confirm .ui-confirm-actions .ui-button { height: 44px; padding: 0 16px; }
+  .providers-row .providers-end .settings-row-menu-trigger { width: 44px; height: 44px; }
+  .providers-row:not(.providers-row--wide) .providers-end .settings-row-menu-trigger { margin-right: -12px; }
+  .providers-link { padding: 10px 0; margin: -10px 0; }
+  .providers-code .setting-input, .providers-key-form label > input { height: 44px; font-size: 16px; }
+  .providers-key-form .search-picker-trigger { min-height: 44px; }
+}
+
+.settings-page:has(> .settings-section .providers-row) > .settings-section { margin-bottom: 36px; }

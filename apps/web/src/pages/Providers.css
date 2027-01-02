@@ -87,7 +87,7 @@
 .providers-actions { display: flex; gap: 8px; }
 .providers-terms .providers-actions { grid-column: 2; }
 
-.providers-none { margin: 0; padding: 14px 0; color: var(--ink-faint); font: 400 13px/18px var(--font); }
+.providers-none { margin: 0; padding: 10px 0; color: var(--ink-faint); font: 400 13px/18px var(--font); }
 .providers-also { margin: 0; color: var(--ink-muted); font: 400 13px/18px var(--font); }
 .providers-also a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-control); text-underline-offset: 3px; }
 .providers-also a:hover { text-decoration-color: var(--ink-muted); }

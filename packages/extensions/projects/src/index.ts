@@ -473,7 +473,7 @@ async function runTool(name: ToolName, args: unknown, owner: string, chooses: bo
 
 const text = { type: "string" };
 const flag = { type: "boolean" };
-const tools: Array<{ name: ToolName; description: string; properties: Record<string, unknown>; required?: string[] }> = [
+const tools: Array<{ name: ToolName; description: string; properties: Record<string, unknown>; required?: string[]; core?: true }> = [
   {
     name: "project_create",
     description: "Create a project for this person, with a lead agent in its own thread. It does not start the lead: give the person the link, where they give the goal or say start.",
@@ -513,6 +513,7 @@ const tools: Array<{ name: ToolName; description: string; properties: Record<str
   },
   {
     name: "project_task",
+    core: true,
     description: "Keep the task list of this project. add needs title. update and remove need task, the ID. " +
       "An empty note, runId or prUrl clears the field. list gives the open tasks and the newest done tasks.",
     properties: {
@@ -548,6 +549,7 @@ const tools: Array<{ name: ToolName; description: string; properties: Record<str
   },
   {
     name: "project_memory",
+    core: true,
     description: "Save the standing rules and notes of this project. set_notes replaces all notes.",
     properties: { action: { type: "string", enum: ["add_rule", "remove_rule", "set_notes"] }, text },
     required: ["action", "text"],
@@ -583,6 +585,8 @@ async function promptText(project: Project, sandboxed: boolean): Promise<string>
     "",
     "How to lead:",
     `- Start workers with the subagent tool, mode "async"${!project.projectDir ? "" : sandboxed ? ". They start in /project" : " and cwd set to the project folder"}. Put each rule that matters into the brief: a worker does not see this text.`,
+    "- Start workers only with Mage's subagent tool, never with a subagent or agent tool of the CLI itself. A CLI can show Mage's tools with a prefix, such as mcp__mage__subagent or mage__subagent.",
+    "- When project_task, project_memory or subagent fails or is missing, tell the person in the chat what did not happen. Never say that a task, a rule or a worker exists without a successful tool result.",
     "- Tell each worker in its brief not to push unless the person asked for it.",
     "- Save a new standing rule with project_memory at once. Keep the notes current: goal, state, decisions, open questions.",
     "- Save project facts with project_memory, not in your agent memory (topics_update). Put no Mage file into the project folder.",
@@ -750,8 +754,9 @@ export const projectsExtension: Extension = {
     const offersFolder = await canChooseFolder(hook.config, hook.userId);
     return tools
       .filter(({ name }) => room ? name === "project_send" : own || (name !== "project_memory" && name !== "project_task" && name !== "project_trigger"))
-      .map(({ name, description, properties, required }): ExtensionAgentTool => ({
+      .map(({ name, description, properties, required, core }): ExtensionAgentTool => ({
         name,
+        ...(core && { core }),
         description: room ? ROOM_SEND : description,
         parameters: {
           type: "object",

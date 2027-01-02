@@ -366,6 +366,11 @@ export function createDurableTools(
     const { principal } = await authority(id);
     const descriptors = await describe(id);
     const { tools: metadata } = createToolDeferralCatalog(descriptors.filter(({ kind }) => kind !== "room"));
+    // The Lead of a project must always see these tools, however large the other direct tools are.
+    const leadThread = descriptors.some((tool) => tool.extensionId === "projects" && tool.canonicalName === "project_task");
+    const leadTool = ({ extensionId, canonicalName }: Descriptor) => extensionId === "projects"
+      ? canonicalName === "project_task" || canonicalName === "project_memory"
+      : extensionId === "subagents" && canonicalName === "subagent";
     // Memory tools run in the gateway, not through an extension descriptor. Background runs keep none.
     const memoryTools: RuntimeTool[] = memoryTool && !isBackground(id) ? memoryToolDefinitions.map((def): RuntimeTool => ({
       name: def.name, description: def.description, inputSchema: def.parameters, hidden: true,
@@ -387,6 +392,7 @@ export function createDurableTools(
         return {
           name: tool.name, description: tool.description, inputSchema: tool.parameters,
           deferred: meta?.exposure === "deferred",
+          pinned: leadThread && leadTool(tool),
           group: meta?.namespace?.aliases?.[0] ?? tool.extensionId,
           aliases: meta?.namespace && [meta.namespace.name, ...meta.namespace.aliases ?? []],
           hidden: tool.extensionId === "taskLifecycle",

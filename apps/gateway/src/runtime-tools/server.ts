@@ -15,6 +15,8 @@ export type RuntimeTool = {
   hidden?: boolean;
   /** Eligible to leave `tools/list` first when the inventory exceeds the list budget. */
   deferred?: boolean;
+  /** Never leaves the direct list, also when the direct tools exceed the list budget. */
+  pinned?: boolean;
   /** Server/extension label used by `tool_search`. */
   group?: string;
   aliases?: string[];
@@ -120,23 +122,24 @@ function planTools(tools: readonly RuntimeTool[], maxBytes: number): ToolPlan {
     },
   };
   const metaBytes = listBytes(searchTool) + listBytes(callTool);
-  if (metaBytes > entryBudget) throw new RangeError("Tool list budget is too small for the deferral tools");
-  const eager = sized.filter(({ tool }) => !tool.deferred);
+  if (metaBytes > entryBudget && !tools.some((tool) => tool.pinned)) throw new RangeError("Tool list budget is too small for the deferral tools");
+  const eager = sized.filter(({ tool }) => tool.pinned || !tool.deferred);
   let eagerBytes = eager.reduce((sum, { bytes }) => sum + bytes, 0);
-  const bySize = [...eager].sort((a, b) => b.bytes - a.bytes || a.tool.name.localeCompare(b.tool.name));
+  const bySize = eager.filter(({ tool }) => !tool.pinned).sort((a, b) => b.bytes - a.bytes || a.tool.name.localeCompare(b.tool.name));
   const spilled = new Set<RuntimeTool>();
   for (const { tool, bytes } of bySize) {
     if (eagerBytes + metaBytes <= entryBudget) break;
     spilled.add(tool);
     eagerBytes -= bytes;
   }
+  const deferred = tools.filter((tool) => !tool.pinned && (tool.deferred || spilled.has(tool)));
   return {
     listed: [
       ...eager.filter(({ tool }) => !spilled.has(tool)).map(({ tool }) => listEntry(tool)),
-      searchTool, callTool,
+      // With pinned tools only, there is nothing to search.
+      ...(deferred.length ? [searchTool, callTool] : []),
     ],
-    deferred: tools.filter((tool) => tool.deferred || spilled.has(tool)),
-    searchName, callName,
+    deferred, searchName, callName,
   };
 }
 

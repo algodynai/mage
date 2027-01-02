@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 const exec = promisify(execFile);
 const repo = fileURLToPath(new URL(".", import.meta.url));
@@ -45,3 +45,46 @@ it("strips an inherited YOPLAI_HOME and YOPLAI_CONFIG, so a test cannot write in
   await expect(fs.readFile(sentinel, "utf8")).resolves.toBe("legacy settings");
   await expect(fs.readdir(legacyHome)).resolves.toEqual(["settings.json"]);
 }, 35_000);
+
+it("gives vi.waitFor a 5 second default while keeping explicit caller timeouts", async () => {
+  const readyAt = Date.now() + 1_150;
+  // Would fail under Vitest's built-in 1000 ms default (no options arg).
+  const result = await vi.waitFor(() => {
+    if (Date.now() < readyAt) throw new Error("not ready yet");
+    return "ready";
+  });
+  expect(result).toBe("ready");
+
+  const readyWithIntervalAt = Date.now() + 1_150;
+  const resultWithInterval = await vi.waitFor(
+    () => {
+      if (Date.now() < readyWithIntervalAt) throw new Error("still not ready");
+      return "ready-interval";
+    },
+    { interval: 25 },
+  );
+  expect(resultWithInterval).toBe("ready-interval");
+
+  const shortStart = Date.now();
+  await expect(
+    vi.waitFor(
+      () => {
+        throw new Error("still failing");
+      },
+      { timeout: 80, interval: 20 },
+    ),
+  ).rejects.toThrow("still failing");
+  expect(Date.now() - shortStart).toBeLessThan(1_000);
+
+  const numericStart = Date.now();
+  await expect(
+    vi.waitFor(() => {
+      throw new Error("numeric timeout");
+    }, 80),
+  ).rejects.toThrow("numeric timeout");
+  expect(Date.now() - numericStart).toBeLessThan(1_000);
+
+  const untilReadyAt = Date.now() + 1_150;
+  const untilResult = await vi.waitUntil(() => (Date.now() >= untilReadyAt ? "until-ready" : false));
+  expect(untilResult).toBe("until-ready");
+});

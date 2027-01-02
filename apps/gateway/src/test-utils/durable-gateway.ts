@@ -2,11 +2,14 @@ import type { EntryDraft } from "@earendil-works/pi-durable";
 import type { DurableHostOptions } from "../durable/host.js";
 import type { DurableModelsFactory } from "../durable/models.js";
 import type { HomeLock } from "../durable-mode/home-lock.js";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import type { Extension, ExtensionContext, ExtensionReplyReviewer, FeedWindow, ModelSource, WsClientMessage, WsSendMessage, WsServerMessage } from "@mage/shared";
 import { vi } from "vitest";
 import { z } from "zod";
@@ -26,6 +29,85 @@ export const fixtureThreadOwner: Extension = {
   configSchema: z.object({}), validateConfig: () => ({ valid: true, errors: [] }), registerRoutes() {},
   async start() {}, async stop() {}, capabilities: () => [],
 };
+
+/** The first line in the body of each wait loop of a fake script: it exits when its folder or its test process is gone. */
+export const loopGuard = (dir: string) => `[ -d "${dir}" ] && [ -n "\${PPID:-}" ] && kill -0 "$PPID" 2>/dev/null || exit 1`;
+/** A shell loop that runs until one of the files is there. */
+export function waitForFileLoop(files: string | string[], dir: string, step = "sleep 0.05") {
+  const missing = [files].flat().map((file) => `[ ! -f "${file}" ]`).join(" && ");
+  return `while ${missing}; do\n  ${loopGuard(dir)}\n  ${step}\ndone`;
+}
+
+function isAlive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+const execFileAsync = promisify(execFile);
+
+async function isDirectChild(pid: number) {
+  if (process.platform === "win32") return true;
+  try {
+    const { stdout } = await execFileAsync("ps", ["-o", "ppid=", "-p", String(pid)], { timeout: 2_000 });
+    return Number(stdout.trim()) === process.pid;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Kills the subagent workers that still run, and waits until their ends are written. It reads the run files, because
+ * each gateway of a test file has its own copy of the subagents modules.
+ */
+async function killRunWorkers(home: string) {
+  const runs = path.join(home, "sessions", "subagents", "runs");
+  // A count instead of a deadline, so that fake timers cannot stop the wait: 5 s in total.
+  for (let attempt = 0, dead = 0; attempt < 200; attempt++) {
+    const pids: number[] = [];
+    let startingWithoutPid = false;
+    for (const id of await fs.readdir(runs).catch(() => [])) {
+      const state = await fs.readFile(path.join(runs, id, "state.json"), "utf8")
+        .then((text) => JSON.parse(text) as { status?: string; pid?: number }, () => undefined);
+      const pid = state?.pid;
+      if (state?.status !== "running" && state?.status !== "starting") continue;
+      if (typeof pid === "number" && Number.isInteger(pid) && pid > 1 && pid !== process.pid) {
+        pids.push(pid);
+      } else if (state.status === "starting") {
+        startingWithoutPid = true;
+      }
+    }
+    if (!pids.length && !startingWithoutPid) {
+      // The history line follows the state. Let it land before the folder goes.
+      if (attempt) await delay(50);
+      return;
+    }
+    let alive = false;
+    for (const pid of pids) {
+      if (!isAlive(pid) || !(await isDirectChild(pid))) continue;
+      alive = true;
+      // Never the process group: a worker shares the group of the test process.
+      try { process.kill(pid, "SIGKILL"); } catch { /* It ended, or it is not ours. */ }
+    }
+    // Nothing may write the end of a dead worker, so do not wait long for it.
+    dead = alive ? 0 : dead + 1;
+    if (dead >= 20) return;
+    await delay(25);
+  }
+}
+
+/** Run teardown in dependency order, even when one stage fails. */
+export async function runCleanupStages(...stages: (() => void | Promise<void>)[]) {
+  const errors: unknown[] = [];
+  for (const stage of stages) {
+    try { await stage(); } catch (error) { errors.push(error); }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, "Gateway fixture teardown failed");
+}
 
 export async function startDurableTestGateway({
   multiUser = false, additionalAgents = [], beforeRoomCommit, beforeRoomFanout, afterRoomCommit, afterBackupAgentSnapshots, backupPauseMs, extraYaml = "", enableDurableMode = true, reviewer, legacyAnswer, tokensPerSecond, fauxTokenSize, fixtureExtensions = [], modelFixture, customModel, extraConfig, appViews = false, feedSendComplete, recheckMs, fixture, startChannels, deliveryFixture, keeper, realModel, fauxLimits, fauxApi, wrapModels, afterThreadArchive, afterThreadNote, now, threadSweepIntervalMs, afterChildSettlement, afterInputCommit, runtimeTraceFixture, legacyGate, drawing = false,
@@ -85,6 +167,7 @@ export async function startDurableTestGateway({
   const { loadConfig, reloadConfig, setSingleAgentMode } = await import("../config/index.js");
   const { getExtensionRuntime } = await import("../extensions/registry.js");
   const { createExtensionContext } = await import("../extensions/context.js");
+  const { stopScheduler } = await import("@mage/extension-scheduler");
   const { createDurableFaux } = await import("../durable/faux.js");
   const faux = createDurableFaux(tokensPerSecond, modelFixture, undefined, fauxLimits, fauxApi, fauxTokenSize);
   const { createDurableModels } = await import("../durable/models.js");
@@ -166,15 +249,23 @@ export async function startDurableTestGateway({
   }
 
   async function stop() {
+    const cleanupChannels = stopChannels;
+    stopChannels = undefined;
     try {
-      for (const socket of sockets) socket.terminate();
-      if (server?.listening) {
-        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-      }
-      await server?.closeStores();
-      await stopChannels?.();
-      stopChannels = undefined;
-      await stopAuth?.();
+      await runCleanupStages(
+        // server.close() also closes Durable stores. Drain the scheduler while
+        // those stores, auth and handoff extensions are still available.
+        stopScheduler,
+        async () => {
+          for (const socket of sockets) socket.terminate();
+          if (server?.listening) {
+            await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+          }
+        },
+        async () => { await server?.closeStores(); },
+        async () => { await cleanupChannels?.(); },
+        async () => { await stopAuth?.(); },
+      );
     } finally {
       homeLock?.release();
       homeLock = undefined;
@@ -226,6 +317,8 @@ export async function startDurableTestGateway({
     } finally {
       restoreLegacy?.();
       vi.unstubAllEnvs();
+      // Only here: a restart or a reload of the extension must leave its workers alive.
+      await killRunWorkers(home);
       await fs.rm(home, { recursive: true, force: true, maxRetries: 3 });
     }
   }

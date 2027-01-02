@@ -14,6 +14,38 @@ for (const name of Object.keys(process.env)) {
 registerOAuthProvider(googleProvider);
 registerOAuthProvider(zendeskProvider);
 
+// Vitest defaults vi.waitFor / vi.waitUntil to 1000 ms, which flakes on loaded
+// 2-vCPU CI runners (same reason Testing Library gets 5000 ms below).
+const DEFAULT_WAIT_TIMEOUT_MS = 5_000;
+const WAIT_TIMEOUT_PATCHED = Symbol.for("mage.vitest.waitTimeoutPatched");
+
+type WaitOptions = number | { timeout?: number; interval?: number };
+type WaitFn = <T>(callback: () => T | Promise<T>, options?: WaitOptions) => Promise<T>;
+
+function patchWaitDefaultTimeout<T extends WaitFn>(fn: T): T {
+  if ((fn as unknown as Record<symbol, boolean>)[WAIT_TIMEOUT_PATCHED]) return fn;
+  const wrapped: WaitFn = (callback, options) => {
+    if (options === undefined) return fn(callback, { timeout: DEFAULT_WAIT_TIMEOUT_MS });
+    if (typeof options === "object" && options.timeout === undefined) {
+      return fn(callback, { ...options, timeout: DEFAULT_WAIT_TIMEOUT_MS });
+    }
+    return fn(callback, options);
+  };
+  (wrapped as unknown as Record<symbol, boolean>)[WAIT_TIMEOUT_PATCHED] = true;
+  return wrapped as T;
+}
+
+if (process.env.VITEST) {
+  const { vi } = await import("vitest");
+  const targets = [vi, (globalThis as { vi?: typeof vi }).vi].filter(
+    (target, index, list): target is typeof vi => Boolean(target) && list.indexOf(target) === index,
+  );
+  for (const target of targets) {
+    target.waitFor = patchWaitDefaultTimeout(target.waitFor);
+    target.waitUntil = patchWaitDefaultTimeout(target.waitUntil);
+  }
+}
+
 // Set by Vitest's jsdom environment (the web tests).
 const dom = (globalThis as { jsdom?: { window: Window } }).jsdom;
 

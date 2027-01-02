@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { ChatSearchResult, Extension } from "@mage/shared";
 import { expect, it, vi } from "vitest";
-import { fixtureThreadOwner } from "../test-utils/durable-gateway.js";
+import { fixtureThreadOwner, waitForFileLoop } from "../test-utils/durable-gateway.js";
 import { call, request, sendId, startGateway, type Gateway, type User } from "../test-utils/projects-gateway.js";
 
 // ALG-1266: the main seam of the issue's "Testing Decisions" (Pom: "The spec is accepted as written").
@@ -314,7 +314,7 @@ it("gives each active project as one sidebar item with its thread, and the gatew
 /** A CLI worker that runs until `release` exists. */
 async function slowWorker(gateway: Gateway) {
   await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
-while [ ! -f "${gateway.home}/release" ]; do sleep 0.1; done
+${waitForFileLoop(`${gateway.home}/release`, gateway.home)}
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwinkles."}}'
 `, { mode: 0o755 });
   vi.stubEnv("PATH", gateway.home + path.delimiter + (process.env.PATH ?? ""));
@@ -660,7 +660,7 @@ it("refuses a late worker report and a late extension input: no run, nothing in 
     const { sessionId, threadId } = await adminProject(gateway);
     const go = path.join(gateway.home, "go");
     await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
-while [ ! -f "${go}" ]; do sleep 0.05; done
+${waitForFileLoop(go, gateway.home)}
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwinkles."}}'
 `, { mode: 0o755 });
     vi.stubEnv("PATH", gateway.home + path.delimiter + (process.env.PATH ?? ""));

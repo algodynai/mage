@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { setMaxListeners } from "node:events";
+import { observeUntilStopped } from "./lifecycle.js";
 import type {
   AgentConfig,
   ScheduleJob,
@@ -29,7 +31,6 @@ import {
   parseWakeAgent,
   ScriptExecutionError,
   runScript,
-  terminateRunningScripts,
   type RunScriptResult,
 } from "./script.js";
 
@@ -167,10 +168,10 @@ function connectScopes(job: ScheduleJob): string[] {
 }
 
 /** The page of a run. Without run records there is none, so it is the Jobs panel. */
-function runUrl(job: ScheduleJob, runId: string | undefined): string {
+function runUrl(ctx: ExtensionContext, job: ScheduleJob, runId: string | undefined): string {
   const [agent, id] = [encodeURIComponent(job.agentId), encodeURIComponent(job.id)];
   const path = runId ? `/agents/${agent}/schedules/${id}/runs/${encodeURIComponent(runId)}` : `/chat/${agent}?panel=jobs`;
-  return resolveWebBaseUrl(getSchedulerContext().getConfig()) + path;
+  return resolveWebBaseUrl(ctx.getConfig()) + path;
 }
 
 function isSwitchedOn(ctx: ExtensionContext): boolean {
@@ -256,24 +257,26 @@ export function clearSchedulerContext(): void {
   instance = null;
 }
 
-/** A job with a handoff shows in the sidebar of its owner. Without an owner, everyone reads again. */
-function noteHandoffChange(job: ScheduleJob): void {
-  if (job.handoff) getSchedulerContext().notifySidebarChanged?.(job.ownerUserId);
-}
-
 export class SchedulerService {
+  // One service instance, context and signal per lifecycle generation. An abandoned
+  // observer keeps the old signal even if the gateway installs a new scheduler.
+  private readonly ctx = getSchedulerContext();
+  private readonly lifecycle = new AbortController();
+  private readonly stopSignal = this.lifecycle.signal;
+  private stopPromise?: Promise<void>;
+  private readonly inFlight = new Set<Promise<unknown>>();
   private store: ScheduleStore = { version: 1, jobs: [] };
   private jobStore: PerAgentScheduleStore;
   private timer: NodeJS.Timeout | null = null;
   private loaded = false;
-  private stopped = false;
   /** The switch at the last load. */
   private on?: boolean;
   private skipOneShotsBefore?: number;
   private agentSaveChains = new Map<string, Promise<void>>();
   private executingJobs = new Set<string>();
   private runningJobStartedAtMs = new Map<string, number>();
-  private executingJobControllers = new Map<string, AbortController>();
+  private executingJobControllers = new Map<string, { controller: AbortController; legacy: boolean }>();
+  private runTimers = new Set<NodeJS.Timeout>();
   /** Runs that a user can stop now: the agent works, after the check script. */
   private runStoppers = new Map<string, (stoppedBy: string) => void>();
   private skippedScheduledFireKeys = new Set<string>();
@@ -286,7 +289,9 @@ export class SchedulerService {
   private unsubscribeConnect?: () => void;
 
   constructor() {
-    const ctx = getSchedulerContext();
+    // Due jobs may all be observing external work at the same time.
+    setMaxListeners(0, this.stopSignal);
+    const ctx = this.ctx;
     this.jobStore = new PerAgentScheduleStore(
       ctx.getAgents(),
       (agent) => ctx.resolveWorkspaceDir(agent),
@@ -295,17 +300,47 @@ export class SchedulerService {
     );
   }
 
-  async start() {
-    this.stopped = false;
-    const ctx = getSchedulerContext();
+  private track<T>(work: () => Promise<T>): Promise<T> {
+    let resolve!: (value: Promise<T>) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    this.inFlight.add(promise);
+    const release = () => { this.inFlight.delete(promise); };
+    void promise.then(release, release);
+    try {
+      resolve(work());
+    } catch (error) {
+      reject(error);
+    }
+    return promise;
+  }
+
+  private operation<Args extends unknown[], T>(work: (...args: Args) => Promise<T>) {
+    return (...args: Args): Promise<T> => this.track(() => {
+      this.stopSignal.throwIfAborted();
+      return work(...args);
+    });
+  }
+
+  start = this.operation(async () => {
+    const ctx = this.ctx;
     this.skipOneShotsBefore = isSwitchedOn(ctx) ? await applyFirstStartRule(ctx) : undefined;
+    this.stopSignal.throwIfAborted();
     await this.load();
+    this.stopSignal.throwIfAborted();
     await this.jobStore.reconcileRunningRuns();
+    this.stopSignal.throwIfAborted();
     await this.restoreResultsFromRuns();
+    this.stopSignal.throwIfAborted();
     this.unsubscribeConnect?.();
     this.unsubscribeConnect = ctx.subscribe(ACCOUNT_CONNECTED_EVENT, (event) => {
-      void this.resumeAfterConnect(event as AccountConnectedEvent).catch((error) => {
-        ctx.logger.error(`[scheduler] Failed to save resumed jobs: ${error instanceof Error ? error.message : String(error)}`);
+      if (this.stopSignal.aborted) return;
+      void this.track(async () => {
+        try {
+          await this.resumeAfterConnect(event as AccountConnectedEvent);
+        } catch (error) {
+          ctx.logger.error(`[scheduler] Failed to save resumed jobs: ${error instanceof Error ? error.message : String(error)}`);
+        }
       });
     });
     this.on = isSwitchedOn(ctx);
@@ -317,42 +352,59 @@ export class SchedulerService {
     this.recomputeNextRuns();
     this.armTimer();
     console.log(`[scheduler] Started with ${this.store.jobs.length} job(s)`);
+  });
+
+  stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
+    // Install the promise before aborting: callbacks can re-enter stop().
+    this.stopPromise = Promise.resolve().then(async () => {
+      // Admitted work can enqueue more persistence as it finishes.
+      while (this.inFlight.size || this.agentSaveChains.size) {
+        await Promise.allSettled([...this.inFlight, ...this.agentSaveChains.values()]);
+      }
+      console.log("[scheduler] Stopped");
+    });
+    this.lifecycle.abort(new Error("Scheduler is stopped"));
+    try {
+      this.unsubscribeConnect?.();
+    } catch (error) {
+      this.ctx.logger.error("[scheduler] Failed to unsubscribe from account events", error);
+    }
+    this.unsubscribeConnect = undefined;
+    clearTimeout(this.timer ?? undefined);
+    this.timer = null;
+    for (const timer of this.runTimers) clearTimeout(timer);
+    this.runTimers.clear();
+    this.runStoppers.clear();
+    // Durable shutdown is recovery, not a user stop. Only abort legacy agents.
+    for (const { controller, legacy } of this.executingJobControllers.values()) {
+      if (legacy) controller.abort(this.stopSignal.reason);
+    }
+    this.executingJobControllers.clear();
+    return this.stopPromise;
   }
 
-  async stop() {
-    this.stopped = true;
-    this.unsubscribeConnect?.();
-    this.unsubscribeConnect = undefined;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    // Script children are detached, so without this a shutdown mid-run leaves
-    // them running with no timeout left to enforce and a second copy spawning
-    // when the gateway comes back.
-    try {
-      await terminateRunningScripts();
-    } finally {
-      // Finish pending persistence before a restart can load the job files.
-      await Promise.all(this.agentSaveChains.values());
-    }
-    console.log("[scheduler] Stopped");
+  /** A handoff shows in the sidebar of its owner. Without an owner, everyone reads again. */
+  private noteHandoffChange(job: ScheduleJob) {
+    if (!this.stopSignal.aborted && job.handoff) this.ctx.notifySidebarChanged?.(job.ownerUserId);
   }
 
   /** Apply a change of the on or off switch at once. The hot reload covers changes of the jobs files. */
   async applySwitch() {
-    if (isSwitchedOn(getSchedulerContext()) !== this.on) await this.refreshFromDisk();
+    if (!this.stopSignal.aborted && isSwitchedOn(this.ctx) !== this.on) await this.refreshFromDisk();
   }
 
-  async refreshFromDisk() {
-    const ctx = getSchedulerContext();
+  refreshFromDisk = this.operation(async () => {
+    const ctx = this.ctx;
     const on = isSwitchedOn(ctx);
     // A one-shot job whose time passed while the scheduler was off must not fire now.
     // A failure here keeps the scheduler off.
     const switchedOn = on && this.on === false;
     if (switchedOn) {
       await turnOffPastOneShots(ctx, "the scheduler was turned on");
+      this.stopSignal.throwIfAborted();
       this.skipOneShotsBefore = await applyFirstStartRule(ctx);
+      this.stopSignal.throwIfAborted();
     }
     this.on = on;
     this.jobStore = new PerAgentScheduleStore(
@@ -362,6 +414,7 @@ export class SchedulerService {
       (message) => ctx.logger.warn(message)
     );
     const loaded = await this.jobStore.load();
+    this.stopSignal.throwIfAborted();
     keepNewerResults(this.store.jobs, loaded.jobs);
     this.store = loaded;
     this.loaded = true;
@@ -370,12 +423,12 @@ export class SchedulerService {
     // A one-time job that passed while the scheduler was off is over now.
     if (switchedOn) {
       for (const job of loaded.jobs) {
-        if (job.schedule.runAt !== undefined && !job.enabled) noteHandoffChange(job);
+        if (job.schedule.runAt !== undefined && !job.enabled) this.noteHandoffChange(job);
       }
     }
-  }
+  });
 
-  async list(agentId?: string): Promise<ScheduleJob[]> {
+  list = this.operation(async (agentId?: string): Promise<ScheduleJob[]> => {
     await this.load();
     const now = Date.now();
     return (this.store.jobs as JobWithState[])
@@ -391,22 +444,24 @@ export class SchedulerService {
         }
         return job;
       });
-  }
+  });
 
-  async listRuns(agentId: string, jobId: string): Promise<ScheduleRun[]> {
+  listRuns = this.operation(async (agentId: string, jobId: string): Promise<ScheduleRun[]> => {
     const runs = await this.jobStore.listRuns(agentId, jobId);
     return runs.sort((a, b) =>
       Number(b.status === "running") - Number(a.status === "running") ||
       b.startedAt.localeCompare(a.startedAt)
     );
-  }
+  });
 
-  async getRunTrace(agentId: string, jobId: string, runId: string): Promise<ScheduleRunTrace | undefined> {
+  getRunTrace = this.operation(async (agentId: string, jobId: string, runId: string): Promise<ScheduleRunTrace | undefined> => {
     const run = (await this.listRuns(agentId, jobId)).find((candidate) => candidate.id === runId);
     if (!run) return undefined;
-    const ctx = getSchedulerContext();
+    this.stopSignal.throwIfAborted();
+    const ctx = this.ctx;
     if (!run.sessionId || !ctx.getFullSessionHistory) return { run, messages: [] };
-    const snapshot = await ctx.getFullSessionHistory(agentId, run.sessionId, run.storageOwnerId);
+    const snapshot = await observeUntilStopped(ctx.getFullSessionHistory(agentId, run.sessionId, run.storageOwnerId), this.stopSignal);
+    this.stopSignal.throwIfAborted();
     const prefix = `scheduler:${jobId}:`;
     const generatedSession = run.sessionId.startsWith(prefix) &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(run.sessionId.slice(prefix.length));
@@ -429,16 +484,17 @@ export class SchedulerService {
     if (start === -1) return { run, messages: [] };
     const next = messages.findIndex((message, index) => index > start && message.role === "user");
     return { run, messages: messages.slice(start, next === -1 ? undefined : next) };
-  }
+  });
 
-  async add(
+  add = this.operation(async (
     agentId: string,
     input: Omit<CreateScheduleRequest, "agentId">,
     ownerUserId?: string,
     handoff?: Handoff
-  ): Promise<ScheduleJob> {
+  ): Promise<ScheduleJob> => {
     await this.load();
-    const ctx = getSchedulerContext();
+    this.stopSignal.throwIfAborted();
+    const ctx = this.ctx;
     if (!ctx.getAgent(agentId)) throw new Error(`Agent not found: ${agentId}`);
     const credentialMode = input.credentialMode ?? (ownerUserId ? "owner" : "team");
     if (credentialMode === "owner" && !ownerUserId) throw new Error("Owner credentials require an authenticated user");
@@ -469,15 +525,22 @@ export class SchedulerService {
     this.armTimer();
 
     return job;
-  }
+  });
 
-  async update(
+  update(
     agentId: string,
     id: string,
     patch: UpdateScheduleRequest,
     ownerUserId?: string
   ): Promise<ScheduleJob> {
+    return this.updateJob(agentId, id, patch, ownerUserId);
+  }
+
+  private updateJob = this.operation(async (
+    agentId: string, id: string, patch: UpdateScheduleRequest, ownerUserId?: string
+  ): Promise<ScheduleJob> => {
     await this.load();
+    this.stopSignal.throwIfAborted();
     const job = this.findJob(agentId, id);
     if (!job) throw new ScheduleNotFoundError(agentId, id);
 
@@ -485,7 +548,7 @@ export class SchedulerService {
     assertDeviceJobValid(
       patch.requiresDevice ?? job.requiresDevice,
       (patch.payload ?? job.payload).noAgent,
-      !!getSchedulerContext().getConfig().extensions?.multiUser?.enabled,
+      !!this.ctx.getConfig().extensions?.multiUser?.enabled,
       patch.credentialMode ?? job.credentialMode
     );
     if (patch.name !== undefined) job.name = patch.name;
@@ -511,13 +574,14 @@ export class SchedulerService {
 
     await this.saveAgent(agentId);
     this.armTimer();
-    noteHandoffChange(job);
+    this.noteHandoffChange(job);
 
     return job;
-  }
+  });
 
-  async remove(agentId: string, id: string): Promise<{ removed: boolean }> {
+  remove = this.operation(async (agentId: string, id: string): Promise<{ removed: boolean }> => {
     await this.load();
+    this.stopSignal.throwIfAborted();
     const job = this.findJob(agentId, id);
     const before = this.store.jobs.length;
     this.store.jobs = this.store.jobs.filter(
@@ -527,14 +591,15 @@ export class SchedulerService {
     if (removed) {
       await this.saveAgent(agentId);
       this.armTimer();
-      noteHandoffChange(job!);
+      this.noteHandoffChange(job!);
     }
     return { removed };
-  }
+  });
 
   /** Stops the current run through the signal that the time limit uses. */
-  async stopRun(agentId: string, id: string, stoppedBy: string): Promise<"stopped" | "already_finished"> {
+  stopRun = this.operation(async (agentId: string, id: string, stoppedBy: string): Promise<"stopped" | "already_finished"> => {
     await this.load();
+    this.stopSignal.throwIfAborted();
     const job = this.findJob(agentId, id);
     if (!job) throw new Error(`Schedule not found: ${agentId}/${id}`);
     const key = this.executionKey(job);
@@ -546,10 +611,11 @@ export class SchedulerService {
     }
     if (this.executingJobs.has(key) && !this.executingJobControllers.has(key)) throw new ScheduleInCheckScriptError();
     return "already_finished";
-  }
+  });
 
-  async runNow(agentId: string, id: string): Promise<SchedulerRunResult> {
+  runNow = this.operation(async (agentId: string, id: string): Promise<SchedulerRunResult> => {
     await this.load();
+    this.stopSignal.throwIfAborted();
     const job = this.findJob(agentId, id);
     if (!job) throw new Error(`Schedule not found: ${agentId}/${id}`);
 
@@ -557,6 +623,7 @@ export class SchedulerService {
     const previousNextRunAtMs = job.state?.nextRunAtMs;
     const wasPaused = !!job.pausedReason;
     const result = await this.executeJob(job);
+    if (this.stopSignal.aborted) return result;
     const skippedScheduledFire = this.skippedScheduledFireKeys.delete(key);
 
     if (!skippedScheduledFire && job.schedule.runAt === undefined && !this.resumedSince(job, wasPaused)) {
@@ -571,13 +638,12 @@ export class SchedulerService {
     this.armTimer();
 
     return result;
-  }
+  });
 
-  async runNowDetached(
-    agentId: string,
-    id: string
-  ): Promise<SchedulerRunResult> {
+  runNowDetached = this.operation(async (agentId: string, id: string): Promise<SchedulerRunResult> => {
+    const { logger } = this.ctx;
     await this.load();
+    this.stopSignal.throwIfAborted();
     const job = this.findJob(agentId, id);
     if (!job) throw new Error(`Schedule not found: ${agentId}/${id}`);
 
@@ -598,14 +664,17 @@ export class SchedulerService {
       kind: !job.payload.script ? "agent" : job.payload.noAgent ? "script" : "gated",
     };
 
-    void this.executeJob(job, execution).catch(
-      (error) => {
+    void this.track(async () => {
+      try {
+        await this.executeJob(job, execution);
+      } catch (error) {
+        if (this.stopSignal.aborted && error === this.stopSignal.reason) return;
         const message = error instanceof Error ? error.message : String(error);
-        getSchedulerContext().logger.error("[scheduler] job failed", message.split("\n")[0], {
+        logger.error("[scheduler] job failed", message.split("\n")[0], {
           ...failureFields, runId: execution.runId,
         });
       }
-    );
+    });
 
     return {
       job,
@@ -614,11 +683,13 @@ export class SchedulerService {
       finishedAt: firedAt.toISOString(),
       sessionId,
     };
-  }
+  });
 
   private async load() {
     if (this.loaded) return;
-    this.store = await this.jobStore.load();
+    const store = await this.jobStore.load();
+    this.stopSignal.throwIfAborted();
+    this.store = store;
     this.loaded = true;
   }
 
@@ -655,6 +726,7 @@ export class SchedulerService {
       if (job.state?.lastRunAtMs !== undefined) continue;
       try {
         const run = (await this.listRuns(job.agentId, job.id)).find((run) => run.status === "ok" || run.status === "error");
+        if (this.stopSignal.aborted) return;
         if (!run) continue;
         job.state = {
           ...job.state,
@@ -664,7 +736,8 @@ export class SchedulerService {
           lastErrorCode: run.errorCode,
         };
       } catch (error) {
-        getSchedulerContext().logger.warn(`[scheduler] Failed to read runs of job ${job.agentId}/${job.id}: ${error instanceof Error ? error.message : String(error)}`);
+        if (this.stopSignal.aborted) return;
+        this.ctx.logger.warn(`[scheduler] Failed to read runs of job ${job.agentId}/${job.id}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
@@ -748,7 +821,7 @@ export class SchedulerService {
     try {
       await this.serializeAgentSave(run.agentId, () => this.jobStore.saveRun(run));
     } catch (error) {
-      getSchedulerContext().logger.error(`[scheduler] Failed to save run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
+      this.ctx.logger.error(`[scheduler] Failed to save run ${run.id}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -757,16 +830,18 @@ export class SchedulerService {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.stopped) return;
+    if (this.stopSignal.aborted) return;
 
     // `on` stays false when the switch to on failed: old one-shot jobs must not fire then.
-    if (this.on === false || !isSwitchedOn(getSchedulerContext())) return;
+    if (this.on === false || !isSwitchedOn(this.ctx)) return;
 
     const nextAt = this.getNextWakeAt();
     if (!nextAt) return;
 
     const delay = Math.min(Math.max(nextAt - Date.now(), 0), 2_147_483_647);
-    this.timer = setTimeout(() => this.tick(), delay);
+    this.timer = setTimeout(() => {
+      if (!this.stopSignal.aborted) void this.tick();
+    }, delay);
     this.timer.unref?.();
   }
 
@@ -778,16 +853,18 @@ export class SchedulerService {
     return Math.min(...enabled.map((j) => j.state!.nextRunAtMs!));
   }
 
-  async tick() {
+  tick = this.operation(async () => {
     try {
       await this.runDueJobs();
+    } catch (error) {
+      if (error !== this.stopSignal.reason) this.ctx.logger.error("[scheduler] Tick failed", error);
     } finally {
       // Re-arm in finally so a hung or erroring job never wedges the scheduler loop.
       this.armTimer();
     }
-  }
+  });
 
-  async runDueJobs() {
+  runDueJobs = this.operation(async () => {
     const now = Date.now();
     const due = (this.store.jobs as JobWithState[]).filter((j) => {
       if (!j.enabled) return false;
@@ -800,8 +877,9 @@ export class SchedulerService {
         try {
           await this.executeJob(job, undefined, job.state?.nextRunAtMs);
         } catch (error) {
-          if (error instanceof ScheduleAlreadyRunningError) {
-            getSchedulerContext().logger.warn(error.message);
+          if (error === this.stopSignal.reason && this.stopSignal.aborted) return;
+          if (error instanceof ScheduleAlreadyRunningError && !this.stopSignal.aborted) {
+            this.ctx.logger.warn(error.message);
             job.state = job.state ?? {};
             job.state.nextRunAtMs =
               job.schedule.runAt === undefined
@@ -811,13 +889,13 @@ export class SchedulerService {
             await this.saveAgent(job.agentId);
             return;
           }
-          getSchedulerContext().logger.error(
+          this.ctx.logger.error(
             `[scheduler] Unexpected error executing job ${job.name}: ${error instanceof Error ? error.message : String(error)}`
           );
         }
       })
     );
-  }
+  });
 
   private executionKey(job: Pick<ScheduleJob, "agentId" | "id">): string {
     return `${job.agentId}/${job.id}`;
@@ -831,7 +909,7 @@ export class SchedulerService {
   ): Promise<SchedulerRunResult> {
     const once = job.schedule.runAt !== undefined;
     const result = await this.runJob(job, detached, scheduledFiredAtMs);
-    if (once) noteHandoffChange(this.findJob(job.agentId, job.id) ?? job);
+    if (once && !this.stopSignal.aborted) this.noteHandoffChange(this.findJob(job.agentId, job.id) ?? job);
     return result;
   }
 
@@ -840,6 +918,9 @@ export class SchedulerService {
     detached?: DetachedRun,
     scheduledFiredAtMs?: number
   ): Promise<SchedulerRunResult> {
+    const ctx = this.ctx;
+    const signal = this.stopSignal;
+    signal.throwIfAborted();
     const key = this.executionKey(job);
     if (this.executingJobs.has(key)) {
       throw new ScheduleAlreadyRunningError(job.agentId, job.id);
@@ -860,7 +941,6 @@ export class SchedulerService {
       delete job.state.nextRunAtMs;
     }
 
-    const ctx = getSchedulerContext();
     const config = ctx.getConfig();
     const defaultTimeoutMs =
       config.extensions?.scheduler?.jobTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
@@ -882,8 +962,11 @@ export class SchedulerService {
     let handoffFailure: Error | undefined;
     if (source && agent && ctx.isAgentActive(job.agentId)) {
       try {
-        target = await ctx.getHandoff!(handoff!.to);
-        if (!await target.accepts(source)) {
+        target = await observeUntilStopped(ctx.getHandoff!(handoff!.to), signal);
+        signal.throwIfAborted();
+        const accepts = await observeUntilStopped(target.accepts(source, signal), signal);
+        signal.throwIfAborted();
+        if (!accepts) {
           // No script and no record of a run.
           this.releaseExecution(key);
           job.state = job.state ?? {};
@@ -893,6 +976,7 @@ export class SchedulerService {
           return { job, status: "skipped", firedAt: firedAt.toISOString(), finishedAt: new Date().toISOString() };
         }
       } catch (error) {
+        signal.throwIfAborted();
         handoffFailure = error instanceof Error ? error : new Error(String(error));
       }
     }
@@ -914,6 +998,7 @@ export class SchedulerService {
       : undefined;
     if (detached) detached.runId = ledgerRun?.id;
     if (ledgerRun) await this.saveRun(ledgerRun);
+    signal.throwIfAborted();
 
     if (!agent) {
       ctx.logger.error("[scheduler] job failed", "Agent not found", {
@@ -981,11 +1066,13 @@ export class SchedulerService {
         authorityError = "Scheduled job owner is missing; assign an owner before running it.";
       } else if (config.extensions?.multiUser?.enabled) {
         const { getMultiUserRuntime, getEligibleAccount, hasAgentAccess } = await import("@mage/extension-multi-user");
+        signal.throwIfAborted();
         const runtime = getMultiUserRuntime();
         const account = runtime && getEligibleAccount(runtime.db, ownerUserId, { approvalBypass: "superadmin" });
-        if (!account || !(await hasAgentAccess({ user: { id: account.id, email: account.email, role: account.role, approved: true }, session: { id: "scheduler-owner", userId: account.id } }, agent.id))) authorityError = "Agent access denied";
+        if (!account || !(await observeUntilStopped(hasAgentAccess({ user: { id: account.id, email: account.email, role: account.role, approved: true }, session: { id: "scheduler-owner", userId: account.id } }, agent.id), signal))) authorityError = "Agent access denied";
       }
     }
+    signal.throwIfAborted();
     if (authorityError) {
       const message = authorityError;
       ctx.logger.error("[scheduler] job failed", message, {
@@ -1041,6 +1128,7 @@ export class SchedulerService {
             workspaceDir,
             script: payload.script,
             timeoutMs,
+            signal,
             ...(toolToken && { env: {
               MAGE_TOOL_URL: toolToken.gatewayUrl,
               MAGE_TOOL_TOKEN: toolToken.token,
@@ -1050,6 +1138,7 @@ export class SchedulerService {
               ...(toolToken.socketPath && { MAGE_TOOL_SOCKET: toolToken.socketPath }),
             } }),
           };
+          signal.throwIfAborted();
           if (ctx.runAgentScript) {
             script = await ctx.runAgentScript({ ...input, agentId: agent.id });
           } else {
@@ -1067,6 +1156,7 @@ export class SchedulerService {
           finalStdoutLine: script.finalStdoutLine === undefined ? undefined : redact(script.finalStdoutLine),
         };
       } catch (error) {
+        signal.throwIfAborted();
         // Rebuild the error so its stack, as well as its message and stderr
         // metadata, cannot carry the bearer token into output or delivery.
         const err = !toolToken ? error : error instanceof ScriptExecutionError
@@ -1103,6 +1193,7 @@ export class SchedulerService {
         });
       }
 
+      signal.throwIfAborted();
       gateOutput = script.stdout;
       if (ledgerRun) {
         ledgerRun.gateOutput = gateOutput;
@@ -1166,6 +1257,7 @@ export class SchedulerService {
       await this.saveRun(ledgerRun);
     }
 
+    signal.throwIfAborted();
     // The script can take a long time, so check the device again before the model starts.
     if (requiresDevice && payload.script && !ctx.isDeviceOnline?.(credentialMode === "owner" ? ownerUserId : undefined)) {
       ctx.logger.error("[scheduler] job failed", DEVICE_OFFLINE_JOB_TEXT, {
@@ -1181,13 +1273,14 @@ export class SchedulerService {
     if (target && source) {
       let failure: Error | undefined;
       try {
-        await target.deliver({
+        await observeUntilStopped(target.deliver({
           ...source,
           key: String(scheduledFiredAtMs ?? firedAt.getTime()),
           instruction: payload.message ?? "",
           ...(scriptResult !== undefined && { scriptResult: scriptResult.slice(0, HANDOFF_SCRIPT_CHARS) }),
-        });
+        }, signal), signal);
       } catch (error) {
+        signal.throwIfAborted();
         failure = error instanceof Error ? error : new Error(String(error));
         ctx.logger.error("[scheduler] job failed", failure.message.split("\n")[0], { jobId: job.id, jobName: job.name, agentId: job.agentId, runId: ledgerRun?.id, kind: "handoff" });
       }
@@ -1200,7 +1293,8 @@ export class SchedulerService {
 
     // Each execution gets its own AbortController so timeout can cancel the run.
     const controller = new AbortController();
-    this.executingJobControllers.set(key, controller);
+    const activeRun = { controller, legacy: false };
+    this.executingJobControllers.set(key, activeRun);
 
     // Start the underlying run. executingJobs stays populated until runPromise
     // actually settles — even if executeJob returns early due to timeout —
@@ -1227,6 +1321,7 @@ export class SchedulerService {
       },
       signal: controller.signal,
       onEvent: (event) => {
+        if (signal.aborted) return;
         missingCredentialError ??= credentialError(event);
         if (!deviceDropped && isDeviceOfflineResult(event)) {
           deviceDropped = true;
@@ -1245,6 +1340,7 @@ export class SchedulerService {
           agentId: job.agentId, ...durableScope, jobId: job.id, jobName: job.name,
           tickTime: scheduledFiredAtMs ?? firedAt.getTime(), prompt, schedule: job.schedule, signal: controller.signal,
           onAdmitted(tickKey) {
+            if (signal.aborted) return;
             durableKey = tickKey;
             if ((job.model || job.reasoning) && !warnedOverrides.has(job.agentId)) {
               warnedOverrides.add(job.agentId);
@@ -1254,6 +1350,9 @@ export class SchedulerService {
         });
         if (outcome?.status === "done") return outcome.result;
       }
+      // A Durable host may answer not_durable after this scheduler shut down.
+      signal.throwIfAborted();
+      activeRun.legacy = true;
       try {
         return ctx.runAgent(legacyParams);
       } catch (error) {
@@ -1265,11 +1364,14 @@ export class SchedulerService {
     const runSettled = runPromise
       .catch(() => {})
       .then(() => {
-        this.executingJobControllers.delete(key);
+        if (!signal.aborted && this.executingJobControllers.get(key) === activeRun) {
+          this.executingJobControllers.delete(key);
+        }
       });
 
     let timeoutId: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
+      signal.throwIfAborted();
       this.runStoppers.set(key, (stoppedBy) => {
         controller.abort(stoppedBy);
         reject(new Error(`Stopped by ${stoppedBy}`));
@@ -1279,6 +1381,7 @@ export class SchedulerService {
         controller.abort("the time limit of the job");
         reject(new Error(`Job timed out after ${timeoutMs}ms`));
       }, timeoutMs);
+      this.runTimers.add(timeoutId);
       timeoutId.unref?.();
     });
 
@@ -1291,7 +1394,8 @@ export class SchedulerService {
     let errorCode: string | undefined;
 
     try {
-      const result = await Promise.race([runPromise, timeoutPromise]);
+      const result = await observeUntilStopped(Promise.race([runPromise, timeoutPromise]), signal);
+      signal.throwIfAborted();
       if (missingCredentialError) {
         credentialRefused = missingCredentialError;
         throw new Error(`Reconnect ${missingCredentialError.integration} credentials before this scheduled job can run.`);
@@ -1300,9 +1404,14 @@ export class SchedulerService {
       runSessionId = result.meta.sessionId;
       response = latestAssistantText(result.payloads);
     } catch (err) {
+      if (signal.aborted) {
+        this.releaseExecution(key);
+        signal.throwIfAborted();
+      }
       // A synchronous legacy launch failure belongs to the caller's dispatch error handling.
       if (legacyLaunchFailure && err === legacyLaunchFailure.error) {
-        void runSettled.then(() => this.releaseExecution(key));
+        await runSettled; // This branch is reached only once the launch has thrown.
+        this.releaseExecution(key);
         throw err;
       }
       runStatus = "error";
@@ -1324,6 +1433,7 @@ export class SchedulerService {
       });
     } finally {
       clearTimeout(timeoutId);
+      if (timeoutId) this.runTimers.delete(timeoutId);
       this.runStoppers.delete(key);
     }
     if (deviceDropped && !credentialRefused) {
@@ -1389,11 +1499,12 @@ export class SchedulerService {
       }
       return completion.result;
     } finally {
-      if (runSettled && input.status === "error") {
+      if (runSettled && input.status === "error" && !this.stopSignal.aborted) {
         // A timeout may be reported while the underlying run is still aborting.
-        void runSettled.then(() => this.releaseExecution(key));
+        void runSettled.then(() => {
+          if (!this.stopSignal.aborted) this.releaseExecution(key);
+        });
       } else {
-        await runSettled;
         this.releaseExecution(key);
       }
       // Once /runs exposes success, a new trigger must be able to acquire the guard.
@@ -1415,14 +1526,18 @@ export class SchedulerService {
    */
   private async completeRun(input: CompleteRunInput) {
     const { job, firedAt, payload } = input;
+    const ctx = this.ctx;
+    const signal = this.stopSignal;
+    signal.throwIfAborted();
     const recurring = job.schedule.runAt === undefined;
     const latest = () => this.findJob(job.agentId, job.id) ?? job;
     const refusal = recurring ? input.credentialRefused : undefined;
     // Resolve the link first. All decisions below then see a connect or a switch off that came during this wait.
     let connectPath: string | undefined;
     if (refusal && (latest().credentialRefusals ?? 0) + 1 >= CREDENTIAL_REFUSAL_PAUSE_THRESHOLD) {
-      connectPath = await getSchedulerContext().resolveConnectPath?.(job.agentId, refusal) ??
+      connectPath = await observeUntilStopped(Promise.resolve(ctx.resolveConnectPath?.(job.agentId, refusal)), signal) ??
         `/chat/${encodeURIComponent(job.agentId)}?panel=extensions&tab=connections`;
+      signal.throwIfAborted();
     }
 
     const current = latest();
@@ -1456,7 +1571,7 @@ export class SchedulerService {
         target.pausedReason = pausedReason;
         target.enabled = false;
       });
-      deliveryErrorMessage = `Job "${job.name}" on ${input.agent.name} is paused: reconnect ${refusal!.integration} at ${resolveWebBaseUrl(getSchedulerContext().getConfig())}${connectPath}. Once ${refusal!.integration} is reconnected, this job runs again by itself.`;
+      deliveryErrorMessage = `Job "${job.name}" on ${input.agent.name} is paused: reconnect ${refusal!.integration} at ${resolveWebBaseUrl(ctx.getConfig())}${connectPath}. Once ${refusal!.integration} is reconnected, this job runs again by itself.`;
     } else if (input.status === "ok" && !current.enabled && current.pausedReason) {
       // A run that works proves that the account works.
       this.onJob(job, (target) => this.resume(target));
@@ -1475,10 +1590,11 @@ export class SchedulerService {
     // A failed save must not stop the alert or the next run time. The save after the run reports it.
     if (recurring) await this.saveAgent(job.agentId).catch(() => {});
 
-    // Delivery is runtime behavior, not an LLM tool call, and runs for every job
-    // shape — including one whose `quietOutput` skipped the file below.
+    // Last status is committed. Drain local output and ledger writes even on
+    // stop, but don't wait for external delivery or start more alerts.
     const delivery = await deliverRunResult({
-      ctx: getSchedulerContext(),
+      ctx,
+      signal,
       agent: input.agent,
       targets: job.deliver,
       job: {
@@ -1488,7 +1604,7 @@ export class SchedulerService {
         failed: input.status === "error",
         startedAt: firedAt.getTime(),
         tz: job.schedule.tz,
-        url: runUrl(job, input.ledgerRun?.id),
+        url: runUrl(ctx, job, input.ledgerRun?.id),
       },
       run: {
         jobName: job.name,
@@ -1502,13 +1618,14 @@ export class SchedulerService {
       target.state = Object.assign(target.state ?? {}, { lastDelivery: delivery.length > 0 ? delivery : undefined });
     });
 
-    if (newlyPaused && !job.deliver?.length && job.ownerUserId) {
-      const ctx = getSchedulerContext();
+    if (!signal.aborted && newlyPaused && !job.deliver?.length && job.ownerUserId) {
       const text = deliveryText({ jobName: job.name, status: "error", errorMessage: deliveryErrorMessage })!;
       for (const [id, notifier] of ctx.getUserNotifiers()) {
         try {
-          await withDeliveryTimeout(notifier({ agent: input.agent, userId: job.ownerUserId, text }));
+          if (signal.aborted) break;
+          await withDeliveryTimeout(notifier({ agent: input.agent, userId: job.ownerUserId, text }), signal);
         } catch (error) {
+          if (signal.aborted) break;
           ctx.logger.warn(`[scheduler] Owner notification via ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
@@ -1549,7 +1666,7 @@ export class SchedulerService {
         // An unwritable output dir must not skip the reschedule below: leaving
         // nextRunAtMs in the past re-fires the job on every tick, re-delivering
         // the result each time.
-        getSchedulerContext().logger.error(
+        ctx.logger.error(
           `[scheduler] Failed to write output for job ${job.name}: ${err instanceof Error ? err.message : String(err)}`
         );
       }
@@ -1587,7 +1704,7 @@ export class SchedulerService {
           this.jobStore.deleteRun(job.agentId, job.id, ledgerRun.id)
         );
       } catch (error) {
-        getSchedulerContext().logger.error(`[scheduler] Failed to delete run ${ledgerRun.id}: ${error instanceof Error ? error.message : String(error)}`);
+        this.ctx.logger.error(`[scheduler] Failed to delete run ${ledgerRun.id}: ${error instanceof Error ? error.message : String(error)}`);
       }
       return;
     }
@@ -1621,5 +1738,5 @@ export async function startScheduler() {
 }
 
 export async function stopScheduler() {
-  await getScheduler().stop();
+  await instance?.stop();
 }

@@ -26,6 +26,7 @@ export type RunScriptInput = {
   stdin?: string;
   env?: Record<string, string>;
   owner?: string;
+  signal?: AbortSignal;
 };
 
 export type RunScriptResult = {
@@ -190,6 +191,7 @@ async function executeScript(input: RunScriptInput): Promise<RunScriptResult> {
   return runScriptProcess(command, args, input, {
     cwd: workspaceDir,
     env: withLegacyEnv({ ...process.env, ...input.env }),
+    signal: input.signal,
     track: true,
   });
 }
@@ -263,8 +265,8 @@ export async function runScriptProcess(
 }
 
 /**
- * Kills tracked scripts, optionally scoped to one extension's owner tag.
- * With no owner, shutdown retains the scheduler's process-wide cleanup.
+ * Tracks a running script, optionally scoped to one extension's owner tag.
+ * With no owner passed to `terminateRunningScripts`, terminates all tracked scripts.
  */
 export function trackRunningScript(owner: string | undefined, terminate: () => void | Promise<void>): () => void {
   runningScripts.set(terminate, owner);

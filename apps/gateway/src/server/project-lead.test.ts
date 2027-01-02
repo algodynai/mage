@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { ExtensionContext } from "@mage/shared";
+import type { Extension, ExtensionContext } from "@mage/shared";
 import { expect, it, vi } from "vitest";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { runCleanupStages, startDurableTestGateway } from "../test-utils/durable-gateway.js";
 
 // ALG-1266: the second seam of the issue's "Testing Decisions", Project Lead setup.
 type Options = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
@@ -118,7 +118,12 @@ it("is set up without a restart when a config change turns Projects on", async (
       const { bindExtensionContext } = await import("../extensions/context.js");
       const { buildInnerApi } = await import("./api.core.js");
       const { setExtensionActivator } = await import("../extensions/registry.js");
-      setExtensionActivator(async (extension) => { await extension.start(bindExtensionContext(ctx, extension)); }, buildInnerApi, buildInnerApi([]));
+      const started = new Set<Extension>();
+      setExtensionActivator(async (extension) => {
+        started.add(extension);
+        await extension.start(bindExtensionContext(ctx, extension));
+      }, buildInnerApi, buildInnerApi([]));
+      return () => runCleanupStages(...[...started].reverse().map((extension) => () => extension.stop()));
     },
   });
   try {

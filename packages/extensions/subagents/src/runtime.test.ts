@@ -658,7 +658,7 @@ exec sleep 4
     await fs.writeFile(path.join(binDir, "codex"), [
       "#!/bin/sh",
       'echo \'{"type":"thread.started","thread_id":"late-session"}\'',
-      "sleep 30",
+      "exec sleep 30",
     ].join("\n"), { mode: 0o755 });
     vi.stubEnv("PATH", `${binDir}${path.delimiter}${process.env.PATH ?? ""}`);
     let releaseGate!: () => void;
@@ -858,16 +858,18 @@ exec sleep 4
     await fs.mkdir(binDir);
     const oldRelease = path.join(tempDir, "old-release");
     const newRelease = path.join(tempDir, "new-release");
+    // The loops exit when the test folder or the test process is gone.
+    const guard = `[ -d "${tempDir}" ] && kill -0 "$PPID" 2>/dev/null || exit 1`;
     await fs.writeFile(path.join(binDir, "codex"), [
       "#!/bin/sh",
       'case "$*" in',
       '  *first-attempt*)',
-      "    trap 'while [ ! -f old-release ]; do sleep 0.02; done; exit 13' TERM",
+      `    trap 'while [ ! -f old-release ]; do ${guard}; sleep 0.02; done; exit 13' TERM`,
       '    echo \'{"type":"item.completed","item":{"type":"agent_message","text":"First child ready."}}\'',
-      "    while [ ! -f old-release ]; do sleep 0.02; done",
+      `    while [ ! -f old-release ]; do ${guard}; sleep 0.02; done`,
       "    exit 13 ;;",
       "  *)",
-      "    while [ ! -f new-release ]; do sleep 0.02; done",
+      `    while [ ! -f new-release ]; do ${guard}; sleep 0.02; done`,
       '    echo \'{"type":"item.completed","item":{"type":"agent_message","text":"Second answer."}}\' ;;',
       "esac",
     ].join("\n"), { mode: 0o755 });

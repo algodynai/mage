@@ -352,9 +352,9 @@ export type HandoffInput = HandoffSource & {
 
 export type ExtensionHandoff = {
   /** Asked before any script. `false` drops the tick or call. */
-  accepts(source: HandoffSource): Promise<boolean>;
-  /** Returns when the message is stored. */
-  deliver(input: HandoffInput): Promise<{ duplicate: boolean }>;
+  accepts(source: HandoffSource, signal?: AbortSignal): Promise<boolean>;
+  /** Returns when the message is stored. An aborted handoff must not start a new submission. */
+  deliver(input: HandoffInput, signal?: AbortSignal): Promise<{ duplicate: boolean }>;
 };
 
 const WebhookAskedBySchema = z.object({

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Extension, ExtensionContext } from "@mage/shared";
 import { expect, vi } from "vitest";
-import { startDurableTestGateway } from "./durable-gateway.js";
+import { runCleanupStages, startDurableTestGateway, waitForFileLoop } from "./durable-gateway.js";
 
 export type Gateway = Awaited<ReturnType<typeof startGateway>>;
 type Options = NonNullable<Parameters<typeof startDurableTestGateway>[0]>;
@@ -42,7 +42,7 @@ export async function startGateway({ multiUser = false, dropReports = false, ext
       ...await triggerExtensions(),
     ],
     async startChannels(context, home) {
-      await options.startChannels?.(context, home);
+      const cleanupChannels = await options.startChannels?.(context, home);
       const extensions = [
         // First, as in the gateway: the scheduler starts before Projects.
         ...await triggerExtensions(),
@@ -67,9 +67,10 @@ export async function startGateway({ multiUser = false, dropReports = false, ext
           return bound.createPrivateThread!(agentId, ...args);
         } });
       }
-      return async () => {
-        for (const extension of extensions) await extension.stop();
-      };
+      return () => runCleanupStages(
+        ...extensions.reverse().map((extension) => () => extension.stop()),
+        () => cleanupChannels?.(),
+      );
     },
   });
   return Object.assign(gateway, { threads, reports, contexts });
@@ -129,7 +130,7 @@ export async function fakeWorker(gateway: Gateway) {
 name=$(printf '%s' "$*" | grep -o 'worker-[a-z]*' | head -1)
 echo $$ > "${gateway.home}/pid-$name"
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Counting in /srv/orchard."}}'
-while [ ! -f "${gateway.home}/release-$name" ] && [ ! -f "${gateway.home}/fail-$name" ]; do sleep 0.05; done
+${waitForFileLoop([`${gateway.home}/release-$name`, `${gateway.home}/fail-$name`], gateway.home)}
 if [ -f "${gateway.home}/fail-$name" ]; then echo "The counter broke." >&2; exit 3; fi
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Six periwinkles."}}'
 `, { mode: 0o755 });

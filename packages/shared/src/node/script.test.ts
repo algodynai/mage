@@ -59,7 +59,7 @@ describe("shared script runner inputs", () => {
 
   it("terminates one owner's scripts while leaving other owners and unowned scripts alive", async () => {
     await fs.writeFile(path.join(workspaceDir, "wait.sh"),
-      'echo $$ > "$PID_FILE"\nwhile [ ! -f "$RELEASE_FILE" ]; do sleep 0.01; done\necho survived\n');
+      `echo $$ > "$PID_FILE"\nwhile [ ! -f "$RELEASE_FILE" ]; do\n  [ -d "${workspaceDir}" ] && kill -0 "$PPID" 2>/dev/null || exit 1\n  sleep 0.01\ndone\necho survived\n`);
     const owners = ["webhooks", "scheduler", undefined];
     const pending = owners.map((owner, index) => runScript({
       workspaceDir,

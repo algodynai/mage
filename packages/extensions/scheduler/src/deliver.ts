@@ -6,6 +6,7 @@ import {
   type DeliveryJob,
   type ExtensionContext,
 } from "@mage/shared";
+import { observeUntilStopped } from "./lifecycle.js";
 
 /**
  * Fits the smallest supported channel message limit (Telegram's 4096) with room
@@ -54,11 +55,20 @@ export function deliveryText(run: DeliveryRun, written = (text: string) => text,
  * throwing sink is a recorded warning: it never flips the run's status and
  * never stops the remaining targets from being attempted.
  */
+const STOPPED_DELIVERY_ERROR = "Scheduler stopped before delivery was confirmed";
+
+function recordUnconfirmed(outcomes: DeliveryOutcome[], remaining: DeliverTarget[]) {
+  for (const target of remaining) {
+    outcomes.push({ target: target.target, ok: false, error: STOPPED_DELIVERY_ERROR });
+  }
+}
+
 export async function deliverRunResult(input: {
   ctx: ExtensionContext;
   agent: AgentConfig;
   targets?: DeliverTarget[];
   run: DeliveryRun;
+  signal?: AbortSignal;
   /** The job of the run, for the sinks that use it. */
   job?: DeliveryJob;
 }): Promise<DeliveryOutcome[]> {
@@ -67,14 +77,19 @@ export async function deliverRunResult(input: {
   // The whole source: Open loops draws a block, and its sink has its own limit.
   const source = deliveryText(input.run, undefined, (text) => text);
   if (source === undefined) {
-    await settleSinks(input, targets);
+    if (!input.signal?.aborted) await settleSinks(input, targets);
     return [];
   }
 
   // Made once, and before the cut, so that no channel gets the source of a drawn block.
   const readable = deliveryText(input.run, plainText)!;
   const outcomes: DeliveryOutcome[] = [];
-  for (const target of targets) {
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i]!;
+    if (input.signal?.aborted) {
+      recordUnconfirmed(outcomes, targets.slice(i));
+      break;
+    }
     const sink = input.ctx.getDeliverySink(target.target);
     if (!sink) {
       const error = `no delivery sink registered for "${target.target}"`;
@@ -89,10 +104,16 @@ export async function deliverRunResult(input: {
           destination: { channel: target.channel, user: target.user },
           text: target.target === "openLoops" ? source : readable,
           job: input.job,
-        })
+          ...(input.signal && { signal: input.signal }),
+        }),
+        input.signal
       );
       outcomes.push({ target: target.target, ok: true });
     } catch (err) {
+      if (input.signal?.aborted) {
+        recordUnconfirmed(outcomes, targets.slice(i));
+        break;
+      }
       const error = err instanceof Error ? err.message : String(err);
       input.ctx.logger.warn(
         `[scheduler] Delivery to ${target.target} failed: ${error}`
@@ -105,16 +126,18 @@ export async function deliverRunResult(input: {
 
 /** Tells the sinks that ask for it about a successful run that delivers nothing. */
 async function settleSinks(
-  { ctx, agent, run, job }: { ctx: ExtensionContext; agent: AgentConfig; run: DeliveryRun; job?: DeliveryJob },
+  { ctx, agent, run, job, signal }: Parameters<typeof deliverRunResult>[0],
   targets: DeliverTarget[]
 ) {
   if (!job || run.status !== "ok") return;
   for (const target of targets) {
+    if (signal?.aborted) break;
     const settle = ctx.getDeliverySink(target.target)?.settle;
     if (!settle) continue;
     try {
-      await withDeliveryTimeout(settle({ agent, destination: { channel: target.channel, user: target.user }, job }));
+      await withDeliveryTimeout(settle({ agent, destination: { channel: target.channel, user: target.user }, job }), signal);
     } catch (err) {
+      if (signal?.aborted) break;
       ctx.logger.warn(
         `[scheduler] Delivery to ${target.target} failed: ${err instanceof Error ? err.message : String(err)}`
       );
@@ -122,10 +145,10 @@ async function settleSinks(
   }
 }
 
-export async function withDeliveryTimeout<T>(pending: Promise<T>): Promise<T> {
+export async function withDeliveryTimeout<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
-    return await Promise.race([
+    return await observeUntilStopped(Promise.race([
       pending,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -135,7 +158,7 @@ export async function withDeliveryTimeout<T>(pending: Promise<T>): Promise<T> {
         );
         timer.unref?.();
       }),
-    ]);
+    ]), signal);
   } finally {
     clearTimeout(timer);
   }

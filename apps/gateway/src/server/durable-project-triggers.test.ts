@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 import { getByRole } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { call, fakeWorker, lead, newProject, startGateway, type Gateway, type Lead, type User } from "../test-utils/projects-gateway.js";
+import { waitForFileLoop } from "../test-utils/durable-gateway.js";
 
 // ALG-1272: the main seam of the issue's "Testing Decisions" (Pom: "the spec and the split are accepted as groomed").
 const SECRET = "lin_wh_invented_for_tests";
@@ -202,11 +203,11 @@ if grep -q ORC-1; then echo '{"wakeAgent": true, "context": "only bugs"}'; else 
 const runJobs = async (gateway: Gateway, user: User = "local") => {
   const jobs = await (await gateway.request(user, "/api/schedules")).json() as { id: string; agentId: string }[];
   // The last tick can still hold the job for a moment.
-  for (const job of jobs) await vi.waitFor(async () => expect((await gateway.request(user, `/api/schedules/pilot/${job.id}/run`, { method: "POST" })).status).toBe(202));
+  for (const job of jobs) await vi.waitFor(async () => expect((await gateway.request(user, `/api/schedules/${job.agentId}/${job.id}/run`, { method: "POST" })).status).toBe(202));
   return jobs;
 };
 const lastRun = async (gateway: Gateway) =>
-  (await (await gateway.request("local", "/api/schedules")).json() as { state?: { lastStatus?: string; lastError?: string; lastRunAtMs?: number } }[])[0]!.state;
+  (await (await gateway.request("local", "/api/schedules")).json() as { state?: { lastStatus?: string; runningForMs?: number } }[])[0]!.state;
 
 it("wakes the project on a schedule, after a restart too, and stays quiet while paused, archived or with nothing new", async () => {
   const gateway = await start();
@@ -234,8 +235,8 @@ if [ -f "${gateway.home}/new-bug" ]; then echo '{"wakeAgent": true, "context": "
     const quiet = async () => {
       const before = await checks();
       await runJobs(gateway);
-      // The run route answers before the tick ends.
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // The run route answers before the scheduler checks the handoff.
+      await vi.waitFor(async () => expect((await lastRun(gateway))?.runningForMs).toBeUndefined());
       expect(await checks()).toBe(before);
       expect(await woken(gateway, project)).toHaveLength(1);
     };
@@ -311,7 +312,7 @@ it("refuses a webhook in a turn that a trigger started, lets that turn remove it
 }, 90_000);
 
 it("starts no agent run for a tick or a call when Projects is off", async () => {
-  const gateway = await start();
+  const gateway = await start({ extraConfig: { enableCronMonitoring: true } });
   try {
     const project = await newProject(gateway);
     const added = await addWebhook(gateway, project);
@@ -322,8 +323,12 @@ it("starts no agent run for a tick or a call when Projects is off", async () => 
     runtime.load(runtime.getLoadedExtensions().filter((extension) => extension.id !== "projects"));
     const calls = gateway.callCount();
     expect((await post(added.url!, bug(1))).status).toBe(503);
-    await runJobs(gateway);
-    await vi.waitFor(async () => expect(await lastRun(gateway)).toMatchObject({ lastStatus: "error", lastError: expect.stringContaining("is off") }));
+    const [job] = await runJobs(gateway);
+    // The status in /schedules is updated before the detached run finishes.
+    await vi.waitFor(async () => {
+      const history = await gateway.request("local", `/api/schedules/${job!.agentId}/${job!.id}/runs`);
+      expect(await history.json()).toMatchObject({ runs: [{ status: "error", error: expect.stringContaining("is off") }] });
+    });
     expect(gateway.callCount()).toBe(calls);
   } finally {
     await gateway.close();
@@ -500,7 +505,7 @@ it("stores nothing when a job or webhook becomes Team while its script runs", as
     getMultiUserRuntime()!.db.prepare("UPDATE user SET role = ? WHERE id = ?").run("superadmin", gateway.accountId("bob"));
     const project = await newProject(gateway, "Kiln", "bob");
     const file = (name: string) => path.join(gateway.home, name);
-    await script(gateway, "slow.sh", `touch "${file("started")}"\nwhile [ ! -f "${file("release")}" ]; do sleep 0.05; done`);
+    await script(gateway, "slow.sh", `touch "${file("started")}"\n${waitForFileLoop(file("release"), gateway.home)}`);
     await fs.writeFile(path.join(gateway.home, "agents", "pilot", "slow.md"), "---\nscript: scripts/slow.sh\n---\nHandle it.\n");
     await trigger(gateway, project, { ...nightly, script: "scripts/slow.sh" }, "bob");
     const added = await addWebhook(gateway, project, "slow.md", "bob");

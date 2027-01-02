@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { call, fakeWorker, interrupt, lead, newProject, request, sendId, startGateway, startWorker, task, touch, type Gateway, type Lead, type Task, type User } from "../test-utils/projects-gateway.js";
+import { loopGuard } from "../test-utils/durable-gateway.js";
 
 // ALG-1270: the main seam of the issue's "Testing Decisions" (Pom: "the spec and the split in three are accepted").
 type Loop = {
@@ -496,6 +497,7 @@ async function busyWorker(gateway: Gateway) {
 name=$(printf '%s' "$*" | grep -o 'worker-[a-z]*' | head -1)
 step=0
 while [ ! -f "${gateway.home}/release-$name" ]; do
+  ${loopGuard(gateway.home)}
   step=$((step + 1))
   echo "{\\"type\\":\\"item.completed\\",\\"item\\":{\\"type\\":\\"agent_message\\",\\"text\\":\\"Step $step.\\"}}"
   sleep 0.2

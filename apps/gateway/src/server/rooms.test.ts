@@ -639,14 +639,16 @@ it("saves an answer as a mention of the agent who asked, and keeps the record af
   const gateway = await startDurableTestGateway({ enableDurableMode: false });
   try {
     const { room, page } = await roomWithPage(gateway);
+    expect((await gateway.request("local", room + "/messages", jsonPost({ clientSendId: "typed", message: "Celadon, I think." }))).status).toBe(200);
+    expect((await roomFeed(gateway, room)).items[1]).not.toHaveProperty("answered");
     const response = await gateway.request("local", room + "/messages", jsonPost(answerTo(page, "pick")));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ id: "r_3", seq: 3, duplicate: false, answered: record });
+    expect(await response.json()).toEqual({ id: "r_4", seq: 4, duplicate: false, answered: record });
     await vi.waitFor(() => expect(gateway.callCount()).toBe(2));
     expect(JSON.stringify(gateway.requests.at(-1))).toContain("@pilot I pick celadon.");
     const answered = async () => (await roomFeed(gateway, room)).items;
     expect((await answered())[1]).toMatchObject({ id: page, answered: record });
-    expect((await answered())[2]).toMatchObject({ role: "user", text: "@pilot I pick celadon.", sender: "Local user",
+    expect((await answered())[3]).toMatchObject({ role: "user", text: "@pilot I pick celadon.", sender: "Local user",
       mentions: [{ agentId: "pilot" }] });
     await vi.waitFor(async () => expect((await answered()).at(-1)).toMatchObject({ text: "Noted." }));
     await gateway.restart();

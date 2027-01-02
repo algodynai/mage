@@ -13,7 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
-- Rooms and room threads draw `openui-lang` blocks. Any member who can send a message can answer a page with its button. The first answer counts, the page folds for everyone with **Answered by <name>**, and the agent who wrote the page gets the answer as a mention. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
+- Rooms and room threads draw `openui-lang` blocks. Any member who can send a message can answer a page with its button. The first answer counts, the page folds for everyone with **Answered by <name>**, and the agent who wrote the page gets the answer as a mention. See [Drawn blocks](docs/web-ui.md#drawn-blocks). Rooms also show mention pills in the accent color and more space between paragraphs, and on a narrow screen a room message uses the full width.
 - Agents that talk to one person are told how to ask with a page: Main, private threads, project chats and scheduled jobs of an agent with Open loops. A question with something to compare, try or set comes with a drawn page. A plain yes or no stays text. Rooms, shared channels, webhook runs and runs for another agent are not told. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - Projects: the **Settings → Features** switch applies without a restart, also on a linked gateway. Mage shows missing requirements and asks before you turn Projects off if there are active projects.
 - Open loops: the API says which waiting item has a drawn page with a button (`page`), and gives the ID of the reply that holds it (`reply.message`). See [Open loops](docs/api.md#open-loops).

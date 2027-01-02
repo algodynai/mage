@@ -325,6 +325,8 @@
   :is(#drawn-block-weight, .drawn-block) {
     & .g-tabs { gap: 12px; font-size: var(--type-sm); }
     & .g-stack.row:has(> :is(.g-stack, .g-panel, .g-field, .g-mock)) { flex-direction: column; align-items: stretch; }
+    & .g-stack.row:has(> .g-btn):has(> p) { flex-direction: column; align-items: stretch; }
+    & .g-stack.row:has(> .g-btn) > p { flex: none; }
     & .g-grid { grid-template-columns: minmax(0, 1fr); }
     & .g-grid:has(> .g-stat):not(:has(> :not(.g-stat))) { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
     & .g-line-legend { display: flex; }

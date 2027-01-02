@@ -1,0 +1,8 @@
+.ui-button.open-providers {
+  flex: none;
+  box-sizing: border-box;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.ui-button.open-providers:hover { background: var(--hover); }

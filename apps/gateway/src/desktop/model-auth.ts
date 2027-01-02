@@ -5,16 +5,20 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { getOpenCodeSessionHeaders, type AnyModel, type Api, type AssistantMessage, type AuthResult, type Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime, ModelRuntimeAuthOverrides } from "@earendil-works/pi-coding-agent";
-import { getProviderErrorCategory, isRetryableProviderError, type ModelSource } from "@mage/shared";
+import { getProviderErrorCategory, isRetryableProviderError, type FailureMeta, type ModelSource } from "@mage/shared";
 import { classifyRunFailure } from "@mage/shared/run-failure";
 import { CONFIG_DIR, getLoadedConfig } from "../config/index.js";
 import { badRequestReason, isProviderBadRequest, reportedProviderStatus } from "../provider-bad-request.js";
 import { desktopEnabled } from "./guard.js";
-import { modelReadiness, pickerModel } from "./model-picker.js";
+import { modelReadiness, paidModels, pickerModel } from "./model-picker.js";
 import { isLiteralKey } from "./literal-key.js";
 export { isLiteralKey } from "./literal-key.js";
 
 type AuthMode = "oauth" | "api_key";
+// Pi does not expose the prompts that each API key login needs.
+export const API_KEY_LOGIN_REQUIRES_MORE_INPUT: ReadonlySet<string> = new Set([
+  "amazon-bedrock", "cloudflare-ai-gateway", "cloudflare-workers-ai", "google-vertex",
+]);
 export async function environmentCredential(runtime: ModelRuntime, provider: string, hasOwned: boolean, env?: Record<string, string>) {
   const { getEnvApiKey } = await import("@earendil-works/pi-ai/compat");
   const key = getEnvApiKey(provider, env);
@@ -68,8 +72,21 @@ const sourceLabels: Record<Exclude<ModelSource, "owned">, string> = {
 };
 const ownedCredentialUnavailable = " credential is not available. Sign in again or pick another source.";
 
-function unavailable(source: ModelSource): string {
-  if (source === "owned") return platformName(getLoadedConfig()?.branding) + ownedCredentialUnavailable;
+/** The subscriptions that Settings > Providers signs in to. Only these names may reach a message. */
+const subscriptions: Readonly<Record<string, string>> = { anthropic: "Claude", "openai-codex": "ChatGPT" };
+const subscriptionUnavailable = (name: string) => ` can’t use your ${name} subscription. Sign in again, or pick another model.`;
+const ownedMessages = [ownedCredentialUnavailable, ...Object.values(subscriptions).map(subscriptionUnavailable)];
+const ownedMessage = (suffix: string) => platformName(getLoadedConfig()?.branding) + suffix;
+// The suffix test comes first: the platform name is read only for a message that can match.
+const isOwnedMessage = (message: string) => ownedMessages.some((suffix) => message.endsWith(suffix) && message === ownedMessage(suffix));
+
+function unavailable(source: ModelSource, provider?: string, saved?: AuthMode): string {
+  if (source === "owned") {
+    const name = provider && Object.hasOwn(subscriptions, provider) ? subscriptions[provider] : undefined;
+    // ChatGPT has only a sign-in, so nothing saved means its subscription. A Claude login can be a key.
+    const subscription = name && (saved === "oauth" || (!saved && provider === "openai-codex"));
+    return ownedMessage(subscription ? subscriptionUnavailable(name) : ownedCredentialUnavailable);
+  }
   const label = sourceLabels[source];
   return isLegacyLoginSource(source)
     ? `${label} login is no longer supported. Pick a CLI runtime model or another source.`
@@ -78,18 +95,45 @@ function unavailable(source: ModelSource): string {
 
 export function isUnavailableModelSourceMessage(message: string | undefined): message is string {
   if (message === undefined) return false;
-  if (message.endsWith(ownedCredentialUnavailable)) return message === unavailable("owned");
-  return Object.keys(sourceLabels).some((source) => message === unavailable(source as keyof typeof sourceLabels));
+  return isOwnedMessage(message) || Object.keys(sourceLabels).some((source) => message === unavailable(source as keyof typeof sourceLabels));
 }
 
 export function storedModelAccessError(message: string | undefined): string | undefined {
   // The write path already verified accessError against the available source messages.
-  if (message?.endsWith(ownedCredentialUnavailable)) return unavailable("owned");
+  const owned = ownedMessages.find((suffix) => message?.endsWith(suffix));
+  if (owned) return ownedMessage(owned);
   return isUnavailableModelSourceMessage(message) ? message : undefined;
 }
 
 export function isSafeModelAccessError(message: string | undefined): message is string {
   return isUnavailableModelSourceMessage(message);
+}
+
+/** The providers that "Add a key" offers. */
+export function apiKeyProviders(runtime: Pick<ModelRuntime, "getProviders" | "getModels">) {
+  return runtime.getProviders()
+    .filter((provider) => !API_KEY_LOGIN_REQUIRES_MORE_INPUT.has(provider.id) && provider.auth.apiKey?.login && paidModels(runtime.getModels(provider.id)).length > 0)
+    .map(({ id, name }) => ({ id, name }));
+}
+
+/**
+ * Set when Settings > Providers can fix the saved login that `message` reports for `provider`.
+ * `subscription`: that login is a saved sign-in, so a viewer who cannot fix it reads so.
+ */
+export async function failedLogin(message: string | undefined, provider: string | undefined, home = CONFIG_DIR): Promise<Pick<FailureMeta, "page" | "subscription"> | undefined> {
+  if (message === undefined || !provider || !isOwnedMessage(message)) return;
+  try {
+    const { ModelRuntime, readStoredCredential } = await import("@earendil-works/pi-coding-agent");
+    const authPath = path.join(home, "auth.json");
+    const saved = readStoredCredential(provider, authPath);
+    const page = "providers" as const;
+    if (saved?.type === "oauth") return Object.hasOwn(subscriptions, provider) ? { page, subscription: true } : undefined;
+    if (saved || provider === "openai-codex") return { page };
+    const runtime = await ModelRuntime.create({ authPath, modelsPath: path.join(home, "models.json"), refreshOnCreate: false });
+    return apiKeyProviders(runtime).some(({ id }) => id === provider) ? { page } : undefined;
+  } catch {
+    // The failure must still be recorded: it then has no button.
+  }
 }
 
 export function safeProviderError(status: number | undefined, message = ""): string {
@@ -159,11 +203,12 @@ export async function createModelAuth(options: {
       : nativeAuth(provider, { ...overrides, apiKey, env });
     let auth: AuthResult | undefined;
     let type: AuthMode = "api_key";
+    let saved: AuthMode | undefined;
     try {
       if (source === "owned") {
         const owned = readStoredCredential(provider, authPath);
         if (owned) {
-          type = owned.type;
+          type = saved = owned.type;
           // Pi labels ambient Cloudflare keys as stored when a stored key expression fails.
           const mask = owned.type === "api_key" && !isLiteralKey(owned.key) &&
             (provider === "cloudflare-workers-ai" || provider === "cloudflare-ai-gateway");
@@ -184,7 +229,7 @@ export async function createModelAuth(options: {
     } catch {
       overrides?.signal?.throwIfAborted();
     }
-    if (!auth) throw new Error(unavailable(source));
+    if (!auth) throw new Error(unavailable(source, provider, saved));
     return { type, auth };
   }
 

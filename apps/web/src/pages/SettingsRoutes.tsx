@@ -3,7 +3,7 @@ import { Show, lazy, type Accessor, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { SettingsSidebar } from "../components/SettingsSidebar";
 import { isSuperadmin } from "../lib/roles";
-import { capabilities, capabilitiesFailed, capabilitiesReady, isExtensionEnabled } from "../lib/capabilities";
+import { providersPageAvailable, capabilities, capabilitiesFailed, capabilitiesReady, isExtensionEnabled } from "../lib/capabilities";
 import { stripBase } from "../lib/path";
 import { useRequester } from "../lib/requester";
 import { useSectionGateways } from "../lib/section-gateway";
@@ -96,8 +96,7 @@ export function ServerClisPage() {
  */
 export function ProvidersPage(props: { component: Component }) {
   const location = useLocation();
-  const available = () => capabilities.desktopSetup === true && !capabilities.multiUser
-    && !new URLSearchParams(location.search).has("gateway");
+  const available = () => providersPageAvailable() && !new URLSearchParams(location.search).has("gateway");
   const unavailable = () => capabilitiesReady() && !capabilitiesFailed() && !available();
   return <Show when={!unavailable()} fallback={<Navigate href="/settings/general" />}>
     <Show when={available()}><Dynamic component={props.component} /></Show>

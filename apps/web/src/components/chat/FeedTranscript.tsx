@@ -5,6 +5,7 @@ import { AgentReportRows, AskedRows, handedOffRuns } from "./AgentHandoff";
 import { Icon, type IconName } from "../ui/Icon";
 import type { Drawing } from "./MessageBody";
 import type { Answering } from "./drawn-block/open-state";
+import { LoginFailureRow } from "./LoginFailureRow";
 import { UserImageThumbnails, createUserImages, type UserAttachmentUrl } from "./UserImageThumbnails";
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { A } from "@solidjs/router";
@@ -112,6 +113,8 @@ type TranscriptProps = {
   agentId: string;
   gateway?: string;
   gatewayPending?: boolean;
+  /** Only the agent chat, of an agent on this gateway: a failed login then leads to Settings > Providers. */
+  providersLink?: boolean;
   sessionId?: string;
   mode: HistoryViewMode;
   appViews: AppViews;
@@ -1350,8 +1353,10 @@ export function FeedTranscript(props: TranscriptProps & {
             subagents={props.subagents} />}
         </Show>
         <Show when={failure()}>
-          {(notice) => <div class="message assistant system-message no-anim" role="status"
-            classList={{ "tool-interrupted": notice().kind === "tool_interrupted" }}>{notice().text}</div>}
+          {(notice) => <Show when={notice().page !== "providers"} fallback={<LoginFailureRow text={notice().text} subscription={notice().subscription} providersLink={props.providersLink} />}>
+            <div class="message assistant system-message no-anim" role="status"
+              classList={{ "tool-interrupted": notice().kind === "tool_interrupted" }}>{notice().text}</div>
+          </Show>}
         </Show>
       </div>;
       return <><Show when={!direct()}><Day /></Show>{row}</>;

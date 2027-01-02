@@ -33,6 +33,10 @@
   stroke-dasharray: 2.2 3.3;
 }
 
+/* An expired sign-in is not a missing reading: the ring keeps its track and mark, and the red alert says it. */
+.quota-ring:has(.quota-ring-err--signin) .quota-ring-track { stroke: var(--line-control); stroke-dasharray: none; }
+.quota-ring:has(.quota-ring-err--signin) .quota-ring-logo { opacity: 1; }
+
 .quota-ring-err {
   position: absolute;
   right: 3px;
@@ -45,6 +49,16 @@
   background: var(--rail-button-fill);
   box-shadow: 0 0 0 1.5px var(--ink-faint);
   color: var(--ink-muted);
+}
+
+.quota-ring-err.quota-ring-err--signin {
+  right: 1px;
+  bottom: 1px;
+  width: 14px;
+  height: 14px;
+  background: var(--canvas);
+  box-shadow: none;
+  color: var(--danger);
 }
 
 .quota-tone-calm { stroke: var(--ink-faint); }
@@ -91,6 +105,8 @@
 }
 .quota-card-alert--warn { background: var(--warning-wash); }
 .quota-card-alert--muted { background: var(--field); }
+.quota-card-alert p { margin: 0; }
+.quota-card-alert p + .open-providers { margin-top: 9px; }
 
 .quota-card-foot {
   display: flex;

@@ -9,6 +9,7 @@ import { formatTimestamp } from "../../lib/format";
 import { formatAgentReply } from "../../lib/reply-clipboard";
 import { writeReplyClipboard } from "../../lib/clipboard";
 import { CopyButton } from "../CopyButton";
+import { LoginFailureRow } from "./LoginFailureRow";
 import { LegacyUserMessage } from "./UserImageThumbnails";
 import { Activity, type ActivityStep } from "./Activity";
 import { humanizeToolName } from "@mage/shared/tool-labels";
@@ -68,7 +69,7 @@ function messageItem<T>(segment: ActivitySegment<T>): T | undefined {
 }
 
 
-export function ChatTranscript(props: { agentId: string; gateway?: string; gatewayPending?: boolean; session: ChatTranscriptSession; viewMode: Accessor<HistoryViewMode>; appViews: AppViews; readOnly?: boolean; highlightHistoryIndex?: number; onUserMessage?: (viewKey: string, text: string) => Promise<void> }) {
+export function ChatTranscript(props: { agentId: string; gateway?: string; gatewayPending?: boolean; /** As in `FeedTranscript`. */ providersLink?: boolean; session: ChatTranscriptSession; viewMode: Accessor<HistoryViewMode>; appViews: AppViews; readOnly?: boolean; highlightHistoryIndex?: number; onUserMessage?: (viewKey: string, text: string) => Promise<void> }) {
   const { simpleMessages, fullMessages, streamingBlocks: liveBlocks, streamingText, streamingThinking, streamingToolCalls, streamingFiles, streamingTextAt, streamingStartedAt, isStreaming, streamingFinished, showInterrupted, activeTools, historyCursor, loadingEarlier, historyError, compactStatusForCurrentSession, copyTurnFor, shouldAnimate, loadEarlierHistory } = props.session;
   const streamingBlocks = createMemo(() => liveBlocks().filter((block) => block.type !== "toolCall" || !block.view || !props.appViews.isLiveDuplicate(block.id)));
   const disclosures = new Map<string, boolean>();
@@ -202,6 +203,9 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                         </Show>
                         <Show when={visible()}>
                           {(item) => (
+                            <Show when={item().meta?.failure?.page !== "providers"} fallback={
+                              <LoginFailureRow text={item().content} subscription={item().meta?.failure?.subscription} providersLink={props.providersLink} time={legacyTime(item(), row())} />
+                            }>
                             <Show when={item().role === "user"} fallback={
                             <div
                               class={`message ${item().role}${skipAnim ? " no-anim" : ""}`}
@@ -231,6 +235,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                                 files={item().files}
                                 time={legacyTime(item(), row())}
                               />
+                            </Show>
                             </Show>
                           )}
                         </Show>
@@ -282,7 +287,15 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                               { kind: "assistant-content" }
                             >;
                           const interrupted = () => assistantRow().meta?.failure?.kind === "tool_interrupted";
+                          const login = () => {
+                            const block = assistantRow().block;
+                            return assistantRow().meta?.failure?.page === "providers" && block.type === "text" ? block.text : undefined;
+                          };
                           return (
+                            <Show when={login() === undefined} fallback={
+                              <LoginFailureRow text={login()!} subscription={assistantRow().meta?.failure?.subscription} providersLink={props.providersLink}
+                                time={<div class="message-time">{formatTimestamp(assistantRow().timestamp)}</div>} />
+                            }>
                             <div
                               class="message assistant full-message"
                               classList={{
@@ -321,6 +334,7 @@ export function ChatTranscript(props: { agentId: string; gateway?: string; gatew
                                 </div>
                               </Show>
                             </div>
+                            </Show>
                           );
                         })()}
                       </Match>

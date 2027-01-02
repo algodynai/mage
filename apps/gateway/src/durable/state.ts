@@ -1,7 +1,7 @@
 import type { AgentReport, AgentReportRequest, Answered } from "@mage/shared";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, defineEntry, type ConversationId, type EntryId, type SubmissionId, type TaskId } from "@earendil-works/pi-durable";
-import type { ChannelActor, ChannelMessage, ChannelPlaceKind, ChannelIngress, ChannelRoute, FileAttachment, McpAppViewReference, RunFailureKind, StoredInTurnMode, SubagentReportInput, FeedTrigger } from "@mage/shared";
+import type { ChannelActor, ChannelMessage, ChannelPlaceKind, ChannelIngress, ChannelRoute, FileAttachment, McpAppViewReference, RunFailureKind, FailureMeta, StoredInTurnMode, SubagentReportInput, FeedTrigger } from "@mage/shared";
 import type { WebSender } from "./contract.js";
 
 export type StoredAgentReports = { conversationId: string; reports: AgentReport[]; request?: AgentReportRequest };
@@ -103,7 +103,7 @@ export const ChildDigestEntry = defineEntry<{
   key: string;
   status: "done" | "unanswered" | "aborted";
 }>("yoplai.child-digest");
-export type FailureNoteData = { submissionId: SubmissionId; kind: RunFailureKind; accessError?: string; userMessage?: string };
+export type FailureNoteData = { submissionId: SubmissionId; kind: RunFailureKind; accessError?: string; userMessage?: string } & Pick<FailureMeta, "page" | "subscription">;
 export const FailureNoteEntry = defineEntry<FailureNoteData>("yoplai.failure-note");
 
 export const RUNTIME_API = "yoplai-runtime";

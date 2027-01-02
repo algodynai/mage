@@ -406,6 +406,8 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   };
   // The gateway of a captured dashboard comes from the resolved agent, never from an ID suffix or a tool result.
   const chatGateway = () => (agent.loading || agent.error ? undefined : agent()?.gateway);
+  /** The logins of a linked agent are on the other computer: its chat does not lead to Providers. */
+  const ownAgent = () => !agent.loading && !agent.error && !!agent() && !agent()!.gateway;
   const [durableSendNotice, setDurableSendNotice] = createSignal<{ scope: string; message: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const routing = useIsRouting();
@@ -2480,10 +2482,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
           <Show when={!unresolved()} fallback={<div class="feed-notice" role="status">Loading messages…</div>}>
           <Show when={feedChat()} keyed fallback={
             <Show when={!threads.draftActive()}>
-              <ChatTranscript agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading} session={session} viewMode={viewMode} appViews={userAppViews} onUserMessage={handleViewMessage} />
+              <ChatTranscript agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading} providersLink={ownAgent() && !composerBlocked()} session={session} viewMode={viewMode} appViews={userAppViews} onUserMessage={handleViewMessage} />
             </Show>
           }>
-            {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
+            {(chat) => <FeedTranscript agentId={params.agentId} agentName={agent()?.name} mentionAgents={mentions.agents()} gateway={chatGateway()} gatewayPending={agent.loading} providersLink={ownAgent() && !composerBlocked()} sessionId={threadId() ? selectedSessionId() : DURABLE_MAIN_SESSION_ID} mode={viewMode()}
               tailFirst drawBlocks controls={!impersonationStatus()?.active && !composerBlocked()} onAnswer={postAnswer} scrollHeld={() => feedScrollFrame !== undefined} feed={chat.feed} details={chat.details} appViews={userAppViews} flashing={flashing()} onUserMessage={handleViewMessage}
               sending={isStreaming()} subagents={chat.subagents} agentRuns={showsConversations() ? { ...chat.agentRuns, askedConversations, open: openRun, openId: () => conversations()?.top()?.run.id, awaitsOk } : { ...chat.agentRuns, askedConversations, awaitsOk }} onShowRequest={jumpToRequest} flashingSubagent={flashingSubagent()} subagentModelName={subagentModelName}
               head={replyHead()} workers={!!itemPage()}

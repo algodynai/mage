@@ -3,6 +3,7 @@ import type { AgentConfig } from "@mage/shared";
 import type { SdkAdapter } from "../sdk/types.js";
 
 const getAgent = vi.fn();
+const configHome = vi.hoisted(() => ({ dir: "/tmp/mage-runner-test" }));
 const resolveWorkspaceDir = vi.fn((workspace: string) => workspace);
 const getSdkAdapter = vi.fn();
 const getDefaultSdkId = vi.fn(() => "pi");
@@ -16,9 +17,10 @@ const maybeAutoTitleSession = vi.fn();
 const loadConfig = vi.fn(() => ({ agents: [], extensions: {}, sessions: {} }));
 
 vi.mock("../config/index.js", () => ({
-  CONFIG_DIR: "/tmp/mage-runner-test",
+  get CONFIG_DIR() { return configHome.dir; },
   getAgent,
   loadConfig,
+  getLoadedConfig: () => loadConfig(),
   resolveWorkspaceDir,
 }));
 vi.mock("./quota-notification.js", () => ({ notifyProviderQuota }));
@@ -565,6 +567,31 @@ describe("runAgent silent response", () => {
       { type: "text", data: "NO" },
       { type: "error", message: "failed", kind: "generic", userMessage: "Something went wrong, please try again." },
     ]);
+  });
+
+  it.each([
+    { text: "Mage can’t use your Claude subscription. Sign in again, or pick another model.", page: "providers", subscription: true },
+    { text: "Environment credential is not available. Check your configuration or pick another source.", page: undefined },
+  ])("saves the Providers page with the notice of a failed login: $page", async ({ text, page, subscription }) => {
+    const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+    const shared = configHome.dir;
+    const home = await mkdtemp(`${(await import("node:os")).tmpdir()}/mage-runner-login-`);
+    configHome.dir = home;
+    await writeFile(`${home}/auth.json`, JSON.stringify({ anthropic: { type: "oauth", access: "fake", refresh: "fake", expires: 0 } }));
+    try {
+      const adapter = createAdapter();
+      adapter.run.mockRejectedValue(new Error(text));
+      getSdkAdapter.mockReturnValue(adapter);
+      getAgent.mockReturnValue(createAgent({ model: { provider: "anthropic", model: "claude-sonnet-4-6" } }));
+
+      const { runAgent } = await import("./runner.js");
+      await expect(runAgent({ agentId: "alpha", message: "hi", sessionId: "login-" + page })).rejects.toThrow(text);
+
+      expect(appendRunFailureNotice.mock.calls.at(-1)![2]).toEqual({ kind: "generic", text, ...(page && { page, subscription }) });
+    } finally {
+      configHome.dir = shared;
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it("returns non-silent result text unchanged", async () => {

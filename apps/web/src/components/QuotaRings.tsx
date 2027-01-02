@@ -1,7 +1,8 @@
 import { Icon } from "./ui/Icon";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { fetchQuotaRings, modelQuotaSavedSetting, QuotaForbiddenError, type QuotaRingReading } from "../api/model-quota";
-import { capabilities } from "../lib/capabilities";
+import { capabilities, providersPageAvailable } from "../lib/capabilities";
+import { OpenProvidersLink } from "./OpenProvidersLink";
 import { withBase } from "../lib/path";
 import { isSuperadmin } from "../lib/roles";
 import { quotaRings, type QuotaAlert, type QuotaRingModel, type QuotaRow } from "../lib/quota-ring";
@@ -66,13 +67,17 @@ function RingButton(props: { ring: QuotaRingModel; pinned: boolean; onRef: (el: 
         </Show>
       </svg>
       <QuotaProviderMark provider={props.ring.provider} />
-      <Show when={props.ring.state === "error"}><span class="quota-ring-err" aria-hidden="true"><Icon name="exclamation-mark" size={8} /></span></Show>
+      <Show when={props.ring.state === "error"}>
+        <span class="quota-ring-err" classList={{ "quota-ring-err--signin": !!props.ring.alert?.signIn }} aria-hidden="true">
+          <Show when={props.ring.alert?.signIn} fallback={<Icon name="exclamation-mark" size={8} />}><Icon name="circle-alert" size={13} /></Show>
+        </span>
+      </Show>
     </button>
   );
 }
 
 /** A login's windows, plus its note and alert. */
-function Usage(props: { rows: QuotaRow[]; note: string | null; alert: QuotaAlert | null }) {
+function Usage(props: { rows: QuotaRow[]; note: string | null; alert: QuotaAlert | null; onLeave: () => void }) {
   return <>
     <For each={props.rows}>{(row) => (
       <div class="quota-card-win">
@@ -87,21 +92,26 @@ function Usage(props: { rows: QuotaRow[]; note: string | null; alert: QuotaAlert
       </div>
     )}</For>
     <Show when={props.note}>{(note) => <p class="quota-card-note">{note()}</p>}</Show>
-    <Show when={props.alert}>{(alert) => <p class="quota-card-alert" classList={{ [`quota-card-alert--${alert().tone}`]: true }}><Show when={alert().lead} fallback={alert().text}><strong>{alert().lead}</strong>{alert().text.slice(alert().lead!.length)}</Show></p>}</Show>
+    <Show when={props.alert}>{(alert) => (
+      <div class="quota-card-alert" classList={{ [`quota-card-alert--${alert().tone}`]: true }}>
+        <p><Show when={alert().lead} fallback={alert().text}><strong>{alert().lead}</strong>{alert().text.slice(alert().lead!.length)}</Show></p>
+        <Show when={alert().signIn?.managed && providersPageAvailable()}><OpenProvidersLink onClick={props.onLeave} /></Show>
+      </div>
+    )}</Show>
   </>;
 }
 
-function Card(props: { ring: QuotaRingModel; pinned: boolean; quotaPage: boolean; top: number; onPointerEnter: () => void; onPointerLeave: () => void; ref: (el: HTMLDivElement) => void; linkRef: (el: HTMLAnchorElement) => void }) {
+function Card(props: { onLeave: () => void; ring: QuotaRingModel; pinned: boolean; quotaPage: boolean; top: number; onPointerEnter: () => void; onPointerLeave: () => void; ref: (el: HTMLDivElement) => void; linkRef: (el: HTMLAnchorElement) => void }) {
   return (
     <div ref={props.ref} class="quota-card" role="dialog" aria-label={`${props.ring.providerName} usage`} onPointerEnter={props.onPointerEnter} onPointerLeave={props.onPointerLeave} style={{ top: `${props.top}px` }}>
       <h2 class="quota-card-head">
         {props.ring.providerName}<Show when={props.ring.plan}><span> · {props.ring.plan}</span></Show>
       </h2>
-      <Show when={props.ring.sections} fallback={<Usage rows={props.ring.rows} note={props.ring.note} alert={props.ring.alert} />}>{(sections) => (
+      <Show when={props.ring.sections} fallback={<Usage rows={props.ring.rows} note={props.ring.note} alert={props.ring.alert} onLeave={props.onLeave} />}>{(sections) => (
         <For each={sections()}>{(section) => (
           <section class="quota-card-section" aria-label={section.title}>
             <h3 class="quota-card-section-head">{section.title}</h3>
-            <Usage rows={section.rows} note={section.note} alert={section.alert} />
+            <Usage rows={section.rows} note={section.note} alert={section.alert} onLeave={props.onLeave} />
           </section>
         )}</For>
       )}</Show>
@@ -241,7 +251,7 @@ export function QuotaRings() {
         )}</For>
       </div>
       <Show when={openRing()}>{(ring) => (
-        <Card ring={ring()} pinned={open()!.pinned} quotaPage={quotaPage()} top={top()}
+        <Card onLeave={close} ring={ring()} pinned={open()!.pinned} quotaPage={quotaPage()} top={top()}
           onPointerEnter={() => clearTimeout(hoverTimer)}
           onPointerLeave={() => { clearTimeout(hoverTimer); if (!open()?.pinned) hoverTimer = setTimeout(close, LEAVE_GRACE_MS); }} ref={(el) => { card = el; }} linkRef={(el) => { link = el; }} />
       )}</Show>

@@ -29,7 +29,7 @@ import { drawingText } from "@mage/shared/ui-drawing";
 import { plainText } from "@mage/shared/plain-text";
 import { CONFIG_DIR, getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
-import { isSafeModelAccessError } from "../desktop/model-auth.js";
+import { failedLogin, isSafeModelAccessError } from "../desktop/model-auth.js";
 import { messageText, oneLine } from "../history/condense.js";
 import { buildHandoff } from "../history/handoff.js";
 import { legacyTranscript } from "../history/legacy-transcript.js";
@@ -3449,9 +3449,13 @@ export class DurableHost {
     const providerDetail = result.reason === "model_error" && result.detail === IMAGE_DIMENSIONS_REJECTION
       ? IMAGE_DIMENSIONS_REJECTION : undefined;
     const userMessage = result.reason === "model_error" ? runtimeFailureMessage(result.detail) ?? providerDetail : undefined;
+    // Only the primary model of the conversation has a saved source. A `userMessage` wins over the login text.
+    const login = accessError && userMessage === undefined
+      ? await failedLogin(accessError, (await getModelPolicy(this.harness, conversation.id)).primary?.provider ?? this.agent.model.provider)
+      : undefined;
     const phrase = durableKind === "provider_not_configured" ? "model provider not configured" : "model error";
     const recorded = await this.writeFailureNote(conversation, "failed:" + submissionId, phrase, {
-      submissionId, kind: durableKind, ...(accessError && { accessError }), ...(userMessage !== undefined && { userMessage }),
+      submissionId, kind: durableKind, ...(accessError && { accessError }), ...(userMessage !== undefined && { userMessage }), ...login,
     });
     if (recorded) {
       logWarn("Durable turn failed", {

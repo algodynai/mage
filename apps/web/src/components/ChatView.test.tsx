@@ -2921,6 +2921,29 @@ describe("ChatView abort handling", () => {
     }
   });
 
+  // ALG-1308: seams from the issue "Testing Decisions".
+  it.each([
+    { case: "an agent of this gateway", agent: { id: "agent-1", name: "Agent" }, href: "/settings/providers" },
+    { case: "a linked agent", agent: { id: "agent-1", name: "Agent", gateway: "Mac-Studio" }, href: undefined },
+  ])("offers Providers after a failed login only for $case", async ({ agent, href }) => {
+    setCapabilitiesForTests({ desktopSetup: true });
+    fetchAgentMock.mockResolvedValue(agent);
+    const text = "Mage can’t use your Claude subscription. Sign in again, or pick another model.";
+    fetchFullHistoryMock.mockResolvedValue({
+      sessionId: "durable-main", isStreaming: false, activeTurn: null,
+      messages: [{ role: "assistant", content: [{ type: "text", text }], timestamp: 2, meta: { stopReason: "error", failure: { kind: "generic", page: "providers" } } }],
+    });
+    const { container, dispose } = renderView();
+    try {
+      await waitFor(() => expect(container.querySelector(".login-failure")?.textContent).toContain(text));
+      await tick();
+      expect(queryByRole(container, "link", { name: "Open Providers" })?.getAttribute("href")).toBe(href);
+    } finally {
+      dispose();
+      resetCapabilitiesForTests();
+    }
+  });
+
   it("passes the project query to the first run", async () => {
     routeState.project = "project-1";
     const { container, dispose } = renderView();
@@ -4992,6 +5015,25 @@ describe("ChatView abort handling", () => {
     await waitFor(() => expect(buttons()[0]!.getAttribute("aria-disabled")).toBe("true"));
     fireEvent.click(buttons()[0]!);
     expect(sends).toHaveLength(0);
+  });
+
+  it("shows the text only for a failed login in a read-only thread", async () => {
+    setCapabilitiesForTests({ desktopSetup: true });
+    const failed: FeedItem = { id: "m_2", role: "failure", kind: "generic", page: "providers", timestamp: 2,
+      text: "Mage can’t use your Claude subscription. Sign in again, or pick another model." };
+    let off = false;
+    const { container } = await openButtons([yes("m_1")], "glaze",
+      () => ({ ...feedWindow([yes("m_1"), failed]), ...(off && { threadExtensionOff: { id: "projects", name: "Projects" } }) }));
+    try {
+      await within(container).findByRole("link", { name: "Open Providers" });
+      off = true;
+      window.dispatchEvent(new Event("sidebar-changed"));
+      await within(container).findByText("Projects is off, so this chat is read-only.");
+      await waitFor(() => expect(queryByRole(container, "link", { name: "Open Providers" })).toBeNull());
+      expect(container.querySelector(".login-failure")?.textContent).toBe(failed.text);
+    } finally {
+      resetCapabilitiesForTests();
+    }
   });
 
   it("keeps the shown page when the person answers a reply that has newer messages after it", async () => {

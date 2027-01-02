@@ -1,3 +1,4 @@
+import { isSuperadmin } from "./roles";
 import { platformName } from "@mage/shared/branding";
 import type { CapabilitiesResponse } from "../api/types";
 import { fetchCapabilities } from "../api";
@@ -125,6 +126,16 @@ export function setCapabilitiesForTests(
     user: value.user,
   });
   setCapabilitiesReady(true);
+}
+
+/** Settings > Providers exists only where the model access routes answer: this computer, single-user. */
+export function providersPageAvailable(): boolean {
+  return capabilities.desktopSetup === true && !capabilities.multiUser;
+}
+
+/** Who can fix a login saved in Mage: anyone on a single-user gateway, only a superadmin on a multi-user one. */
+export function canFixLogins(): boolean {
+  return !capabilities.multiUser || isSuperadmin(capabilities.user?.role);
 }
 
 export function isExtensionEnabled(id: string): boolean {

@@ -8,7 +8,7 @@ import type {
   ModelUsage,
   FileAttachment,
   FileBlock,
-  RunFailureKind,
+  FailureMeta,
   McpAppView,
   McpAppViewReference,
 } from "@mage/shared";
@@ -106,7 +106,7 @@ type AssistantHistoryEntry = {
     api?: string;
     usage?: ModelUsage;
     stopReason?: string;
-    failure?: { kind: RunFailureKind };
+    failure?: FailureMeta;
   };
 };
 
@@ -176,13 +176,13 @@ async function appendRawEntry(
 export async function appendRunFailureNotice(
   agentId: string,
   sessionId: string,
-  notice: { kind: RunFailureKind; text: string },
+  { text, ...failure }: FailureMeta & { text: string },
   userId?: string
 ): Promise<void> {
   await appendRawEntry(agentId, sessionId, {
     role: "assistant",
-    content: [{ type: "text", text: notice.text }],
-    meta: { stopReason: "error", failure: { kind: notice.kind } },
+    content: [{ type: "text", text }],
+    meta: { stopReason: "error", failure },
     timestamp: Date.now(),
   }, userId);
 }

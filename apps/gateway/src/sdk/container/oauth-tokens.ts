@@ -150,7 +150,7 @@ export function describeRefreshError(error: unknown, knownSecret?: string): stri
  * Anthropic answers `invalid_grant`. OpenAI also has its own three codes.
  * A 5xx answer is an outage, whatever its body quotes.
  */
-function isRejectedRefresh(refreshError: string): boolean {
+export function isRejectedRefresh(refreshError: string): boolean {
   if (/(?:status=|failed \()5\d\d/.test(refreshError)) return false;
   return /\b(?:invalid_grant|refresh_token_(?:expired|reused|invalidated))\b/.test(refreshError);
 }

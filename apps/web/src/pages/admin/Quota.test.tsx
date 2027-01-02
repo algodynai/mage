@@ -174,3 +174,47 @@ describe("Quota", () => {
     }
   });
 });
+
+// ALG-1308: seams from the issue "Testing Decisions".
+describe("an expired sign-in on the Quota page", () => {
+  let dispose: () => void;
+  const failed: QuotaLogin = { ...claude, error: "token_error", stale: true, fiveHour: null, fiveHourState: "unknown" };
+  const mount = async (reading: QuotaLogin, caps: Record<string, unknown>) => {
+    setCapabilitiesForTests(caps as never);
+    m.fetchModelQuota.mockResolvedValue({ generatedAt: now, pollingEnabled: true, logins: [reading] });
+    const container = document.body.appendChild(document.createElement("div"));
+    const history = createMemoryHistory();
+    history.set({ value: "/settings/quota", replace: true });
+    dispose = render(() => <MemoryRouter history={history} root={(props) => <Suspense>{props.children}</Suspense>}>
+      <Route path="/settings/quota" component={Quota} />
+      <Route path="/settings/providers" component={() => <h1>Providers</h1>} />
+    </MemoryRouter>, container);
+    await flush();
+    return { container, history };
+  };
+  afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.resetAllMocks(); resetCapabilitiesForTests(); });
+
+  it("names the login, keeps the account line and opens Providers", async () => {
+    const { container, history } = await mount({ ...failed, managed: true }, { desktopSetup: true });
+    const alert = getByRole(container, "alert");
+    expect(alert.querySelector("p")?.textContent).toBe("Sign-in expired. Sign in to Claude again to see usage.");
+    expect(alert.querySelector("strong")?.textContent).toBe("Sign-in expired.");
+    expect(alert.getAttribute("data-tone")).toBe("crit");
+    expect(container.textContent).toContain("Max plan · Account host");
+    expect(queryByRole(container, "progressbar")).toBeNull();
+    const link = getByRole(alert, "link", { name: "Open Providers" });
+    expect(link.getAttribute("href")).toBe("/settings/providers");
+    fireEvent.click(link);
+    await vi.waitFor(() => expect(history.get()).toBe("/settings/providers"));
+  });
+
+  it.each([
+    { case: "a CLI login", caps: { desktopSetup: true }, over: {} },
+    { case: "a multi-user superadmin", caps: { desktopSetup: true, multiUser: true, user: { id: "u", role: "superadmin" } }, over: { managed: true as const } },
+    { case: "no desktop setup", caps: {}, over: { managed: true as const } },
+  ])("shows the text without the button for $case", async ({ caps, over }) => {
+    const { container } = await mount({ ...failed, ...over }, caps);
+    expect(getByRole(container, "alert").textContent).toBe("Sign-in expired. Sign in to Claude again to see usage.");
+    expect(queryByRole(container, "link", { name: "Open Providers" })).toBeNull();
+  });
+});

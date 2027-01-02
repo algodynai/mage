@@ -443,7 +443,6 @@ describe("api core session resolution", () => {
       }
       expect(vendor).not.toHaveBeenCalled();
       expect(quota.poll).not.toHaveBeenCalled();
-      expect(quota.token).not.toHaveBeenCalled();
     } finally { clock.mockRestore(); vendor.mockRestore(); }
   });
 
@@ -472,8 +471,37 @@ describe("api core session resolution", () => {
         { id: "1", provider: "anthropic", ...usage },
       ] });
       expect(quota.poll).not.toHaveBeenCalled();
-      expect(quota.token).not.toHaveBeenCalled();
     } finally { clock.mockRestore(); }
+  });
+
+  // ALG-1308: `managed` marks a reading of a Claude or ChatGPT sign-in saved in Mage. Seams: issue "Testing Decisions".
+  it("marks the readings of a login saved in Mage, and no CLI login", async () => {
+    const now = 1_800_000_000;
+    const reading = { status: "unknown" as const, stale: true, errorKind: "token_error", windows: [] };
+    const access = `e30.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "orchard" } })).toString("base64url")}.x`;
+    // The first 16 characters of sha256("orchard").
+    const account = "68566dc699f6bb9e";
+    quota.list.mockReturnValue([
+      { ...reading, provider: "anthropic", accountRef: "host" },
+      { ...reading, provider: "anthropic", accountRef: "claude-code" },
+      { ...reading, provider: "openai-codex", accountRef: account },
+      { ...reading, provider: "openai-codex", accountRef: "other-cli-account" },
+      { ...reading, provider: "grok", accountRef: "grok-user" },
+    ]);
+    quota.token.mockImplementation((provider: string) =>
+      provider === "grok" ? undefined : { type: "oauth", access });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now * 1000);
+    try {
+      const { api } = await import("./api.core.js");
+      for (const path of ["/admin/model-quota", "/model-quota/rings"]) {
+        const body = await (await api.request(path)).json() as { logins: { managed?: boolean }[] };
+        expect(body.logins.map((login) => login.managed)).toEqual([true, undefined, true, undefined, undefined]);
+        expect(JSON.stringify(body)).not.toContain(access);
+      }
+    } finally {
+      clock.mockRestore();
+      quota.token.mockReset();
+    }
   });
 
   it("exposes the monthly window with its status for an OpenCode Go login", async () => {

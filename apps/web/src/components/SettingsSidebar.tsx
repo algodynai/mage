@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import type { GatewayName } from "../api/gateway";
 import { useAccountTeams } from "../lib/account-teams";
-import { capabilities, isExtensionEnabled } from "../lib/capabilities";
+import { capabilities, isExtensionEnabled, providersPageAvailable } from "../lib/capabilities";
 import { hasUpdateDot, isGatewayRestarting } from "../lib/gateway-update";
 import { isDesktopWindow } from "../lib/desktop-window";
 import { useSectionGateways } from "../lib/section-gateway";
@@ -66,7 +66,7 @@ export function SettingsSidebar(props: SectionSidebarProps & { list?: boolean })
   // A feature that is off has no menu item.
   // Providers also needs the desktop setup routes, which answer only on this computer.
   const computerItems = () => configurationItems.filter((item) => !isPageOff(item.page, isExtensionEnabled)
-    && (item.page !== "providers" || capabilities.desktopSetup === true));
+    && (item.page !== "providers" || providersPageAvailable()));
   const trailing = () => props.list ? "chevron-right" as const : undefined;
   const pairings = () => capabilities.multiUser || yourTeams.linkedNames().length > 0;
   const accountItem = (page: string, icon: IconName, label: string, count?: () => number | undefined) =>

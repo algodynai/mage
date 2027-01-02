@@ -56,6 +56,8 @@ it("tells Main, for a turn from the web and from a paired DM", async () => {
     const web = await gateway.promptOf(() => gateway.send("local", "Hello.", { clientSendId: "web" }));
     const paired = await gateway.promptOf(() => gateway.ctx().submitChannelInput!(dm));
     expect(web).toContain(drawingText);
+    expect(web).toContain("Draw without being asked when they get the point faster by looking than by reading:");
+    expect(web).toContain("Write only text for a yes or no, one fact, a path,");
     expect(paired).toContain(drawingText);
   } finally {
     await gateway.close();
@@ -70,6 +72,23 @@ it("tells a private thread, also one from a thread of a paired DM", async () => 
       .toContain(drawingText);
     const threaded: DmChannelInput = { ...dm, route: { ...dm.route, ingress: { ...dm.route.ingress, thread: "seed-topic" } } };
     expect(await gateway.promptOf(() => gateway.ctx().submitChannelInput!(threaded))).toContain(drawingText);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("drops the text for Main and a room on the next turn when drawing is off", async () => {
+  const gateway = await start();
+  try {
+    expect(await gateway.promptOf(() => gateway.send("local", "Hello.", { clientSendId: "web" }))).toContain("## Drawing");
+    const file = path.join(gateway.home, "mage.json");
+    await fs.writeFile(file, JSON.stringify({ ...JSON.parse(await fs.readFile(file, "utf8")), drawing: { enabled: false } }));
+    // The hot reload of a running gateway does this when the file changes.
+    (await import("../config/index.js")).reloadConfig();
+    expect(await gateway.promptOf(() => gateway.send("local", "Again.", { clientSendId: "off" }))).not.toContain("## Drawing");
+    const prompt = await gateway.promptOf(() => askInRoom(gateway));
+    expect(prompt).not.toContain("## Drawing");
+    expect(prompt).not.toContain("openui-lang");
   } finally {
     await gateway.close();
   }
@@ -270,7 +289,7 @@ it("does not tell a chat of the old runner", async () => {
     await vi.waitFor(() => expect(provider.calls.length).toBeGreaterThan(0), { timeout: 20_000 });
     const sent = JSON.stringify(provider.calls[0]);
     expect(sent).toContain("Hello.");
-    expect(sent).not.toContain("## Decision pages");
+    expect(sent).not.toContain("## Drawing");
   } finally {
     await gateway.close();
     await provider.close();
@@ -304,7 +323,7 @@ it("does not tell a subagent", async () => {
     expect(gateway.prompt(0)).toContain(drawingText);
     const sent = JSON.stringify(provider.calls[0]);
     expect(sent).toContain("Count the pear trees.");
-    expect(sent).not.toContain("## Decision pages");
+    expect(sent).not.toContain("## Drawing");
   } finally {
     await gateway.close();
     await provider.close();
@@ -316,7 +335,7 @@ it("says in the tool and the project text where a page goes", async () => {
   try {
     const project = await newProject(gateway);
     await request(gateway, project.sessionId);
-    expect(gateway.prompt(-1)).toContain("The text of project_task holds no openui-lang block. Draw a page in this chat.");
+    expect(gateway.prompt(-1)).toContain("The text of project_task holds no openui-lang block. Draw a page in this chat when your instructions describe it.");
     const tool = getCurrentTools(gateway.requests.at(-1)!.messages).find(({ name }) => name === "open_loops_post");
     expect(tool?.description).toContain("`context` can hold one openui-lang block when your instructions describe it.");
   } finally {

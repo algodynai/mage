@@ -2775,6 +2775,7 @@ export class DurableHost {
    * the prompt stays the same between turns.
    */
   private drawingTextFor(id: ConversationId, agent: AgentConfig, config: GatewayConfig) {
+    if (config.drawing?.enabled === false) return;
     const openLoopsJob = this.childKinds.get(id) === "job" &&
       this.runtime.isEnabled("openLoops", config) && agent.extensions?.openLoops?.enabled !== false;
     // A room, a room thread and a channel thread of a room.

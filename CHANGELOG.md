@@ -13,6 +13,8 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Agents draw in normal replies without being asked, when a visual is faster to read than text: comparisons, charts, timelines, flows and mockups. Small answers stay text. Set `drawing.enabled: false` in `mage.json` to stop the drawing text for all agents, without a restart. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
+- **Copy reply** and search give the readable version of a drawn block, not its source.
 - Open loops: a page of a room or a room thread has **Decide**, and the answer goes to the room. When any member answers, the question leaves Open loops for each person who has it. The line of a finished job in Main shows a drawn block as readable text. See [Open loops](docs/web-ui.md#open-loops).
 - Rooms and room threads draw `openui-lang` blocks. Any member who can send a message can answer a page with its button. The first answer counts, the page folds for everyone with **Answered by <name>**, and the agent who wrote the page gets the answer as a mention. See [Drawn blocks](docs/web-ui.md#drawn-blocks). Rooms also show mention pills in the accent color and more space between paragraphs, and on a narrow screen a room message uses the full width.
 - Agents that talk to one person are told how to ask with a page: Main, private threads, project chats and scheduled jobs of an agent with Open loops. A question with something to compare, try or set comes with a drawn page. A plain yes or no stays text. Agents in rooms, room threads and channel threads of a room are told too. Shared channels, webhook runs and runs for another agent are not told. See [Drawn blocks](docs/web-ui.md#drawn-blocks).

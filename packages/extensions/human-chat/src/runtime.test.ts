@@ -52,6 +52,20 @@ describe("human-chat through the extension runtime", () => {
       .toContain("## Chat replies");
   });
 
+  it.each([["a chat", "s1"], ["a room", "room:r1"]])("wants a sentence outside a drawn block in %s", async (_name, sessionId) => {
+    const run = { source: "web", sessionId };
+    const block = '```openui-lang\nroot = Stack([steps])\nsteps = Timeline([{title: "Prune", state: "done"}])\n```';
+    const [{ reviewer }] = await runtime.getReplyReviewers(agent, config, "/tmp/workspace", sessionId, undefined, run);
+    reviewer.begin();
+    try {
+      expect(await reviewer.review(block)).toMatchObject({ ok: false });
+      expect(await reviewer.review(`The pruning is done.\n\n${block}`)).toEqual({ ok: true });
+      expect(await reviewer.review(`The pruning is done.\n\n${block}\n\nDo we start the harvest?`)).toEqual({ ok: true });
+    } finally {
+      reviewer.end();
+    }
+  });
+
   describe("in a room", () => {
     const room = { source: "web", sessionId: "room:r1" };
     const bare = GatewayConfigSchema.parse({ ...config, agents: [{ ...agent, extensions: undefined }] }).agents[0];
@@ -59,6 +73,7 @@ describe("human-chat through the extension runtime", () => {
     it("gives an agent without configuration the room rules and no long mode", async () => {
       const rules = (await runtime.getPromptContributions(bare, config, undefined, room)).join("\n");
       expect(rules).toContain("at most 5 short sentences of at most 25 words");
+      expect(rules).toContain("no headings, and no Markdown lists or tables.");
       expect(rules).not.toMatch(/long mode|topic plan/i);
       expect(await runtime.getTools(bare, config, undefined, room)).toEqual([]);
     });
@@ -67,12 +82,13 @@ describe("human-chat through the extension runtime", () => {
       const [{ reviewer }] = await runtime.getReplyReviewers(bare, config, "/tmp/workspace", "room:r1", undefined, room);
       expect(reviewer.nudge).toBe(
         "Reply on one topic, in at most 5 short sentences of at most 25 words each, with at most one question, " +
-        "at the end, and no headings, lists or tables. Give the key point and offer more if asked."
+        "at the end, and no headings, and no Markdown lists or tables. Give the key point and offer more if asked."
       );
       reviewer.begin();
       try {
         const verdict = await reviewer.review(longReply);
         expect(verdict).toMatchObject({ ok: false, rewriteHint: expect.stringContaining("too_many_sentences (6 sentences, max 5)") });
+        expect(verdict).toMatchObject({ rewriteHint: expect.stringContaining("no headings, and no Markdown lists or tables.") });
         expect(JSON.stringify(verdict)).not.toMatch(/long mode|topic plan/i);
         expect(await reviewer.review("Here is the short answer.")).toEqual({ ok: true });
       } finally {

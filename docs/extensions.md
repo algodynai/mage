@@ -60,6 +60,8 @@ When on, replies to a human follow the human-chat rules: one topic, 1-5 sentence
 
 In a room, human-chat is on for every agent, with or without this block. The agent gets the room reply rules (at most 5 short sentences of at most 25 words by default, or its own limits) in its prompt and on each incoming message, an over-long draft is sent back for one rewrite before it posts, and `reply_mode` is not offered. There is no per-room opt-out; `enabled: false` on the agent still excludes it. Non-Pi agents get the nudge and the rewrite, but not the prompt rules.
 
+A [drawn block](web-ui.md#drawn-blocks) is allowed in a short reply. The rules count only the text outside it, and they want at least one sentence there. The room rule forbids headings and Markdown lists and tables.
+
 The gateway always loads the extension, but it stays inert outside rooms until an agent opts in. If the package or one of its dependencies is missing, startup and config reload continue with human-chat unavailable; each enabled agent gets an error identifying the agent, extension, package, and underlying import failure. Other extension failures retain their existing behavior.
 
 ## External extensions

@@ -1459,3 +1459,58 @@ it("keeps the button of an earlier text part off while the reply still runs", as
   await waitFor(() => expect(orderButton().getAttribute("aria-disabled")).toBe("true"));
   expect(trays().disabled).toBe(false);
 });
+
+const drawn = 'The pruning is done.\n\n```openui-lang\nroot = Stack([steps])\nsteps = Timeline([{title: "Prune the quince", state: "done"}])\n```';
+const blobText = (blob: Blob) => new Promise<string>((resolve) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result));
+  reader.readAsText(blob);
+});
+
+it.each([["a chat", false], ["a room", true]])("copies a drawn reply in %s as readable text, with a write that starts in the click", async (_name, room) => {
+  const write = vi.fn<(items: ClipboardItem[]) => Promise<void>>().mockResolvedValue(undefined);
+  vi.stubGlobal("ClipboardItem", class {
+    constructor(public data: Record<string, Promise<Blob>>) {}
+  });
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { write } });
+  mount(async () => { throw new Error("no detail"); }, "simple", room)
+    .frame([{ id: "m_1", role: "assistant", timestamp: started, text: drawn, toolCallCount: 0 }]);
+  fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Copy reply" })));
+  // Safari refuses a write that starts after a wait.
+  expect(write).toHaveBeenCalledOnce();
+  const item = write.mock.calls[0][0][0] as unknown as { data: Record<string, Promise<Blob>> };
+  expect(await blobText(await item.data["text/plain"])).toBe("The pruning is done.\n\n1. Prune the quince (done)");
+  const html = await blobText(await item.data["text/html"]);
+  expect(html).toContain("<li><strong>Prune the quince</strong> (done)</li>");
+  expect(html).not.toContain("openui");
+});
+
+it.each([
+  ["rich clipboard APIs are absent", undefined],
+  ["the rich write is refused", class { constructor(public data: Record<string, Promise<Blob>>) {} }],
+])("copies the readable text of a drawn reply when %s", async (_name, item) => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("ClipboardItem", item);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText, write: vi.fn().mockRejectedValue(new Error("blocked")) } });
+  mount(async () => { throw new Error("no detail"); }, "simple")
+    .frame([{ id: "m_1", role: "assistant", timestamp: started, text: drawn, toolCallCount: 0 }]);
+  fireEvent.click(await waitFor(() => getByRole(root, "button", { name: "Copy reply" })));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("The pruning is done.\n\n1. Prune the quince (done)"), { timeout: 4_000 });
+});
+
+it.each([
+  ["an agent reply that only names the language", "assistant", "Copy reply", "Use the openui-lang language.", "Use the openui-lang language."],
+  ["a message of a person with a fence", "user", "Copy message", drawn, 'The pruning is done.\n\nroot = Stack([steps])\nsteps = Timeline([{title: "Prune the quince", state: "done"}])\n'],
+] as const)("copies %s as before, without a wait", async (_name, role, label, text, plain) => {
+  const write = vi.fn<(items: ClipboardItem[]) => Promise<void>>().mockResolvedValue(undefined);
+  vi.stubGlobal("ClipboardItem", class {
+    constructor(public data: Record<string, Blob>) {}
+  });
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { write } });
+  mount(async () => { throw new Error("no detail"); }, "simple", false, { showUserActions: true })
+    .frame([role === "user" ? sent(text, []) : { id: "m_1", role, timestamp: started, text, toolCallCount: 0 }]);
+  fireEvent.click(await waitFor(() => getByRole(root, "button", { name: label })));
+  const item = write.mock.calls[0][0][0] as unknown as { data: Record<string, Blob> };
+  expect(item.data["text/plain"]).toBeInstanceOf(Blob);
+  expect(await blobText(item.data["text/plain"])).toBe(plain);
+});

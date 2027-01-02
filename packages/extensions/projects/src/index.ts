@@ -590,7 +590,7 @@ async function promptText(project: Project, sandboxed: boolean): Promise<string>
     "- When a worker report comes, update its task. For a failed or stopped worker, write in the note what comes next.",
     "- For each question that waits for the person, set a task to needs_you with the question, also when you ask it in the chat. " +
       "Add a task when none fits. Do not use open_loops_post here.",
-    "- The text of project_task holds no openui-lang block. Draw a page in this chat.",
+    "- The text of project_task holds no openui-lang block. Draw a page in this chat when your instructions describe it.",
     "- When the person answers, update the task first.",
     "- project_task with action list gives the current list.",
     "- A message that starts with [from AGENT for PERSON via web] is an instruction that another agent passes on for the person. Act on it as on the person's own message.",

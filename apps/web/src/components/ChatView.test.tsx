@@ -1042,6 +1042,26 @@ describe("ChatView abort handling", () => {
     dispose();
   });
 
+  it.each(["simple", "full"])("copies a drawn reply of the %s view as readable text", async (mode) => {
+    setDetailLevel(mode === "full" ? "full" : "simple");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("ClipboardItem", undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    fetchFullHistoryMock.mockResolvedValue({ messages: [
+      { role: "user", timestamp: 1, content: [{ type: "text", text: "Question" }] },
+      { role: "assistant", timestamp: 2, content: [{ type: "text", text:
+        'The plan.\n\n```openui-lang\nroot = Stack([steps])\nsteps = Timeline([{title: "Prune", state: "done"}])\n```' }] },
+    ] });
+    const { container, dispose } = renderView();
+    const button = () => queryByRole(container, "button", { name: "Copy reply" });
+    await waitFor(() => expect(button()).not.toBeNull());
+    button()!.click();
+    // The first copy of a block loads the parser.
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("The plan.\n\n1. Prune (done)"), { timeout: 4_000 });
+    dispose();
+    vi.unstubAllGlobals();
+  });
+
   it.each(["rich rejects", "both reject"])("reports clipboard outcome when %s", async (outcome) => {
     const write = vi.fn().mockRejectedValue(new Error("blocked"));
     const writeText = outcome === "both reject" ? vi.fn().mockRejectedValue(new Error("blocked")) : vi.fn().mockResolvedValue(undefined);

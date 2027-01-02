@@ -312,6 +312,7 @@ Core `mage.json` fields:
 | `rooms.lendAgents`                    | Offer eligible Pi agents to the linked account's rooms. Defaults to `false`. |
 | `sessions.idleMinutes`               | Logical-session idle rotation; default 360                          |
 | `agentConversations.enabled`         | Agents can ask each other; default `true`, applies without a restart |
+| `drawing.enabled`                    | Agents are told when and how to draw; default `true`, applies without a restart |
 | `agentConversations.hopLimit`        | Hops per pair of agents in one `ask_agent` conversation; 1 to 10, default 3 |
 | `openLoopsTidy`                      | Daily run in which agents tidy their open loops: `enabled` (default `false`) and `time` (`HH:MM` in the gateway time zone, default `04:00`). Applies without a restart; see [scheduling](scheduling.md#open-loops-tidy-run) |
 | `agentLoop`                          | Agent-to-agent loop limits (`maxAgentTurns`, `maxHops`)             |

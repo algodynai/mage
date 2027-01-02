@@ -9,6 +9,7 @@ import type { RuntimeLiveTools } from "./runtime.js";
 import { draftDigest } from "./review.js";
 import { TURN_PLAN, turnPlanSchema } from "./turn-plan.js";
 import { oneLine } from "../history/condense.js";
+import { plainText } from "@mage/shared/plain-text";
 import { ChildDigestEntry, ChildInputEntry, FailureNoteEntry, InputEntry, RoomInput, RUNTIME_API, RuntimeStoppedEntry, RuntimeToolsEntry, SessionRenewedEntry, ThreadNoteEntry, type ReviewDecision, isRuntimeText, type RuntimeRow, type RuntimeStoppedData, type RuntimeToolView, type StoredSubagentReport } from "./state.js";
 
 type AssistantBlock =
@@ -756,17 +757,34 @@ export function feedSearch(records: readonly PublicRecord[], query: string, limi
   return searchFeedMessages(feedItems(records).filter(isFeedMessage), query, limit);
 }
 
+/** Each search reads all messages again, so a text with a block is made readable only one time. */
+const readable = new Map<string, string>();
+const readableTexts = 500;
+
+function searchText({ role, text }: FeedMessageItem): string {
+  // Mage shows a fence of a person as code, and most texts have no block.
+  if (role !== "assistant" || !text.includes("openui-lang")) return text;
+  let plain = readable.get(text);
+  if (plain === undefined) {
+    plain = plainText(text);
+    if (readable.size >= readableTexts) readable.delete(readable.keys().next().value!);
+    readable.set(text, plain);
+  }
+  return plain;
+}
+
 export function searchFeedMessages(items: readonly FeedMessageItem[], query: string, limit: number): FeedHit[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const hits: FeedHit[] = [];
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]!;
-    const offset = item.text.toLowerCase().indexOf(needle);
+    const text = searchText(item);
+    const offset = text.toLowerCase().indexOf(needle);
     if (offset < 0) continue;
     const start = Math.max(0, offset - 50);
-    const end = Math.min(item.text.length, start + 160);
-    const snippet = (start ? "…" : "") + item.text.slice(start, end) + (end < item.text.length ? "…" : "");
+    const end = Math.min(text.length, start + 160);
+    const snippet = (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
     hits.push({ id: item.id, role: item.role, timestamp: item.timestamp, snippet });
     if (hits.length === limit) break;
   }

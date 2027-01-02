@@ -12,7 +12,7 @@ import { isNoReply } from "@mage/shared/no-reply";
 import type { FeedDetail, Answered, ChatAnswer, FeedItem, FeedLive, FeedPart, FeedToolCall, InTurnMode, TurnPlan } from "@mage/shared/types";
 import type { FullToolResultMessage, HistoryViewMode } from "../../api/types";
 import { writeReplyClipboard } from "../../lib/clipboard";
-import { formatReplyClipboard } from "../../lib/reply-clipboard";
+import { formatAgentReply, formatReplyClipboard } from "../../lib/reply-clipboard";
 import { CopyButton, createCopyFeedback } from "../CopyButton";
 import { AssistantText, McpAppToolRow, UserText } from "./ChatBlocks";
 import type { MentionAgent } from "./mention-tags";
@@ -1157,7 +1157,7 @@ export function FeedTranscript(props: TranscriptProps & {
       // Only the final reply can be silent; narration before it never is.
       const quiet = (bubble: { footer: boolean }) => silent() && bubble.footer;
       const ReplyButtons = (reply: { message: Assistant }) => <>
-        <CopyButton label="Copy reply" copy={() => writeReplyClipboard(formatReplyClipboard([reply.message.text]))} />
+        <CopyButton label="Copy reply" copy={() => writeReplyClipboard(formatAgentReply([reply.message.text]))} />
         {props.assistantReplyAction?.(reply.message)}
         <StartThreadButton id={reply.message.id} />
         {props.assistantActions?.(reply.message)}

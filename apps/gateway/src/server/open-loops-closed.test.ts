@@ -174,7 +174,8 @@ async function createRoom(gateway: Gateway, user: User = "local") {
 }
 
 it("in a room that others read, withdraws only what the list of that run shows", async () => {
-  const gateway = await start({ multiUser: true });
+  // The 7,000 tokens of the test model compact the loaded tool away in this long room.
+  const gateway = await start({ multiUser: true, fauxLimits: { contextWindow: 32_000 } });
   try {
     await loops(gateway, "bob");
     await loops(gateway, "alice");

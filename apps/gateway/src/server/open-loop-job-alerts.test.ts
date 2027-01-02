@@ -621,3 +621,23 @@ it("keeps a long alert with a page complete, and cuts a very long one as plain t
     await gateway.close();
   }
 }, 60_000);
+
+it("delivers an alert with a block that cannot be drawn, with no page", async () => {
+  const gateway = await start();
+  try {
+    const id = await job(gateway);
+    const page = async () => (await items(gateway) as (Loop & { page?: true })[])[0]!.page;
+    await says(gateway, '```openui-lang\nroot = Button("Yes")\n```');
+    await run(gateway, id);
+    expect(await page()).toBe(true);
+
+    const broken = '```openui-lang\nroot = Stack([send]\nsend = Button("Yes\n```';
+    await says(gateway, broken);
+    await run(gateway, id);
+    const [item] = await items(gateway);
+    expect(await context(gateway, item!.id)).toContain(broken);
+    expect(await page()).toBeUndefined();
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);

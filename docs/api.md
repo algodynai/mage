@@ -1034,10 +1034,18 @@ An agent posts a question or a loop with the `open_loops_post` tool, and withdra
 [`mage open-loops`](cli.md#open-loops). The tools exist for agents that can run in continuous sessions.
 Native subagents do not get them.
 
-- `open_loops_post`: `key`, `question` (240 characters), `context` (8,000),
+- `open_loops_post`: `key`, `question` (240 characters), `context` (16,000),
   `suggestedAnswer?` (1,000), `due?` (`YYYY-MM-DD`), `source?` (`{ url, title? }`, `http`
   or `https`), `waiting?` (default `true`), and `person?` (account ID or email, multi-user
   only). The result is `{ person: { id, name }, status: "new" | "updated" }`.
+- An empty `suggestedAnswer` or `due` counts as left out. Text with only spaces or line breaks is empty. A `source`
+  with an empty `url` counts as no source, and an empty `source.title` as no title. An update takes the stored value
+  away, as an update without the field does. A wrong value that is not empty gives a 400 error.
+- The tool and `POST /api/me/open-loops/posts` refuse a `context` with a block that the person cannot see. That is a
+  top-level `openui-lang` block that cannot be drawn, or a block that can be drawn but has no fence lines. The error
+  (400) starts with `context: ` and says how to correct the block. Nothing is saved. A block in a quote or a list, and
+  a block that loses only one part, are accepted. The alerts of scheduled jobs and the questions of extension threads
+  are never refused.
 - `open_loops_withdraw`: `reason` (required, one line), exactly one of `key` and `id`, `answered?` and
   `person?`. `answered: true` says that the person answered the question, here or elsewhere. The item goes to
   `closed` with the reason.

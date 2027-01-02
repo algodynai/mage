@@ -893,8 +893,11 @@ const schedulerExtension: Extension = {
     if (hasSchedulerContext()) await getScheduler().applySwitch();
   },
   async stop() {
-    await stopScheduler();
-    clearSchedulerContext();
+    try {
+      await stopScheduler();
+    } finally {
+      clearSchedulerContext();
+    }
   },
   capabilities() {
     return ["schedules"];

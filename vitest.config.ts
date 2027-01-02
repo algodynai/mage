@@ -60,6 +60,7 @@ export default defineConfig({
     maxWorkers: process.env.CI ? 2 : 4,
     minWorkers: 1,
     testTimeout: 15_000,
+    expect: { poll: { timeout: 5_000 } },
     environmentMatchGlobs: [["apps/web/src/**/*.test.tsx", "jsdom"]],
     // `--shard` splits files by measured duration (vitest.durations.json) instead of by path hash.
     sequence: { sequencer: BalancedSequencer },

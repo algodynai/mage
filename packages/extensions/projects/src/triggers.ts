@@ -196,21 +196,28 @@ export async function runTriggerTool(
 }
 
 /** The project and trigger that a tick or call wakes now, or nothing. */
-async function woken({ context, store }: TriggerHost, source: HandoffSource) {
+async function woken({ context, store }: TriggerHost, source: HandoffSource, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const owner = multiUser(context) ? source.ownerUserId : "local";
   if (!owner || !await projectAccount(context.getConfig(), owner)) return undefined;
+  signal?.throwIfAborted();
   await adding.get(source.ref);
+  signal?.throwIfAborted();
   const [projectId, triggerId] = source.ref.split("/");
   const project = (await store.list(owner)).find((item) => item.id === projectId);
+  signal?.throwIfAborted();
   if (!project || project.leadAgentId !== source.agentId || project.status !== "active") return undefined;
   const lead = context.getAgent(project.leadAgentId);
   if (!lead || lead.extensions?.projects?.enabled === false) return undefined;
   if (!await context.canUserAccessAgent!(owner, project.leadAgentId)) return undefined;
+  signal?.throwIfAborted();
   const trigger = (await store.triggers(owner, project.id))
     .find((item) => item.id === triggerId && item.kind === source.kind && item.source === source.id);
   if (!trigger || trigger.paused) return undefined;
+  signal?.throwIfAborted();
   // Read again here: somebody can change the job or webhook to Team while its script runs.
   if (await sourceState({ context, store }, project, trigger) !== "own") return undefined;
+  signal?.throwIfAborted();
   // A paused schedule is a job that is off. "Run now" of the Jobs panel must wake nothing either.
   if (trigger.kind === "schedule" && !jobOf(await jobsOf(project), project, trigger)?.enabled) return undefined;
   return { project, trigger };
@@ -245,14 +252,16 @@ function aboutOf(scriptResult: string | undefined): string | undefined {
 
 export function triggerHandoff(host: () => TriggerHost): ExtensionHandoff {
   return {
-    accepts: async (source) => !!await woken(host(), source),
-    async deliver(input) {
-      const found = await woken(host(), input);
+    accepts: async (source, signal) => !!await woken(host(), source, signal),
+    async deliver(input, signal) {
+      const current = host();
+      const found = await woken(current, input, signal);
+      signal?.throwIfAborted();
       if (!found) throw new Error("This trigger cannot wake its project now.");
       const { project, trigger } = found;
       const requestId = "project-trigger:" + createHash("sha256").update(JSON.stringify([trigger.id, input.key])).digest("hex");
       const about = aboutOf(input.scriptResult);
-      const sent = await host().context.submitExtensionInput!({
+      const sent = await current.context.submitExtensionInput!({
         agentId: project.leadAgentId, owner: project.owner, target: { threadId: project.threadId }, mainFallback: false,
         label: trigger.label, requestId, text: wakeMessage(trigger, input), fromTrigger: { kind: trigger.kind, ...(about && { about }) },
       });

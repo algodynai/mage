@@ -7,7 +7,7 @@ import type { ExtensionContext, SubagentReportInput } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { sessionHistoryExtension } from "../session-history/index.js";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { startDurableTestGateway, loopGuard } from "../test-utils/durable-gateway.js";
 
 const threads = "/api/agents/pilot/threads";
 const feedPath = "/api/agents/pilot/feed";
@@ -369,6 +369,7 @@ it("routes CLI subagent reports from Main to the resuming thread and back to Mai
     await fs.writeFile(path.join(bin, "codex"), [
       "#!/bin/sh",
       "for i in $(seq 1 200); do",
+      `  ${loopGuard(gateway.home)}`,
       "  if [ -f report-release ]; then",
       '    echo \'{"type":"item.completed","item":{"type":"agent_message","text":"Six seedlings counted."}}\'',
       "    exit 0",

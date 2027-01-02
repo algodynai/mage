@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { call, fakeWorker, interrupt, lead, newProject, startGateway, startWorker, task, touch, type Gateway, type User } from "../test-utils/projects-gateway.js";
+import { waitForFileLoop } from "../test-utils/durable-gateway.js";
 
 // ALG-1291: the main seam of the issue's "Testing Decisions" (Pom: "the groom result is accepted as written").
 
@@ -434,7 +435,7 @@ it("shows the progress line of a worker without the source of a block", async ()
     await fs.writeFile(path.join(gateway.home, "said.json"), JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: said } }) + "\n");
     await fs.writeFile(path.join(gateway.home, "codex"), `#!/bin/sh
 cat "${gateway.home}/said.json"
-while [ ! -f "${gateway.home}/release" ]; do sleep 0.05; done
+${waitForFileLoop(`${gateway.home}/release`, gateway.home)}
 `, { mode: 0o755 });
     const project = await newProject(gateway);
     const runId = await startWorker(gateway, project, "worker-refunds");

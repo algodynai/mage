@@ -25,6 +25,7 @@ export async function runSandboxedScript(
 ): Promise<RunScriptResult> {
   const name = `mage-script-${agent.id}-${randomUUID()}`;
   const abort = new AbortController();
+  const signal = input.signal ? AbortSignal.any([abort.signal, input.signal]) : abort.signal;
   let finish!: (cleanupFailed: boolean) => void;
   const finished = new Promise<boolean>((resolve) => { finish = resolve; });
   const untrack = trackRunningScript(input.owner, async () => {
@@ -43,6 +44,7 @@ export async function runSandboxedScript(
     const sandbox = config.sandbox ?? {};
     const mounts = buildVolumeMounts(agent, sandbox, homeDir, undefined, undefined, config.onecli, undefined, undefined, config.agents);
     const launch = await resolveScriptLaunch(input.workspaceDir, input.script, getScriptMounts(agent));
+    if (signal.aborted) throw new ScriptExecutionError("script failed (exit signal)", "signal", "");
     if (!agent.sandbox?.workspaceWritable) {
       // Docker needs the nested bind target to exist under a read-only mount.
       await fs.mkdir(path.join(input.workspaceDir, "data"), { recursive: true });
@@ -57,10 +59,10 @@ export async function runSandboxedScript(
       env: scriptEnv,
       keepStdin: input.stdin !== undefined,
     });
-    if (abort.signal.aborted) throw new ScriptExecutionError("script failed (exit signal)", "signal", "");
+    if (signal.aborted) throw new ScriptExecutionError("script failed (exit signal)", "signal", "");
     deadline = setTimeout(() => abort.abort(new DOMException("Script deadline exceeded", "TimeoutError")), input.timeoutMs);
     const setup = { timeoutMs: input.timeoutMs };
-    const options = { signal: abort.signal };
+    const options = { signal };
     const createOptions = scriptEnv ? { ...options, env: { ...process.env, ...scriptEnv } } : options;
 
     createAttempted = true;

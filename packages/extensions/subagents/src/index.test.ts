@@ -30,7 +30,10 @@ it("scopes chat runs, logs, and interrupt by agent, owner, and conversation", as
   try {
     await fs.writeFile(path.join(dataDir, "codex"), `#!/bin/sh
 printf '%s' '{"type":"item.completed",'
-while [ ! -f "logs-release" ]; do sleep 0.05; done
+while [ ! -f "logs-release" ]; do
+  [ -d "${dataDir}" ] && kill -0 "$PPID" 2>/dev/null || exit 1
+  sleep 0.05
+done
 printf '%s\\n' '"item":{"type":"agent_message","text":"Three sample trees."}}'
 exec sleep 30
 `, { mode: 0o755 });

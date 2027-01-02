@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Extension, ExtensionContext, ChannelMessageInput, FeedWindow } from "@mage/shared";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { startDurableTestGateway, waitForFileLoop } from "../test-utils/durable-gateway.js";
 import { linkedGateways, threadRoom } from "../test-utils/linked-rooms.js";
 
 type Gateway = Awaited<ReturnType<typeof startDurableTestGateway>>;
@@ -170,7 +170,7 @@ it("keeps the starter's access when another member joins the turn", async () => 
     for (const [starter, joiner, allowed] of [["bob", "carol", true], ["carol", "bob", false]] as const) {
       await draft("harvest.html", `By ${starter}`);
       const answer = `Joined turn of ${starter} done.`;
-      gateway.script({ tool: "bash", args: { command: `touch ${gateway.home}/held-${starter}; while [ ! -e ${gateway.home}/go-${starter} ]; do sleep 0.05; done` } },
+      gateway.script({ tool: "bash", args: { command: `touch ${gateway.home}/held-${starter}\n${waitForFileLoop(`${gateway.home}/go-${starter}`, gateway.home)}` } },
         update("harvest.html"), answer);
       await say(gateway, starter, room, "@pilot Update the harvest page.");
       await vi.waitFor(() => fs.access(path.join(gateway.home, `held-${starter}`)), { timeout: 10_000 });

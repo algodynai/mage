@@ -15,11 +15,13 @@ import type {
 import { AgentSandboxConfigSchema, DEVICE_OFFLINE_CALL_TEXT } from "@mage/shared";
 import { DELIVERY_TIMEOUT_MS, MAX_DELIVERY_CHARS } from "./deliver.js";
 import { PerAgentScheduleStore } from "./store.js";
+import * as output from "./output.js";
 import * as scriptRunner from "./script.js";
 import {
   ScheduleAlreadyRunningError,
   SchedulerService,
   clearSchedulerContext,
+  getSchedulerContext,
   setSchedulerContext,
 } from "./service.js";
 
@@ -75,8 +77,8 @@ describe("SchedulerService run ledger", () => {
     ["not accepted", false, undefined, "skipped", undefined],
     ["failed", true, "The thread is gone.", "error", "The thread is gone."],
   ] as const)("hands the tick of a job with a handoff to its extension in place of an agent run: %s", async (_name, accepts, failure, status, error) => {
-    const { config, runAgent } = await setup(true);
-    const ctx = context(config, runAgent);
+    const { runAgent } = await setup(true);
+    const ctx = getSchedulerContext();
     const inputs: unknown[] = [];
     ctx.getHandoff = async () => ({
       accepts: async () => accepts,
@@ -86,7 +88,6 @@ describe("SchedulerService run ledger", () => {
         return { duplicate: false };
       },
     });
-    setSchedulerContext(ctx);
     const job = await scheduler.add("alpha", {
       name: "Digest", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Look." }),
     }, undefined, { to: "projects", ref: "one" });
@@ -124,12 +125,11 @@ describe("SchedulerService run ledger", () => {
       ...config.extensions,
       multiUser: { enabled: true, emailAndPassword: { enabled: true }, sessionSecret: "test-session-secret" },
     };
-    const ctx = context(config, runAgent);
+    const ctx = getSchedulerContext();
     const submit = vi.fn<NonNullable<ExtensionContext["runJobTick"]>>().mockResolvedValue({
       status: "done", result: { payloads: [{ text: "Counted" }], meta: { durationMs: 0, sessionId: "durable-tick" } },
     });
     ctx.runJobTick = submit;
-    setSchedulerContext(ctx);
     const job = await add();
     const pinned = await add(jobPayload({ message: "Pinned run", sessionId: "existing-session" }));
 
@@ -150,8 +150,8 @@ describe("SchedulerService run ledger", () => {
   });
 
   it("passes requiresDevice from the job to the agent run, and omits it for a job with no flag", async () => {
-    const { config, runAgent } = await setup(false);
-    const ctx = withDevice(config, runAgent, { online: true });
+    const { runAgent } = await setup(false);
+    const ctx = withDevice({ online: true });
     const submit = vi.fn<NonNullable<ExtensionContext["runJobTick"]>>().mockResolvedValue({ status: "not_durable" });
     ctx.runJobTick = submit;
     const withFlag = await scheduler.add("alpha", {
@@ -165,10 +165,9 @@ describe("SchedulerService run ledger", () => {
     expect(runAgent.mock.calls.at(-1)?.[0].requiresDevice).toBeUndefined();
   });
 
-  function withDevice(config: GatewayConfig, runAgent: ReturnType<typeof vi.fn>, state: { online: boolean }) {
-    const ctx = context(config, runAgent);
+  function withDevice(state: { online: boolean }) {
+    const ctx = getSchedulerContext();
     ctx.isDeviceOnline = () => state.online;
-    setSchedulerContext(ctx);
     return ctx;
   }
 
@@ -183,8 +182,8 @@ describe("SchedulerService run ledger", () => {
   }
 
   it("stops a job that needs the device before the script and the model when the device is offline", async () => {
-    const { config, runAgent } = await setup();
-    withDevice(config, runAgent, { online: false });
+    const { runAgent } = await setup();
+    withDevice({ online: false });
     const runScript = vi.spyOn(scriptRunner, "runScript");
     const job = await addDeviceJob({ payload: jobPayload({ message: "Read my notes", script: "check.sh" }) });
     const result = await scheduler.runNow("alpha", job.id);
@@ -201,9 +200,9 @@ describe("SchedulerService run ledger", () => {
   });
 
   it("runs a job that needs the device when the device is online, and clears the code after a success", async () => {
-    const { config, runAgent } = await setup();
+    const { runAgent } = await setup();
     const state = { online: false };
-    withDevice(config, runAgent, state);
+    withDevice(state);
     const job = await addDeviceJob();
     expect((await scheduler.runNow("alpha", job.id)).errorCode).toBe("device_offline");
     state.online = true;
@@ -217,8 +216,8 @@ describe("SchedulerService run ledger", () => {
   });
 
   it("does not look for the device when the job has no requiresDevice flag", async () => {
-    const { config, runAgent } = await setup();
-    withDevice(config, runAgent, { online: false });
+    await setup();
+    withDevice({ online: false });
     const job = await add();
     expect((await scheduler.runNow("alpha", job.id)).status).toBe("ok");
   });
@@ -233,8 +232,8 @@ describe("SchedulerService run ledger", () => {
         content: `${DEVICE_OFFLINE_CALL_TEXT} The link dropped during the call, so the call may have run.`,
       });
     }));
-    const { config } = await setup(true, runAgent);
-    withDevice(config, runAgent, { online: true });
+    await setup(true, runAgent);
+    withDevice({ online: true });
     const job = await addDeviceJob();
     const result = await scheduler.runNow("alpha", job.id);
     expect(runSignal?.aborted).toBe(true);
@@ -245,9 +244,9 @@ describe("SchedulerService run ledger", () => {
   });
 
   it("checks the device again after the script, and does not start the model when the device dropped", async () => {
-    const { config, runAgent } = await setup();
+    const { runAgent } = await setup();
     const state = { online: true };
-    withDevice(config, runAgent, state);
+    withDevice(state);
     vi.spyOn(scriptRunner, "runScript").mockImplementation(async () => {
       state.online = false;
       return { stdout: '{"wakeAgent":true}', stderr: "", finalStdoutLine: '{"wakeAgent":true}' };
@@ -274,8 +273,8 @@ describe("SchedulerService run ledger", () => {
         ? Promise.reject(new Error("aborted"))
         : Promise.resolve({ payloads: [{ text: "x" }], meta: { durationMs: 1, sessionId: "s" } });
     });
-    const { config } = await setup(true, runAgent);
-    withDevice(config, runAgent, { online: true });
+    await setup(true, runAgent);
+    withDevice({ online: true });
     const job = await addDeviceJob();
     const result = await scheduler.runNow("alpha", job.id);
     expect(result.status).toBe("error");
@@ -330,7 +329,7 @@ describe("SchedulerService run ledger", () => {
   });
 
   it("slices sequential pinned runs using recorded prompts and session identity after job edits", async () => {
-    const { config, alpha } = await setup();
+    const { alpha } = await setup();
     const job = await add(jobPayload({ message: "Digest", sessionId: "pinned" }));
     await scheduler.runNow("alpha", job.id);
     const [recorded] = await scheduler.listRuns("alpha", job.id);
@@ -342,9 +341,8 @@ describe("SchedulerService run ledger", () => {
       user("Digest", startedAt + 1), assistant("First answer", startedAt + 2),
       user("Digest", startedAt + 10), assistant("Second answer", startedAt + 11),
       user("Manual", startedAt + 20), assistant("Manual answer", startedAt + 21)];
-    const ctx = context(config);
+    const ctx = getSchedulerContext();
     ctx.getFullSessionHistory = vi.fn(async () => ({ messages }));
-    setSchedulerContext(ctx);
     const store = new PerAgentScheduleStore([alpha], (candidate) => candidate.workspace);
     await store.saveRun({ ...recorded!, id: "second", startedAt: new Date(startedAt + 9).toISOString() });
     await scheduler.update("alpha", job.id, { payload: jobPayload({ message: "Edited", sessionId: "other" }) });
@@ -365,7 +363,7 @@ describe("SchedulerService run ledger", () => {
   });
 
   it("merges buffered thinking, calls, results and output only for the running pinned prompt", async () => {
-    const { config, alpha } = await setup();
+    const { alpha } = await setup();
     const job = await add(jobPayload({ message: "Digest", sessionId: "pinned" }), "alice");
     await scheduler.runNow("alpha", job.id);
     const [recorded] = await scheduler.listRuns("alpha", job.id);
@@ -378,9 +376,8 @@ describe("SchedulerService run ledger", () => {
     const output: FullHistoryMessage = { role: "assistant", content: [{ type: "text", text: "Output" }], timestamp: timestamp + 3 };
     const messages: FullHistoryMessage[] = [user];
     const snapshot = { messages, liveTurn: { prompt: "Digest", messages: [user, assistant, result, output] } };
-    const ctx = context(config);
+    const ctx = getSchedulerContext();
     ctx.getFullSessionHistory = vi.fn(async () => snapshot);
-    setSchedulerContext(ctx);
     const store = new PerAgentScheduleStore([alpha], (candidate) => candidate.workspace);
     const running = { ...recorded!, status: "running" as const, finishedAt: undefined };
     await store.saveRun(running);
@@ -620,6 +617,210 @@ function context(
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   };
 }
+
+describe("SchedulerService shutdown", () => {
+  let tmpDir: string;
+  const ok = { payloads: [{ text: "Done" }], meta: { durationMs: 1, sessionId: "session" } };
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  }
+
+  async function setup() {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "mage-scheduler-shutdown-"));
+    const alpha = agent("alpha", path.join(tmpDir, "alpha"));
+    const config: GatewayConfig = {
+      version: 3, agents: [alpha], enableCronMonitoring: true,
+      extensions: { scheduler: { enabled: false } }, sessions: { idleMinutes: 360 },
+    };
+    const runAgent = vi.fn<ExtensionContext["runAgent"]>().mockResolvedValue(ok);
+    const ctx = context(config, runAgent);
+    setSchedulerContext(ctx);
+    const scheduler = createScheduler();
+    await scheduler.start();
+    const add = (input: Partial<Parameters<SchedulerService["add"]>[1]> = {}) => scheduler.add("alpha", {
+      name: "Digest", schedule: { cron: "0 8 * * *", tz: "UTC" }, payload: jobPayload({ message: "Look." }), ...input,
+    });
+    return { scheduler, ctx, config, runAgent, add, alpha };
+  }
+
+  afterEach(async () => {
+    await stopTestSchedulers();
+    clearSchedulerContext();
+    vi.restoreAllMocks();
+    if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it("drains a detached output write and terminal ledger record after lastStatus is visible", async () => {
+    const { scheduler, ctx, add, alpha } = await setup();
+    const job = await add();
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const write = output.writeCronRunOutput;
+    vi.spyOn(output, "writeCronRunOutput").mockImplementation(async (input) => {
+      entered.resolve();
+      await release.promise;
+      expect(getSchedulerContext()).toBe(ctx);
+      return write(input);
+    });
+    try {
+      expect((await scheduler.runNowDetached("alpha", job.id)).status).toBe("accepted");
+      await entered.promise;
+      expect(await scheduler.list("alpha")).toMatchObject([{ state: { lastStatus: "ok" } }]);
+      const stopped = vi.fn();
+      const stopping = scheduler.stop();
+      expect(scheduler.stop()).toBe(stopping);
+      void stopping.then(stopped);
+      await turn();
+      expect(stopped).not.toHaveBeenCalled();
+      await expect(scheduler.listRuns("alpha", job.id)).rejects.toThrow("Scheduler is stopped");
+      release.resolve();
+      await stopping;
+      clearSchedulerContext();
+      const store = new PerAgentScheduleStore([alpha], (candidate) => candidate.workspace);
+      const [run] = await store.listRuns("alpha", job.id);
+      expect(run).toMatchObject({ status: "ok", outputPath: expect.any(String) });
+      expect(await fs.readFile(run!.outputPath!, "utf8")).toContain("Done");
+    } finally {
+      release.resolve();
+    }
+  });
+
+  it("logs a detached final save rejection during shutdown through its original logger", async () => {
+    const { scheduler, ctx, config, add } = await setup();
+    const job = await add();
+    const entered = deferred<void>();
+    const failure = deferred<void>();
+    const save = PerAgentScheduleStore.prototype.saveAgentJobs;
+    vi.spyOn(PerAgentScheduleStore.prototype, "saveAgentJobs")
+      .mockImplementationOnce(save)
+      .mockImplementationOnce(() => { entered.resolve(); return failure.promise; });
+    const replacement = context(config);
+    try {
+      expect((await scheduler.runNowDetached("alpha", job.id)).status).toBe("accepted");
+      await entered.promise;
+      const stopping = scheduler.stop();
+      setSchedulerContext(replacement);
+      failure.reject(new Error("final save failed"));
+      await stopping;
+      expect(ctx.logger.error).toHaveBeenCalledOnce();
+      expect(ctx.logger.error).toHaveBeenCalledWith("[scheduler] job failed", "final save failed", expect.objectContaining({ jobId: job.id }));
+      expect(replacement.logger.error).not.toHaveBeenCalled();
+    } finally {
+      failure.resolve();
+    }
+  });
+
+  it("aborts a hung legacy agent, but leaves a hung Durable run recoverable", async () => {
+    const { scheduler, ctx, runAgent, add, alpha } = await setup();
+    const legacy = deferred<AbortSignal>();
+    const durable = deferred<AbortSignal>();
+    runAgent.mockImplementation(({ signal }) => {
+      legacy.resolve(signal!);
+      return new Promise(() => {});
+    });
+    ctx.runJobTick = ({ signal, onAdmitted }) => {
+      onAdmitted?.("durable-key");
+      durable.resolve(signal);
+      return new Promise(() => {});
+    };
+    const pinned = await add({ payload: jobPayload({ message: "Legacy", sessionId: "pinned" }) });
+    const unpinned = await add();
+    await scheduler.runNowDetached("alpha", pinned.id);
+    await scheduler.runNowDetached("alpha", unpinned.id);
+    const [legacySignal, durableSignal] = await Promise.all([legacy.promise, durable.promise]);
+    await scheduler.stop();
+    clearSchedulerContext();
+    expect(legacySignal.aborted).toBe(true);
+    expect(durableSignal.aborted).toBe(false);
+    const store = new PerAgentScheduleStore([alpha], (candidate) => candidate.workspace);
+    for (const job of [pinned, unpinned]) {
+      expect(await store.listRuns("alpha", job.id)).toMatchObject([{ status: "running" }]);
+    }
+    expect(ctx.logger.error).not.toHaveBeenCalled();
+  }, 5_000);
+
+  it("stops observing a hung sink, never starts the next sink, and ignores a late rejection", async () => {
+    const { scheduler, ctx, add, alpha } = await setup();
+    const entered = deferred<AbortSignal>();
+    const delivery = deferred<void>();
+    const second = vi.fn(async () => {});
+    ctx.getDeliverySink = (id) => id === "hung" ? ({ signal }) => {
+      entered.resolve(signal!);
+      return delivery.promise;
+    } : second;
+    const job = await add({ deliver: [{ target: "hung", channel: "one" }, { target: "next", channel: "two" }] });
+    await scheduler.runNowDetached("alpha", job.id);
+    const signal = await entered.promise;
+    await scheduler.stop();
+    clearSchedulerContext();
+    expect(signal.aborted).toBe(true);
+    const store = new PerAgentScheduleStore([alpha], (candidate) => candidate.workspace);
+    const [run] = await store.listRuns("alpha", job.id);
+    expect(run).toMatchObject({ status: "ok" });
+    expect((job as { state?: { lastDelivery?: unknown } }).state?.lastDelivery).toEqual([
+      { target: "hung", ok: false, error: "Scheduler stopped before delivery was confirmed" },
+      { target: "next", ok: false, error: "Scheduler stopped before delivery was confirmed" },
+    ]);
+    await expect(fs.readFile(run!.outputPath!, "utf8")).resolves.toContain(
+      "## Delivery\n\n- hung: warning: Scheduler stopped before delivery was confirmed\n- next: warning: Scheduler stopped before delivery was confirmed"
+    );
+    delivery.reject(new Error("late delivery failure"));
+    await turn();
+    expect(second).not.toHaveBeenCalled();
+    expect(ctx.logger.warn).not.toHaveBeenCalled();
+  }, 5_000);
+
+  it("cancels a running check script without launching the agent or writing a result", async () => {
+    const { scheduler, runAgent, add, alpha } = await setup();
+    const entered = deferred<AbortSignal>();
+    const script = vi.spyOn(scriptRunner, "runScript").mockImplementation(({ signal }) => new Promise((resolve) => {
+      entered.resolve(signal!);
+      signal!.addEventListener("abort", () => resolve({ stdout: '{"wakeAgent":true}', stderr: "", finalStdoutLine: '{"wakeAgent":true}' }), { once: true });
+    }));
+    const job = await add({ payload: jobPayload({ message: "Look.", script: "check.sh" }) });
+    await scheduler.runNowDetached("alpha", job.id);
+    const signal = await entered.promise;
+    await scheduler.stop();
+    expect(signal.aborted).toBe(true);
+    expect(script).toHaveBeenCalledOnce();
+    expect(runAgent).not.toHaveBeenCalled();
+    await expect(scheduler.runNowDetached("alpha", job.id)).rejects.toThrow("Scheduler is stopped");
+    await expect(fs.stat(path.join(alpha.workspace, "cron/output", job.id))).rejects.toMatchObject({ code: "ENOENT" });
+  }, 5_000);
+
+  it("never admits a legacy fallback or processes a late callback after replacement", async () => {
+    const { scheduler, ctx, config, runAgent, add } = await setup();
+    const late = deferred<Awaited<ReturnType<NonNullable<ExtensionContext["runJobTick"]>>>>();
+    const entered = deferred<Parameters<NonNullable<ExtensionContext["runJobTick"]>>[0]>();
+    ctx.runJobTick = (input) => { entered.resolve(input); return late.promise; };
+    const job = await add({ model: { provider: "orchard", model: "small" } });
+    await scheduler.runNowDetached("alpha", job.id);
+    const { onAdmitted } = await entered.promise;
+    await scheduler.stop();
+    clearSchedulerContext();
+    const replacementAgent = vi.fn<ExtensionContext["runAgent"]>().mockResolvedValue(ok);
+    const replacement = context(config, replacementAgent);
+    setSchedulerContext(replacement);
+    const next = createScheduler();
+    await next.start();
+
+    onAdmitted?.("stale-key");
+    late.resolve({ status: "not_durable" });
+    await turn();
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(replacementAgent).not.toHaveBeenCalled();
+    expect(ctx.logger.warn).not.toHaveBeenCalled();
+    expect(replacement.logger.warn).not.toHaveBeenCalled();
+    expect(replacement.logger.error).not.toHaveBeenCalled();
+    expect(await next.listRuns("alpha", job.id)).toMatchObject([{ status: "interrupted" }]);
+    expect(await next.list("alpha")).not.toMatchObject([{ state: { lastStatus: expect.anything() } }]);
+  });
+});
 
 describe("SchedulerService credential refusals", () => {
   let tmpDir: string;
@@ -1672,9 +1873,9 @@ describe("SchedulerService persistence and lifecycle", () => {
     );
 
     const tick = internals.tick();
-    await scheduler.stop();
+    const stopping = scheduler.stop();
     finishTick();
-    await tick;
+    await Promise.all([tick, stopping]);
 
     expect(internals.timer).toBeNull();
   });

@@ -11,7 +11,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
-import { startDurableTestGateway } from "../test-utils/durable-gateway.js";
+import { startDurableTestGateway, loopGuard, waitForFileLoop } from "../test-utils/durable-gateway.js";
 
 const launchSandbox = vi.hoisted(() => vi.fn<typeof import("../durable/sandbox/transport.js").dockerEnvPipes>());
 const launchLegacyExec = vi.hoisted(() => vi.fn<typeof import("../durable/sandbox/transport.js").dockerExecEnvPipes>());
@@ -262,6 +262,7 @@ case " $* " in
 esac
 echo '{"type":"thread.started","thread_id":"orchard-session"}'
 for i in $(seq 1 200); do
+  ${loopGuard(gateway.home)}
   if [ -f "${release}" ]; then
     echo '{"type":"item.completed","item":{"type":"agent_message","text":"Seven seedlings."}}'
     echo 'diagnostic noise' >&2
@@ -422,6 +423,7 @@ it("runs sync starts concurrently and rejects a parallel start over the cap", as
     await fs.mkdir(bin);
     await fs.writeFile(path.join(bin, "codex"), `#!/bin/sh
 for i in $(seq 1 200); do
+  ${loopGuard(gateway.home)}
   if [ -f "${release}" ]; then
     echo '{"type":"item.completed","item":{"type":"agent_message","text":"Trees counted."}}'
     exit 0
@@ -1589,7 +1591,7 @@ async function callSubagent(gateway: Gateway, args: Record<string, string>, ...r
 
 /** A tool call of the subagent that stays open until the file exists. */
 const waitForFile = (file: string): ModelToolCall => ({
-  tool: "bash", args: { command: `while [ ! -f "${file}" ]; do sleep 0.05; done; printf checked` },
+  tool: "bash", args: { command: `${waitForFileLoop(file, path.dirname(file))}\nprintf checked` },
 });
 
 it("steers a running async Pi SDK subagent after its tool call, in the same run", async () => {
@@ -1701,7 +1703,7 @@ it("handles or refuses a steer that arrives as the run ends", async () => {
 it("refuses a steer on a CLI run and on a finished run and leaves the run alone", async () => {
   await withChild(() => "Three pears.", async (gateway) => {
     const release = path.join(gateway.home, "release");
-    await installCodex(gateway, `#!/bin/sh\nwhile [ ! -f "${release}" ]; do sleep 0.05; done\n`);
+    await installCodex(gateway, `#!/bin/sh\n${waitForFileLoop(release, gateway.home)}\n`);
     try {
       await callSubagent(gateway, { action: "start", profile: "Counter", label: "Inventory", prompt: "Count.", mode: "async" });
       const [{ id: cli }] = await runs(gateway);

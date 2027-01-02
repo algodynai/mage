@@ -52,7 +52,7 @@ describe.skipIf(process.platform === "win32")("runGrokUsage", () => {
 
   it("kills a CLI that ignores SIGTERM after the grace period", async () => {
     const pidFile = path.join(dir, "pid");
-    const binary = fakeGrok(`trap '' TERM\necho $$ > "${pidFile}"\nwhile :; do sleep 0.1; done`);
+    const binary = fakeGrok(`trap '' TERM\necho $$ > "${pidFile}"\nwhile [ -d "${dir}" ] && kill -0 "$PPID" 2>/dev/null; do sleep 0.1; done`);
     const controller = new AbortController();
     const run = runGrokUsage(binary, controller.signal);
     while (!fs.existsSync(pidFile) || !fs.readFileSync(pidFile, "utf8").trim()) await new Promise((r) => setTimeout(r, 20));

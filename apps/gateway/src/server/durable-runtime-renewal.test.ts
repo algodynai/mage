@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import type { AgentMemory, AgentRuntime, ExtensionContext, FeedWindow, JobTickInput } from "@mage/shared";
 import Database from "better-sqlite3";
@@ -137,6 +138,20 @@ it("gives the seed bracketed ids of earlier messages, the recent messages and th
 
 function bigTurn({ onHistoryEvent }: Parameters<AgentRuntime["run"]>[0]) {
   onHistoryEvent({ type: "meta", usage: { input: BIG, output: 1, totalTokens: BIG + 1 }, timestamp: Date.now() });
+}
+
+/** Changes every stored revision of the runtime document, as an older release would have written it. */
+async function rewriteRuntimeDoc(gateway: Gateway, age: (doc: { session?: { instructions?: string } }) => void) {
+  await gateway.restart(undefined, async () => {
+    const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")));
+    const { id } = db.prepare("select id from documents where kind = ?").get("yoplai.runtime") as { id: number };
+    db.prepare("delete from document_revisions where document_id = ? and kind = 'delta' and content like ?").run(id, '%"session"%');
+    const base = db.prepare("select seq, content from document_revisions where document_id = ? and kind = 'base'").get(id) as { seq: number; content: string };
+    const stored = JSON.parse(base.content) as { session?: { instructions?: string } };
+    age(stored);
+    db.prepare("update document_revisions set content = ? where document_id = ? and seq = ?").run(JSON.stringify(stored), id, base.seq);
+    db.close();
+  });
 }
 
 async function newThread(gateway: Gateway) {
@@ -512,16 +527,7 @@ it("adopts the handle of a conversation stored before session records existed, w
     await say(gateway, "Before the deploy");
     await vi.waitFor(async () => expect((await feed(gateway)).items.filter(({ role }) => role === "assistant")).toHaveLength(1));
     // Rewrite the stored runtime document as the previous release left it: a handle, no session record.
-    await gateway.restart(undefined, async () => {
-      const db = new Database(durableStorePath(path.join(gateway.home, "agents", "pilot")));
-      const { id } = db.prepare("select id from documents where kind = ?").get('yoplai.runtime') as { id: number };
-      db.prepare("delete from document_revisions where document_id = ? and kind = 'delta' and content like ?").run(id, '%"session"%');
-      const base = db.prepare("select seq, content from document_revisions where document_id = ? and kind = 'base'").get(id) as { seq: number; content: string };
-      const legacy = JSON.parse(base.content) as { session?: unknown };
-      delete legacy.session;
-      db.prepare("update document_revisions set content = ? where document_id = ? and seq = ?").run(JSON.stringify(legacy), id, base.seq);
-      db.close();
-    });
+    await rewriteRuntimeDoc(gateway, (doc) => { delete doc.session; });
     await say(gateway, "After the deploy");
     expect(seen).toHaveLength(2);
     expect(seen[1].native).toBe("handle-1");
@@ -821,3 +827,182 @@ it("shows the renewal limit and the session size of a CLI agent on the memory ga
     await gateway.close();
   }
 }, 30_000);
+
+// ALG-1326 seam (the issue's Testing Decisions): the same gateway test, on a runtime with fixed instructions.
+const FIXED = { queueWhileStreaming: false, interrupt: true, toolEvents: true, fullHistory: false, fixedInstructions: true };
+
+function promptRecorder() {
+  const seen: { message: string; native: unknown; prompt: string }[] = [];
+  const run: AgentRuntime["run"] = async ({ message, host }) => {
+    const prompt = (await host.systemPrompt()).text;
+    seen.push({ message, prompt, native: await host.sessionMeta.read("native") });
+    await host.sessionMeta.write("native", "handle-" + seen.length);
+    return { text: "Answer " + seen.length + "." };
+  };
+  return { seen, run };
+}
+
+async function instructions(gateway: Gateway, file: string, text: string) {
+  await fs.writeFile(path.join(gateway.home, "agents", "pilot", file), text);
+}
+
+async function seams(gateway: Gateway) {
+  return (await feed(gateway)).items.filter(({ role }) => role === "seam").length;
+}
+
+it("renews once when AGENTS.md changes, then resumes the new session", async () => {
+  const { seen, run } = promptRecorder();
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run, { capabilities: FIXED })] });
+  try {
+    await say(gateway, "The gate code is 4821");
+    await instructions(gateway, "AGENTS.md", "End every reply with BRAVO.");
+    await say(gateway, "What is the gate code");
+    await say(gateway, "Thanks");
+    expect(seen.map(({ native }) => native)).toEqual([undefined, undefined, "handle-2"]);
+    expect(seen[1].prompt).toContain("End every reply with BRAVO.");
+    expect(seen[1].message).toContain("The gate code is 4821");
+    expect(seen[1].message).toContain("Answer 1.");
+    expect(seen[2].message).toBe(SENDER + "Thanks");
+    expect(await seams(gateway)).toBe(1);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("resumes when only memory.md and the text of an extension change", async () => {
+  const { seen, run } = promptRecorder();
+  const fixture = runtimeFixture(run, { capabilities: FIXED });
+  let note = 0;
+  fixture.getSystemPromptContributions = () => "Field note " + (++note) + ".";
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo\nsystem_files: [Memory.md]", fixtureExtensions: [fixture] });
+  try {
+    for (const [index, text] of ["One", "Two", "Three"].entries()) {
+      await instructions(gateway, "Memory.md", "Crate count: " + index);
+      await say(gateway, text);
+    }
+    expect(seen.map(({ native }) => native)).toEqual([undefined, "handle-1", "handle-2"]);
+    expect(seen[2].prompt).toContain("Crate count: 2");
+    expect(seen[2].prompt).not.toBe(seen[1].prompt);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("resumes the second turn of a new workspace, although the first-run text is gone", async () => {
+  const { seen, run } = promptRecorder();
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run, { capabilities: FIXED })] });
+  try {
+    await say(gateway, "One");
+    await say(gateway, "Two");
+    expect(seen[0].prompt).toContain("your first launch");
+    expect(seen[1].prompt).not.toContain("your first launch");
+    expect(seen[1].native).toBe("handle-1");
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("keeps the session of a runtime without fixed instructions when AGENTS.md changes", async () => {
+  const { seen, run } = promptRecorder();
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run)] });
+  try {
+    await say(gateway, "One");
+    await instructions(gateway, "AGENTS.md", "End every reply with BRAVO.");
+    await say(gateway, "Two");
+    expect(seen[1].native).toBe("handle-1");
+    expect(await seams(gateway)).toBe(0);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it.each([
+  ["a session record without a hash", (doc: { session?: { instructions?: string } }) => { delete doc.session!.instructions; }],
+  ["a handle without a session record", (doc: { session?: object }) => { delete doc.session; }],
+])("renews a chat with %s once, then resumes", async (_name, age) => {
+  const { seen, run } = promptRecorder();
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run, { capabilities: FIXED })] });
+  try {
+    await say(gateway, "Before the deploy");
+    await vi.waitFor(async () => expect((await feed(gateway)).items.filter(({ role }) => role === "assistant")).toHaveLength(1));
+    await rewriteRuntimeDoc(gateway, age);
+    await say(gateway, "After the deploy");
+    await say(gateway, "Once more");
+    expect(seen.map(({ native }) => native)).toEqual([undefined, undefined, "handle-2"]);
+    expect(seen[1].message).toContain("Before the deploy");
+    expect(await seams(gateway)).toBe(1);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it("starts a new session with no notice when AGENTS.md changes after a failed first turn", async () => {
+  const { seen, run } = promptRecorder();
+  const failing: AgentRuntime["run"] = async (params) => {
+    const result = await run(params);
+    if (seen.length === 1) throw new Error("Fixture failure");
+    return result;
+  };
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(failing, { capabilities: FIXED })] });
+  try {
+    await say(gateway, "Count the jars");
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    await instructions(gateway, "AGENTS.md", "End every reply with BRAVO.");
+    await say(gateway, "Continue");
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[1].native).toBeUndefined();
+    expect(seen[1].message).toContain("Count the jars");
+    expect(await seams(gateway)).toBe(0);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("renews a room conversation after an AGENTS.md change, with a seed from the room and no seam", async () => {
+  const { seen, run } = promptRecorder();
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run, { capabilities: FIXED })] });
+  try {
+    const { room, post } = await openRoom(gateway);
+    await post(room + "/messages", { message: "@pilot Count the pear crates", clientSendId: "room-first" });
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    await answered(gateway, room, 1);
+    await instructions(gateway, "AGENTS.md", "End every reply with BRAVO.");
+    await post(room + "/messages", { message: "@pilot Count the plum crates", clientSendId: "room-second" });
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[1].native).toBeUndefined();
+    expect(seen[1].prompt).toContain("End every reply with BRAVO.");
+    expect(seen[1].message).toContain("[r_1]");
+    expect(seen[1].message).toContain("Count the pear crates");
+    await answered(gateway, room, 2);
+    expect((await roomItems(gateway, room)).filter(({ role }) => role === "seam")).toHaveLength(0);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+it.each([["an answered turn", false], ["a failed turn", true]])("renews a handle adopted after %s, once its runtime declares fixed instructions", async (_name, fails) => {
+  const recorded = promptRecorder();
+  const { seen } = recorded;
+  const run: AgentRuntime["run"] = async (params) => {
+    const result = await recorded.run(params);
+    if (fails && seen.length === 1) throw new Error("Fixture failure");
+    return result;
+  };
+  const capabilities = { ...FIXED, fixedInstructions: false };
+  const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run, { capabilities })] });
+  try {
+    await say(gateway, "Before the deploy");
+    await vi.waitFor(async () => {
+      expect(seen).toHaveLength(1);
+      expect((await feed(gateway)).live).toBeFalsy();
+    });
+    await rewriteRuntimeDoc(gateway, (doc) => { delete doc.session; });
+    await say(gateway, "After the deploy");
+    // The extension is updated.
+    capabilities.fixedInstructions = true;
+    await say(gateway, "After the update");
+    expect(seen.map(({ native }) => native)).toEqual([undefined, "handle-1", undefined]);
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);

@@ -22,6 +22,8 @@ export type SdkCapabilities = {
    * If images are present and unsupported, steer must return "rejected" so the input remains queued.
    */
   steering?: boolean;
+  /** A resumed native session keeps the instructions it started with. A change to them needs a new session. */
+  fixedInstructions?: boolean;
   interrupt: boolean;
   toolEvents: boolean;
   fullHistory: boolean;

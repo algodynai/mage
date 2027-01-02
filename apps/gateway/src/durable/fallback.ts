@@ -23,6 +23,8 @@ type ModelSelection = ModelRef & {
   mode?: NonNullable<AgentConfig["auth"]>["mode"];
   /** In a thread of an extension with its own Lead setting: the setting of this turn. */
   lead?: LeadModel;
+  /** For a CLI turn: a hash of the fixed part of the prompt that this turn was configured with. */
+  instructions?: string;
 };
 // Durable stores persist these identifiers across upgrades.
 const FallbackDoc = defineDoc<{ model?: ModelRef; primary?: ModelSelection; attempts: Record<string, Attempt>; cancelled?: boolean }>({

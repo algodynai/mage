@@ -5389,6 +5389,114 @@ it("says that a page was answered in the chat when the gateway has the answer, a
   expect(status(page).textContent).toBe("Already answered in the chat");
 });
 
+const orchard = { id: "orchard", name: "Orchard" };
+const roomPage = { ...decide, href: "/rooms/orchard", place: { kind: "room", room: orchard } };
+const roomThreadPage = { ...decide, href: "/rooms/orchard?thread=th_1",
+  place: { kind: "room-thread", room: orchard, thread: { id: "th_1", title: "Crate sizes" } } };
+const roomSent = { clientSendId: anyId, message: "Empty the Trash.",
+  answer: { to: { message: "r_9" }, values: { $trash: true } } };
+const roomExchange = () => decideExchange(trashPage(), "r_9");
+
+it.each([
+  ["a room", roomPage, "/api/rooms/orchard/messages"],
+  ["a room thread", roomThreadPage, "/api/rooms/orchard/threads/th_1/messages"],
+])("sends a press on the page of %s to it, as its answer", async (_name, item, url) => {
+  atMonday();
+  items = [item];
+  exchanges = { q_page: roomExchange() };
+  closing();
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  await gone(page, /Can I empty the Trash/);
+  expect(changes()).toEqual([
+    { method: "POST", url, body: roomSent },
+    { method: "PUT", url: "/api/me/open-loops/handled", body: { id: "q_page", at: item.at, handled: true } },
+  ]);
+  await waitFor(() => expect(status(page).textContent).toBe("Sent to Orla"));
+});
+
+it("says that a room page was answered in the room, and the item leaves", async () => {
+  atMonday();
+  items = [roomPage];
+  exchanges = { q_page: roomExchange() };
+  closing([], (url) => url.endsWith("/messages") ? Response.json({
+    error: "This block already has an answer", answered: { by: { id: "u2", name: "Rosa" }, at: monday, values: {} },
+  }, { status: 409 }) : undefined);
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  await waitFor(() => expect(status(page).textContent).toBe("Already answered in the room"));
+  await gone(page, /Can I empty the Trash/);
+  expect(changes().map(({ url }) => url)).toEqual(["/api/rooms/orchard/messages", "/api/me/open-loops/handled"]);
+  expect(status(page).textContent).toBe("Already answered in the room");
+});
+
+it("keeps a room item with its choices and the reason below the button when the agent is away", async () => {
+  atMonday();
+  items = [roomPage];
+  exchanges = { q_page: roomExchange() };
+  closing([], (url) => url.endsWith("/messages")
+    ? Response.json({ error: "Orla is not available in this room now." }, { status: 409 }) : undefined);
+  const page = start();
+  fireEvent.click(await openDecide(page));
+  fireEvent.click(await pressable(page, "Keep all"));
+  const failure = await page.findByText("Orla is not available in this room now.", { selector: ".drawn-block [role=alert]" });
+  expect(failure.previousElementSibling!.textContent).toBe("Keep all");
+  expect(decideRow(page).getAttribute("aria-expanded")).toBe("true");
+  expect((await control(page)).checked).toBe(false);
+  expect(changes().map(({ url }) => url)).toEqual(["/api/rooms/orchard/messages"]);
+});
+
+it("shows who answered the page of a room reply, with its controls off", async () => {
+  atMonday();
+  items = [{ ...roomPage, id: "i-page", type: "reply", status: "new", page: undefined }];
+  exchanges = { "i-page": { ...roomExchange(), reply: { ...roomExchange().reply,
+    answered: { by: { id: "u2", name: "Rosa" }, at: monday, values: { $trash: false } } } } };
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Can I empty the Trash\?/ }));
+  await page.findByText("Answered by Rosa", {}, { timeout: 5_000 });
+  expect(posts()).toEqual([]);
+});
+
+it("draws a posted page in a room, and sends its press there as one message with no block source", async () => {
+  atMonday();
+  items = [{ ...roomPage, key: "cleanup" }];
+  exchanges = { q_page: { reply: { text: trashPage(), at: monday - min }, place: { kind: "room", room: "orchard" } } };
+  closing();
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  await gone(page, /Can I empty the Trash/);
+  expect(changes().map(({ url }) => url)).toEqual(["/api/rooms/orchard/messages", "/api/me/open-loops/handled"]);
+  const sent = changes()[0]!.body as { message: string; answer?: unknown };
+  expect(sent.answer).toBeUndefined();
+  expect(sent.message).toMatch(/^@orla Empty the Trash\./);
+  expectPlainQuote(sent.message);
+});
+
+it("draws no room page in a private row of a posted item that moved to a room", async () => {
+  atMonday();
+  items = [postedPage];
+  exchanges = { q_page: { ...postedExchange(), place: { kind: "room", room: "orchard" } } };
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Can I empty the Trash\?/ }));
+  await page.findByText(/Couldn’t load this exchange/);
+  expect(page.queryByRole("checkbox")).toBeNull();
+});
+
+it("names the agent and the room in the head of a room page, without the word between them", async () => {
+  atMonday();
+  items = [roomPage];
+  exchanges = { q_page: roomExchange() };
+  closing();
+  const page = start();
+  await openDecide(page);
+  expect(decideRow(page).querySelector(".open-loops-place")!.textContent).toBe("OrlaOrchard");
+});
+
 it("reopens a closed thread to take the answer of a page", async () => {
   atMonday();
   items = [decide];
@@ -5690,6 +5798,26 @@ it.each([
   ]);
 });
 
+const farOrchard = { kind: "room", room: { id: "orchard@homelab", name: "Orchard" } };
+it.each([
+  ["a page of a room reply", {}, roomExchange, { message: "Empty the Trash.",
+    answer: { to: { message: "r_9" }, values: { $trash: true } } }],
+  ["a posted room page", { key: "cleanup" },
+    () => ({ reply: { text: trashPage(), at: monday - min }, place: { kind: "room", room: "orchard" } }),
+    { message: expect.stringMatching(/^@grug Empty the Trash\./) }],
+])("takes the answer of %s of a linked gateway in its room", async (_name, extra, exchanged, body) => {
+  atMonday();
+  items = [];
+  linked([fromLab({ ...roomPage, ...extra, id: "q_page@homelab", agent: grug, href: "/rooms/homelab/orchard", place: farOrchard })]);
+  exchanges = { "homelab/q_page": exchanged() };
+  const page = start();
+  await openDecide(page);
+  fireEvent.click(await pressable(page, "Delete both"));
+  const messages = () => outgoing.filter(({ url }) => url.endsWith("/messages"));
+  await waitFor(() => expect(messages()).toHaveLength(1));
+  expect(messages()[0]).toMatchObject({ url: `${lab}/api/rooms/orchard/messages`, body });
+});
+
 it("says where a typed reply to an item with a page went", async () => {
   atMonday();
   items = [decide];
@@ -5709,8 +5837,8 @@ const staleRoom = { ...postedPage, page: undefined, href: "/rooms/orchard",
 it("draws no page in a row that the list still places in a room, so no private page goes there", async () => {
   atMonday();
   items = [staleRoom];
-  // The agent posted again in private: the gateway sends source only where a page is allowed.
-  exchanges = { q_page: postedExchange() };
+  // The agent posted again in private: the exchange gives the new place.
+  exchanges = { q_page: { ...postedExchange(), place: { kind: "none" } } };
   closing();
   const page = start();
   fireEvent.click(await page.findByRole("button", { name: /^Can I empty the Trash\?/ }));
@@ -5720,6 +5848,22 @@ it("draws no page in a row that the list still places in a room, so no private p
   items = [postedPage];
   listRead();
   expect((await control(page)).checked).toBe(true);
+  expect(changes()).toEqual([]);
+});
+
+it("sends no typed reply from a room row of a posted item that moved to a private chat", async () => {
+  atMonday();
+  items = [staleRoom];
+  exchanges = { q_page: { ...postedExchange(), place: { kind: "none" } } };
+  closing();
+  const page = start();
+  fireEvent.click(await page.findByRole("button", { name: /^Can I empty the Trash\?/ }));
+  await page.findByText(/Couldn’t load this exchange/);
+  type(box(), "Yes, do it.");
+  fireEvent.click(page.getByRole("button", { name: "Send" }));
+  await page.findByText("This question moved. Send again when the list shows its new place.", { selector: "[role=alert]" });
+  expect(changes()).toEqual([]);
+  expect(box().value).toBe("Yes, do it.");
 });
 
 it("asks once more before a text that was typed in private goes to a room", async () => {

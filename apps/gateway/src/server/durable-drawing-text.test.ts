@@ -120,7 +120,7 @@ async function askInRoom(gateway: Awaited<ReturnType<typeof start>>, place: "roo
   expect((await gateway.request("local", path + "/messages", post({ clientSendId: "room-ask", message: "@pilot Count the pears." }))).ok).toBe(true);
 }
 
-it("tells Main of a CLI runtime, and not a room", async () => {
+it("tells Main and a room of a CLI runtime", async () => {
   const cli = cliRuntime();
   const gateway = await start({ extraYaml: "sdk: echo\ntoolDeferral: { enabled: false }", fixtureExtensions: [cli.extension] });
   try {
@@ -129,8 +129,7 @@ it("tells Main of a CLI runtime, and not a room", async () => {
     await askInRoom(gateway);
     await vi.waitFor(() => expect(cli.prompts).toHaveLength(2), { timeout: 20_000 });
     expect(cli.prompts[0]).toContain(drawingText);
-    expect(cli.prompts[1]).toContain("You are ");
-    expect(cli.prompts[1]).not.toContain(drawingText);
+    expect(cli.prompts[1]).toContain(drawingText);
   } finally {
     await gateway.close();
   }
@@ -197,6 +196,18 @@ it.each<[string, (gateway: Awaited<ReturnType<typeof start>>) => Promise<unknown
     const { createdAt } = await binding.json() as { createdAt: number };
     await gateway.ctx().submitChannelInput!(channelInput(undefined, { message: { id: "orchard-1", timestamp: createdAt + 1000 } }, "pear-topic"));
   }],
+])("tells %s", async (_name, input) => {
+  const gateway = await start();
+  try {
+    const prompt = await gateway.promptOf(() => input(gateway));
+    expect(prompt).toContain(drawingText);
+    expect(prompt).toContain("In a room, any member can answer. The first answer counts, and the answer mentions you.");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it.each<[string, (gateway: Awaited<ReturnType<typeof start>>) => Promise<unknown>]>([
   ["a shared channel", (gateway) => gateway.ctx().submitChannelInput!(channelInput("channel"))],
   ["a group DM", (gateway) => gateway.ctx().submitChannelInput!(channelInput("group"))],
   ["an unpaired DM", (gateway) => gateway.ctx().submitChannelInput!(channelInput("dm", { route: {

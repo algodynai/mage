@@ -386,7 +386,12 @@ export class DurableWeb {
 
   private onRoomEvent(event: RoomEvent) {
     if (!this.closing && (event.type === "appended" || event.type === "threadAppended")) {
-      this.questions.roomReply(event.roomId, event.row, event.type === "threadAppended" ? event.threadId : undefined);
+      const threadId = event.type === "threadAppended" ? event.threadId : undefined;
+      this.questions.roomReply(event.roomId, event.row, threadId);
+      if (event.answers) {
+        void this.questions.roomAnswered(event.roomId, threadId, event.answers)
+          .catch((error: unknown) => logError("Could not handle the questions of an answered room page", error));
+      }
     }
     if (!this.closing && event.type === "roomDeleted") {
       void this.questions.dropRoom(event.roomId).catch((error: unknown) => logError("Could not remove room questions", error));

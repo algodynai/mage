@@ -31,6 +31,8 @@ type Judgement = {
   reply: QuestionReply;
   /** A question for this person is not stored; answers still count. */
   answersOnly?: boolean;
+  /** The page of the reply has an answer already. */
+  answered?(): boolean;
 };
 
 export const questionCheckOn = () => !!loadConfig().maintenance;
@@ -132,7 +134,7 @@ export class Questions {
   }
 
   /** True when the check gave this person a question. */
-  private async judge({ userId, where, before, reply, answersOnly }: Judgement): Promise<boolean> {
+  private async judge({ userId, where, before, reply, answersOnly, answered }: Judgement): Promise<boolean> {
     const user = account(userId);
     const open = await openQuestionsFor(this.dataDir, user, where, reply);
     // A queued check must not fall back to the agent's model.
@@ -150,7 +152,7 @@ export class Questions {
       removal.userId === userId && removal.at >= reply.exchange.reply!.at && removal.matches(where));
     if (!result || this.closed || removed) return false;
     if (answersOnly) delete result.question;
-    for (const agentId of await applyQuestionCheck(this.dataDir, user, where, result, reply)) this.changed(agentId, userId);
+    for (const agentId of await applyQuestionCheck(this.dataDir, user, where, result, reply, answered)) this.changed(agentId, userId);
     return !!result.question;
   }
 
@@ -181,7 +183,7 @@ export class Questions {
     const firstId = message.replyTo?.[0] ?? answeredId;
     const since = (firstId ? rooms.message(roomId, firstId, threadId)?.timestamp : undefined) ?? request?.timestamp;
     const judge = (userId: string, answersOnly?: boolean) => this.judge({
-      userId, where, before, answersOnly,
+      userId, where, before, answersOnly, answered: () => !!rooms.message(roomId, rowId, threadId)?.answered,
       reply: {
         agentId, agentName, replyKey: JSON.stringify([...where, rowId]), since,
         exchange: {
@@ -190,7 +192,7 @@ export class Questions {
             self: !request.agentId && request.authorId === userId,
             text: request.text, at: request.timestamp,
           } }),
-          reply: { text: message.text, at: message.timestamp }, mark: message.seq,
+          reply: { text: message.text, at: message.timestamp, message: message.id }, mark: message.seq,
         } satisfies OpenLoopExchange,
       },
     });
@@ -261,6 +263,14 @@ export class Questions {
   /** Handles the matching questions of a person, or clears that. */
   async setHandled(userId: string, matches: (question: Question) => boolean, handled: boolean) {
     for (const agentId of await setHandledQuestions(this.dataDir, account(userId), matches, handled)) this.changed(agentId, userId);
+  }
+
+  /** A member answered the page of a room message: its question is done for each person who has it. */
+  async roomAnswered(roomId: string, threadId: string | undefined, messageId: string) {
+    const replyKey = JSON.stringify(["r", roomId, threadId ?? null, messageId]);
+    for (const userId of await questionUsers(this.dataDir)) {
+      await this.setHandled(userId, (question) => question.replyKey === replyKey, true);
+    }
   }
 
   async dropRoom(roomId: string) {

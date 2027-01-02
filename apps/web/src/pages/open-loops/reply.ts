@@ -7,11 +7,28 @@ import { postRoomMessage } from "../../api/rooms";
 import { rawAgentId } from "../../api/gateway";
 import type { PendingFile } from "../../lib/chat-runtime";
 import { withBase } from "../../lib/path";
+import { renderMarkdownBlocks } from "../../lib/markdown";
 import { uploadRoomAttachments } from "../../lib/room-upload";
 import { at, roomOf } from "./linked";
 
 /** An agent that a message of this page can go to. `gateway` is set on the agent of a linked gateway. */
 export type Recipient = OpenLoop["agent"] & { gateway?: string };
+
+/** The exchange is of another place than the row. */
+const elsewhere = ({ place: row, gateway }: OpenLoop, place: NonNullable<OpenLoopExchange["place"]>) => {
+  const raw = (id: string | undefined) => id && rawAgentId(id, gateway);
+  // A private thread has the same ID on both sides. A room and its thread can carry the name of their link.
+  return place.kind !== row.kind || place.room !== raw(row.room?.id) || place.thread !== row.thread?.id;
+};
+
+/**
+ * A posted item can move between a room and a private chat after the last list read: the page of the new place must
+ * not show in the row of the old one. An older linked gateway sends no place, and only plain text for a room, so a
+ * drawn block of a posted item in a room row is then of another place.
+ */
+export const stale = (item: OpenLoop, { reply, place }: OpenLoopExchange) => place ? elsewhere(item, place)
+  : item.key !== undefined && !!item.place.room && !!reply?.text.includes("openui-lang")
+    && renderMarkdownBlocks(reply.text, { visualFences: true }).some((block) => block.visual);
 
 /** The gateway takes these as a stop, and no message of this page is one. */
 export function refuseStop(text: string) {
@@ -43,6 +60,13 @@ export async function attempt(
   }
 }
 
+/** The exchange for a quote. One of another place never goes out: it can be private, and the row a room. */
+async function readExchange(item: OpenLoop) {
+  const exchange = await fetchOpenLoopExchange(item);
+  if (stale(item, exchange)) throw new Error("This question moved. Send again when the list shows its new place.");
+  return exchange;
+}
+
 /** The text of a message that has files and no text. */
 const filesOnly = "Attached file(s).";
 
@@ -70,7 +94,7 @@ async function replyTo(
   const { room, thread } = place;
   const body = text || filesOnly;
   const full = item.key === undefined && place.kind !== "memory"
-    ? body : await quoteMessage(item, shown ?? await fetchOpenLoopExchange(item), body);
+    ? body : await quoteMessage(item, shown ?? await readExchange(item), body);
   if (room) {
     // In a room, an agent runs only on a mention. Only a mention in my own text counts.
     // The gateway of the room knows its agents without the suffix of the link.
@@ -94,20 +118,28 @@ async function replyTo(
   }
 }
 
+/** A 409 with the saved answer: another send answered this page first. */
+const had = (error: { status?: number; answered?: unknown }) => {
+  if (error.status === 409 && error.answered) return true;
+  throw error;
+};
+
 /**
- * Sends a press on the page of a reply as the chat does: the sentence with the values, without a quote. True when
- * the page has an answer already, so this one sent no message.
+ * Sends a press on the page of a reply as the chat or the room does: the sentence with the values, without a quote.
+ * True when the page has an answer already, so this one sent no message. The gateway of a room adds the mention.
  */
 export const sendPageAnswer = (
-  { agent, place, gateway }: OpenLoop, sentence: string, clientSendId: string, message: string, values: AnswerValues,
-) => at(gateway, async () => {
+  item: OpenLoop, sentence: string, clientSendId: string, message: string, values: AnswerValues,
+) => at(item.gateway, async () => {
+  const { agent, place } = item;
+  const answer = { to: { message }, values };
+  // A closed room thread opens again by the message.
+  if (place.room) {
+    return postRoomMessage({ ...roomOf(item), threadId: place.thread?.id }, clientSendId, sentence, undefined, answer)
+      .then(() => false, had);
+  }
   const session = place.thread ? "thread:" + place.thread.id : "durable-main";
-  const send = () => sendAnswer(agent.id, session, sentence, clientSendId, { to: { message }, values }).then(
-    () => false,
-    (error: { status?: number; answered?: unknown }) => {
-      if (error.status === 409 && error.answered) return true;
-      throw error;
-    });
+  const send = () => sendAnswer(agent.id, session, sentence, clientSendId, answer).then(() => false, had);
   return send().catch(async (error: { status?: number }) => {
     // A question stays listed after its thread closed.
     if (error.status !== 409 || !place.thread) throw error;
@@ -171,7 +203,7 @@ export async function sendRedirect(
   files: PendingFile[] = [],
 ): Promise<void> {
   refuseStop(text);
-  const exchange = shown ?? await at(item.gateway, () => fetchOpenLoopExchange(item));
+  const exchange = shown ?? await at(item.gateway, () => readExchange(item));
   const message = await quoteMessage(item, exchange, text || filesOnly, true);
   await at(to.gateway, async () =>
     startThreadWithMessage(to.id, message, clientSendId, await upload(files, to.id)));

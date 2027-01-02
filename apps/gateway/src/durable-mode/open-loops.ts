@@ -1,4 +1,4 @@
-import type { AgentConfig } from "@mage/shared";
+import type { AgentConfig, Answered } from "@mage/shared";
 import { shorten } from "../durable/memory.js";
 import { getAgent } from "../config/index.js";
 import { oneLine } from "../history/condense.js";
@@ -56,9 +56,11 @@ export type ClosedLoop = Pick<OpenLoop, "id" | "agent" | "place" | "text" | "hre
 
 export type OpenLoopExchange = {
   request?: { author: string; self: boolean; text: string; at: number };
-  /** `message`: the ID of the reply in the chat feed, only for a reply of a private chat. */
-  reply?: { text: string; at: number; message?: string };
+  /** `message`: the ID of the reply in the chat or room feed. A posted item has none. */
+  reply?: { text: string; at: number; message?: string; answered?: Answered };
   mark?: number;
+  /** Only of a posted item, which can move: where it is now. The client draws its page only in a row of this place. */
+  place?: { kind: OpenLoop["place"]["kind"]; room?: string; thread?: string };
 };
 
 export type OpenLoopsInput = {
@@ -185,14 +187,16 @@ function textHasPage(text: string): boolean {
   return page;
 }
 
-/** The places that can draw a page: not a room, a hidden thread of a project or a memory loop. */
-const drawsPages = ({ kind, thread }: OpenLoop["place"]) => kind === "main" || kind === "none" || (kind === "thread" && !thread!.hidden);
+/** The places that can draw a page: not a hidden thread of a project or a memory loop. */
+const drawsPages = ({ kind, thread }: OpenLoop["place"]) => kind !== "memory" && !(kind === "thread" && thread!.hidden);
+
+const plain = <T extends { text: string }>(part: T): T => ({ ...part, text: plainText(part.text) });
 
 /** The exchange of a place that cannot draw a page: no block in it. */
 const asPlainText = ({ request, reply, ...rest }: OpenLoopExchange): OpenLoopExchange => ({
   ...rest,
-  ...(request && { request: { ...request, text: plainText(request.text) } }),
-  ...(reply && { reply: { ...reply, text: plainText(reply.text) } }),
+  ...(request && { request: plain(request) }),
+  ...(reply && { reply: plain(reply) }),
 });
 
 /** Whether a client can show the page of a question and send an answer to it. */
@@ -241,6 +245,7 @@ async function questionLoops(input: OpenLoopsInput, questions: Question[]): Prom
     if (threadId !== null && !thread) continue;
     found.push({
       ...item(question),
+      ...pageMark(question),
       agent: roomAgent(rooms!, room.id, question.agentId, question.agentName),
       place: {
         kind: thread ? "room-thread" : "room",
@@ -534,14 +539,16 @@ async function roomExchange(
   const request: RoomMessage | undefined = !reply ? (asked ? last : undefined)
     : (answered ? rooms.message(room.id, answered, threadId) : undefined) ??
       rooms.newestMessage(room.id, threadId, "person", reply.seq);
-  return asPlainText({
-    ...(request && { request: {
+  return {
+    ...(request && { request: plain({
       author: request.authorName,
       self: !request.agentId && request.authorId === user,
       text: request.text, at: request.timestamp,
-    } }),
-    ...(reply && { reply: { text: reply.text, at: reply.timestamp }, mark: reply.seq }),
-  });
+    }) }),
+    ...(reply && { reply: {
+      text: reply.text, at: reply.timestamp, message: reply.id, ...(reply.answered && { answered: reply.answered }),
+    }, mark: reply.seq }),
+  };
 }
 
 /** The last exchange of a reply or thread item, or the stored one of a question. Undefined for an unknown ID and for a forbidden one. */
@@ -553,9 +560,14 @@ export async function openLoopExchange(
     const [loop] = question ? await questionLoops(input, [question]) : [];
     if (!loop) return;
     const suggested = question!.suggestedAnswer && "**Suggested answer:** " + question!.suggestedAnswer;
-    const found = question!.key === undefined ? question!.exchange
-      : { reply: { text: [question!.context, suggested].filter(Boolean).join("\n\n"), at: question!.at } };
-    return found && (drawsPages(loop.place) ? found : asPlainText(found));
+    const { kind, room, thread } = loop.place;
+    const found: OpenLoopExchange | undefined = question!.key === undefined ? question!.exchange : {
+      reply: { text: [question!.context, suggested].filter(Boolean).join("\n\n"), at: question!.at },
+      place: { kind, ...(room && { room: room.id }), ...(thread && { thread: thread.id }) },
+    };
+    if (!found || !drawsPages(loop.place)) return found && asPlainText(found);
+    // A request of a room can be a message of another agent, and the page draws no request.
+    return loop.place.room && found.request ? { ...found, request: plain(found.request) } : found;
   }
   const memory = memoryId(id);
   if (memory) {

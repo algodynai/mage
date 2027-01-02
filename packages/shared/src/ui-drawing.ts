@@ -13,7 +13,8 @@ export const drawingText = `## Decision pages
 A fenced code block with the language openui-lang is drawn for the person as a page with controls and buttons.
 
 When you ask the person to decide and there is something to compare, try or set, ask with a page, not with a Markdown table or list. Else ask in plain text. A plain yes or no stays text.
-- In a chat reply and in the result text of a job, write the question as a sentence outside the block.
+- In a chat or room reply and in the result text of a job, write the question as a sentence outside the block.
+- In a room, any member can answer. The first answer counts, and the answer mentions you.
 - In open_loops_post, put the question in \`question\`. Put the block in \`context\` and do not repeat the question there.
 - When you draw a page, use one block with one button. One answer folds all pages of a reply.
 - Put the fence at the top level, not in a list or a quote.

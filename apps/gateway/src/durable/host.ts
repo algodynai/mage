@@ -23,6 +23,7 @@ import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   type ChatAnswer,
 } from "@mage/shared";
 import { drawingText } from "@mage/shared/ui-drawing";
+import { plainText } from "@mage/shared/plain-text";
 import { CONFIG_DIR, getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { isSafeModelAccessError } from "../desktop/model-auth.js";
@@ -1811,7 +1812,8 @@ export class DurableHost {
     const parent = scope ? await this.harness.conversation(scope.parentId, context) : await this.openMain(child.owner!);
     if (!parent) throw new Error("Could not open Durable background parent.");
     const label = status === "done" ? "completed" : status === "aborted" ? "stopped" : "failed";
-    const excerpt = answer ? oneLine(answer).slice(0, CHILD_DIGEST_CHARS) : "";
+    // Before the cut: a cut block keeps its source.
+    const excerpt = answer ? oneLine(plainText(answer)).slice(0, CHILD_DIGEST_CHARS) : "";
     const text = oneLine(child.name) + " " + label + (excerpt ? ": " + excerpt : ".");
     const writeIfIdle = () => parent.commit(async (tx) => {
       if (await tx.submissionByRequest(parent.id, key)) return true;
@@ -2775,10 +2777,11 @@ export class DurableHost {
   private drawingTextFor(id: ConversationId, agent: AgentConfig, config: GatewayConfig) {
     const openLoopsJob = this.childKinds.get(id) === "job" &&
       this.runtime.isEnabled("openLoops", config) && agent.extensions?.openLoops?.enabled !== false;
-    // Main and private threads. A room thread that a channel opens is in the thread list too.
-    const personal = this.rooms?.mayRun(id) === undefined &&
-      (this.mainIds.has(id) || (this.threadIds.has(id) && !this.sharedScopes.has(id)));
-    return personal || openLoopsJob ? drawingText : undefined;
+    // A room, a room thread and a channel thread of a room.
+    const inRoom = this.rooms?.mayRun(id) !== undefined;
+    // Main and private threads.
+    const personal = this.mainIds.has(id) || (this.threadIds.has(id) && !this.sharedScopes.has(id));
+    return inRoom || personal || openLoopsJob ? drawingText : undefined;
   }
 
   private async configureFor(id: ConversationId, storedRoomInstructions?: string | null) {

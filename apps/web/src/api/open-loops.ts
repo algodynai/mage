@@ -1,3 +1,4 @@
+import type { Answered } from "@mage/shared/types";
 import { apiFetch } from "./core";
 import { gatewayApiPath, rawAgentId, type GatewayName } from "./gateway";
 
@@ -41,9 +42,11 @@ export type ClosedLoop = Pick<OpenLoop, "agent" | "place" | "text" | "href" | "s
 
 export type OpenLoopExchange = {
   request?: { author: string; self: boolean; text: string; at: number };
-  /** `message` is the reply in the chat feed, whose page takes an answer. A posted item has none. */
-  reply?: { text: string; at: number; message?: string };
+  /** `message` is the reply in the chat or room feed, whose page takes an answer. A posted item has none. */
+  reply?: { text: string; at: number; message?: string; answered?: Answered };
   mark?: number;
+  /** Only of a posted item, with its raw IDs. An older linked gateway sends none. */
+  place?: { kind: OpenLoop["place"]["kind"]; room?: string; thread?: string };
 };
 
 const path = (gateway: GatewayName, suffix: string) => gatewayApiPath(gateway, "/api/me/open-loops" + suffix);

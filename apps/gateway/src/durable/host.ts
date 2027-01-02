@@ -274,6 +274,9 @@ export type LoopMemory = { key: string; roomId?: string; teamParent?: string; na
 /** The size of the text that opens a new CLI session, in characters. */
 const SEED_MAX_CHARS = 150_000;
 
+/** A turn failure that the feed already shows as a failure note. */
+class NotedFailure extends Error {}
+
 export class DurableHost {
   readonly deliveries: DeliveryQueue;
   private readonly feed: DurableFeed;
@@ -3227,7 +3230,7 @@ export class DurableHost {
         return response;
       } catch (error) {
         acceptingPartials = false;
-        onEvent?.({ type: "error", message: error instanceof Error ? error.message : String(error) });
+        onEvent?.({ type: "error", ...(error instanceof NotedFailure && { code: "run_failed" }), message: error instanceof Error ? error.message : String(error) });
         throw error;
       } finally {
         await watch?.stop();
@@ -3378,7 +3381,7 @@ export class DurableHost {
       if (result.reason === "aborted") {
         return { response: { payloads: [], meta: { durationMs: 0, sessionId: this.sessionRef(conversation.id), aborted: true } } };
       }
-      throw new Error(await this.recordFailure(conversation, submission.id, result));
+      throw new NotedFailure(await this.recordFailure(conversation, submission.id, result));
     }
     if (result.status !== "done" || result.type === "write" || original.entry === undefined) {
       throw new Error(`${platformName(loadConfig().branding)} could not complete the turn.`);
@@ -3388,7 +3391,7 @@ export class DurableHost {
     await this.writeChildDigest(conversation.id, "done", submission.id, answer?.text ?? WITHHELD_REPLY);
     if (!answer) {
       await this.recordWithheld(conversation, submission.id, result.answer);
-      throw new Error(WITHHELD_REPLY);
+      throw new NotedFailure(WITHHELD_REPLY);
     }
     const { text } = answer;
     return {

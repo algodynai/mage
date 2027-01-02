@@ -1216,8 +1216,11 @@ response headers within 30 seconds returns `504 remote_timeout` with
 `Retry-After: 5`. Connection failures return `502 gateway_offline`.
 The socket receives ordered public `text` across tool
 rounds, then `done` or `error`. Main send refusals carry `code: "send_rejected"`
-and a readable `userMessage`. If a provider retry replaces text the socket
-already sent, the send ends with `error` and history shows the stored reply.
+and a readable `userMessage`. An `error` with `code: "run_failed"` means that
+the feed has a failure notice for this run, also for a reply withheld by review,
+so a client does not show the error a second time. If a provider retry replaces
+text the socket already sent, the send ends with `error` and history shows the
+stored reply.
 A Main WebSocket subscription receives the owner's `active_turn` snapshots
 and `history_updated` events for Main and their threads. Main events carry
 `sessionId: "durable-main"` and thread events carry `sessionId: "thread:<id>"`.

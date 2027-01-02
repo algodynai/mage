@@ -2807,6 +2807,39 @@ describe("ChatView abort handling", () => {
     }
   });
 
+  it("leaves a failed run to its chat row, also for a message sent during a run", async () => {
+    fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true });
+    const { container, dispose } = await renderDurableView();
+    try {
+      await tick();
+      const composer = getByRole(container, "textbox") as HTMLTextAreaElement;
+      const send = async (text: string, calls: number) => {
+        fireEvent.input(composer, { target: { value: text } });
+        fireEvent.keyDown(composer, { key: "Enter" });
+        await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(calls));
+        // The composer takes the next send after this one settles.
+        await tick();
+      };
+      const fail = (call: number) => streamMessageMock.mock.calls[call][5]("Local runtime sign-in expired.", "run_failed");
+
+      await send("First send", 1);
+      await send("Second send", 2);
+      fail(1);
+      expect(queryByText(container, "Second send")).toBeNull();
+      expect(container.querySelector(".upload-error")).toBeNull();
+      fail(0);
+      expect(queryByText(container, "First send")).toBeNull();
+      expect(container.querySelector(".upload-error")).toBeNull();
+      expect(activityDisclosures(container, "Thinking…")[0] ?? null).toBeNull();
+      expect(composer.value).toBe("");
+
+      await send("Third send", 3);
+      expect(queryByText(container, "Third send")).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
   it("restores a refused Main attachment after a newer send in interrupt mode", async () => {
     fetchAgentMock.mockResolvedValue({ id: "agent-1", name: "Orchard", durable: true, queueMode: "interrupt" });
     const file = new File(["Orchard notes"], "concurrent.txt", { type: "text/plain" });

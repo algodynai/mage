@@ -87,6 +87,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Fixed
 
+- Web app: when a run fails in a Durable Main chat, only the error row in the chat shows. **Something went wrong, please try again.** no longer shows above the message box too.
 - Web app: in a drawn comparison, the recommended option keeps **My pick** when it has a note, for example **My pick · 10 easels**.
 - Open loops posts: an empty suggested answer, due date or link now counts as left out. An agent that posts a block that cannot be drawn, or a block without its fence lines, now gets an error and can send it again.
 - Projects: the Lead of a project always has `project_task`, `project_memory` and `subagent` in its first tool list, on Pi SDK and on CLI runtimes with Mage's tool bridge, also with many connected tools. It starts workers only with Mage's `subagent` and tells you when a task, a rule or a worker failed.

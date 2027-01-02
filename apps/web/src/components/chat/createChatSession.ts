@@ -1404,7 +1404,8 @@ export function createChatSession(input: ChatSessionInput) {
     const isDurableSend = durable !== undefined;
     const targetSessionId = durable ?? explicitSessionId();
     const reportDurableError = (error: string, code?: string) => {
-      input.onDurableError?.(error);
+      // A failed run already has its own row in the chat.
+      if (code !== "run_failed") input.onDurableError?.(error);
       onDurableFailure?.(code);
     };
     const streamOptions = {

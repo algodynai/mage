@@ -435,7 +435,7 @@ describe("Durable web Main", () => {
       gateway.script("Private draft.");
       const sender = await gateway.send("local", "Check the greenhouse", { clientSendId: "reviewer-down" }, "ws");
       const message = "The reply was withheld by review.";
-      await vi.waitFor(() => expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", message }]));
+      await vi.waitFor(() => expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", code: "run_failed", message }]));
       const notice = { role: "failure", text: "Reply withheld by review: reviewer fixture-reviewer unavailable" };
       expect((await gateway.waitForIdle("local")).items).toMatchObject([{ role: "user", text: "Check the greenhouse" }, notice]);
       await gateway.restart();
@@ -454,13 +454,13 @@ describe("Durable web Main", () => {
       const options = { clientSendId: "missing-provider" };
       const sender = await gateway.send("local", "Check the greenhouse", options, "ws");
       const message = "The model provider is not configured for this agent.";
-      await vi.waitFor(() => expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", message }]));
+      await vi.waitFor(() => expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", code: "run_failed", message }]));
 
       const retry = await gateway.send("local", "Check the greenhouse", options);
       expect(retry.status).toBe(202);
       expect((await gateway.waitForIdle("local")).items.at(-1)).toMatchObject({ role: "failure", kind: "provider_not_configured", text: message });
       await sender.flush();
-      expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", message }]);
+      expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", code: "run_failed", message }]);
       expect(gateway.callCount()).toBe(1);
     } finally {
       await gateway.close();

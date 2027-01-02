@@ -92,6 +92,8 @@ The separation covers the project tools and the sandboxed runs in a project's th
 | `project_task` (project thread only) | `action` (`add`, `update`, `remove`, `list`), `task?`, `title?`, `status?`, `note?`, `question?`, `runId?`, `prUrl?` | the task, or the list |
 | `project_memory` (project thread only) | `action` (`add_rule`, `remove_rule`, `set_notes`), `text` | rules and notes |
 
+In the project's thread, the Lead always has `project_task`, `project_memory` and, when Subagents is on, `subagent` in its first tool list, on Pi SDK and on CLI runtimes that use Mage's tool bridge. Its instructions tell it to start workers only with Mage's `subagent` and to report a failed or missing tool in the chat.
+
 In the project's thread, `project` is optional. A rule is one line of at most 500 characters, and notes have at most 8,000 characters. `machine` is `local`.
 
 `project_history` and `project_send` accept the ID or the exact title, without a difference between upper and lower case. An active project wins over an archived one. When more than one project has the title, the error asks for the ID.

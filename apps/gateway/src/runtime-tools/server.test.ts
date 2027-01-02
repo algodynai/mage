@@ -283,6 +283,31 @@ it("spills the largest eager tools into the deferred pool when deferred tools al
   expect((await callOf(mcp, "huge", { id: 1 })).result?.content[0]?.text).toBe('huge:{"id":1}');
 });
 
+it("keeps a pinned tool in the list and moves a smaller direct tool instead", async () => {
+  const tools = [bulkyTool("small", {}, 500), bulkyTool("subagent", { pinned: true }, 2000)];
+  const mcp = await openRuntimeTools(new AbortController().signal, async () => ({ tools, resultView: () => undefined }), undefined,
+    { maxListBytes: 2800 }).mcp();
+  expect((await listOf(mcp)).map(({ name }) => name)).toEqual(["subagent", "tool_search", "tool_call"]);
+});
+
+it("keeps a pinned tool in the list also when it is marked deferred", async () => {
+  const tools = [bulkyTool("subagent", { pinned: true, deferred: true }, 2000), bulkyTool("other", { deferred: true }, 2000)];
+  const mcp = await openRuntimeTools(new AbortController().signal, async () => ({ tools, resultView: () => undefined }), undefined,
+    { maxListBytes: 2800 }).mcp();
+  expect((await listOf(mcp)).map(({ name }) => name)).toEqual(["subagent", "tool_search", "tool_call"]);
+});
+
+it("lists pinned tools without an error when they are larger than the limit", async () => {
+  const pinned = bulkyTool("subagent", { pinned: true }, 2000);
+  const open = async (tools: RuntimeTool[]) => openRuntimeTools(new AbortController().signal,
+    async () => ({ tools, resultView: () => undefined }), undefined, { maxListBytes: 500 }).mcp();
+  const alone = await open([pinned]);
+  expect((await listOf(alone)).map(({ name }) => name)).toEqual(["subagent"]);
+  const more = await open([pinned, bulkyTool("other", {}, 100)]);
+  expect((await listOf(more)).map(({ name }) => name)).toEqual(["subagent", "tool_search", "tool_call"]);
+  expect((await callOf(more, "tool_call", { name: "other", arguments: { id: 3 } })).result?.content[0]?.text).toBe('other:{"id":3}');
+});
+
 it("lists only meta-tools when even the smallest tool cannot fit with them, and still reaches every tool", async () => {
   const tools = [bulkyTool("only", {}, 3000)];
   const mcp = await openRuntimeTools(new AbortController().signal, async () => ({ tools, resultView: () => undefined }), undefined,

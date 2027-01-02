@@ -1,5 +1,6 @@
 import { A } from "@solidjs/router";
-import { For, Match, Show, Switch, createResource, createSignal, createUniqueId } from "solid-js";
+import { For, Match, Show, Switch, createResource, createSignal, createUniqueId, untrack, type Signal } from "solid-js";
+import type { GatewayName } from "../api/gateway";
 import { SettingsPage, SettingsSection } from "../components/settings";
 import { ActionMenu, type ActionMenuItem } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui/Button";
@@ -9,11 +10,12 @@ import { Modal } from "../components/ui/Modal";
 import { Notice, WarningBox } from "../components/ui/Notice";
 import { Skeleton } from "../components/ui/Skeleton";
 import { StatusWord } from "../components/ui/StatusWord";
-import { errorText, readAccess, signOutProvider, type Access } from "../desktop-setup/api";
+import { errorText, forgetLink, readAccess, signOutProvider, type Access } from "../desktop-setup/api";
 import { ModelSourceIcon } from "../desktop-setup/ModelSourceIcon";
 import { ApiKeyFields, createKeyForm, createModelSignIn, type KeyForm, type Question } from "../desktop-setup/model-sign-in";
 import { useOptionalSetup } from "../desktop-setup/SetupGate";
-import { configuredPlatformName } from "../lib/capabilities";
+import { capabilities, configuredPlatformName } from "../lib/capabilities";
+import { adminHref } from "../lib/settings-nav";
 import "./Providers.css";
 
 const subscriptions = [
@@ -30,19 +32,44 @@ function RowMenu(props: { name: string; items: ActionMenuItem[]; disabled: boole
     trigger={<Icon name="ellipsis" aria-hidden="true" />} items={props.items} />;
 }
 
+/** The owner of `code` keeps a typed code while this form is closed. */
+function CodeForm(props: { code: Signal<string>; busy: boolean; onSubmit: (code: string) => void }) {
+  return <form class="providers-code" onSubmit={(event) => { event.preventDefault(); props.onSubmit(props.code[0]()); }}>
+    <input class="setting-input" aria-label="Sign-in code" placeholder="Paste the sign-in code" autocomplete="off" required
+      value={props.code[0]()} onInput={(event) => props.code[1](event.currentTarget.value)} />
+    <Button size="lg" type="submit" disabled={props.busy}>Submit code</Button>
+  </form>;
+}
+
 /** The way out when the browser did not come back: paste the code it shows. */
 function CodeEntry(props: { busy: boolean; onSubmit: (code: string) => void }) {
   const [open, setOpen] = createSignal(false);
-  const [code, setCode] = createSignal("");
+  const code = createSignal("");
   return <div class="providers-more">
     <button type="button" class="providers-link" aria-expanded={open()} onClick={() => setOpen(!open())}>Browser didn’t return to {configuredPlatformName()}?</button>
-    <Show when={open()}>
-      <form class="providers-code" onSubmit={(event) => { event.preventDefault(); props.onSubmit(code()); }}>
-        <input class="setting-input" aria-label="Sign-in code" placeholder="Paste the sign-in code" autocomplete="off" required
-          value={code()} onInput={(event) => setCode(event.currentTarget.value)} />
-        <Button size="lg" type="submit" disabled={props.busy}>Submit code</Button>
-      </form>
-    </Show>
+    <Show when={open()}><CodeForm code={code} busy={props.busy} onSubmit={props.onSubmit} /></Show>
+  </div>;
+}
+
+/** A normal link: a browser blocks a window that code opens after a request. */
+function SignInLink(props: { name: string; href: string }) {
+  return <a class="providers-link providers-open" href={props.href} target="_blank" rel="noopener noreferrer">Open the {props.name} sign-in page</a>;
+}
+
+/** The code that the superadmin types on the page of ChatGPT. */
+function DeviceCode(props: { code: string }) {
+  const [copied, setCopied] = createSignal(false);
+  // The code stays on screen to select when the browser refuses the clipboard.
+  // A page over plain HTTP has no clipboard at all.
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(props.code);
+      setCopied(true);
+    } catch { /* The code is on screen. */ }
+  };
+  return <div class="providers-device">
+    <code>{props.code}</code>
+    <Button size="sm" onClick={() => void copy()}>{copied() ? "Copied" : "Copy"}</Button>
   </div>;
 }
 
@@ -70,21 +97,31 @@ function KeyDialog(props: {
   </Modal>;
 }
 
-/** Settings > Providers: the logins and API keys that run models on this computer. */
-export function Providers() {
+/**
+ * Settings > Providers: the logins and API keys that run models on this computer, on this multi-user gateway,
+ * or on the linked `gateway`. The page keeps one gateway: its owner mounts it again for another one.
+ */
+export function Providers(props: { gateway?: GatewayName; /** As `capabilities.localClis` of `gateway`. */ localClis?: boolean }) {
+  const gateway = untrack(() => props.gateway);
+  if (gateway !== undefined) forgetLink(gateway);
+  // Only a multi-user gateway can be linked to for this page.
+  const shared = () => gateway !== undefined || capabilities.multiUser;
+  const serverClis = () => gateway === undefined ? capabilities.localClis : props.localClis;
   let firstRead = true;
-  const [access, { refetch }] = createResource(() => readAccess().then((read) => {
+  const [access, { refetch }] = createResource(() => readAccess(gateway).then((read) => {
     if (firstRead) { flow.resume(read.attempts); firstRead = false; }
     return read;
   }).catch(() => null));
   const data = () => access.state === "ready" || access.state === "refreshing" ? access.latest : undefined;
   const signedIn = (id: string) => data()?.owned.find((row) => row.providerId === id && row.type === "oauth");
 
-  const setup = useOptionalSetup();
+  // The setup models are those of this computer, not of a linked gateway.
+  const setup = gateway === undefined ? useOptionalSetup() : undefined;
   /** After each change: read the logins again and refresh the setup models, as the model picker does. */
   const reload = async () => { await Promise.all([refetch(), setup?.refreshModels()]); };
   const [question, setQuestion] = createSignal<Question>();
   const flow = createModelSignIn({
+    gateway,
     reload,
     // The page asks only for the terms. A replacement question means the logins changed: show them.
     ask: (next) => { if (next.code === "warning_required") setQuestion(next); else void reload(); },
@@ -95,7 +132,7 @@ export function Providers() {
   const remove = async (provider: string) => {
     setRemovalError("");
     try {
-      await signOutProvider(provider);
+      await (gateway === undefined ? signOutProvider(provider) : signOutProvider(provider, gateway));
       flow.clearRowErrors(provider);
       await reload();
       setRemoval(undefined);
@@ -112,6 +149,7 @@ export function Providers() {
   const [keyDialog, setKeyDialog] = createSignal<{ title: string; replace?: boolean }>();
   const [keyQuestion, setKeyQuestion] = createSignal<Question>();
   const keys = createKeyForm({
+    gateway,
     providers: () => data()?.apiKeyProviders ?? [],
     ask: setKeyQuestion,
     withdraw: () => setKeyQuestion(undefined),
@@ -138,7 +176,7 @@ export function Providers() {
         } },
         { label: "Remove key", icon: "trash-2", danger: true, onSelect: () => askRemoval({
           provider: saved.providerId, title: `Remove the ${saved.name} key?`, confirm: "Remove key", danger: true,
-          description: `Agents that use it stop until you add a key again. ${configuredPlatformName()} doesn’t delete the key at ${saved.name}.`,
+          description: `${shared() ? "This affects everyone on this gateway. Agents that use this key stop until a superadmin adds a key again." : "Agents that use it stop until you add a key again."} ${configuredPlatformName()} doesn’t delete the key at ${saved.name}.`,
         }) },
       ]} />
     </div>
@@ -150,7 +188,9 @@ export function Providers() {
     const expired = () => saved()?.status === "expired";
     const signOut: ActionMenuItem = { label: "Sign out", icon: "log-out", onSelect: () => askRemoval({
       provider: item.id, title: `Sign out of ${item.short}?`, confirm: "Sign out",
-      description: `Agents that use your ${item.name} stop until you sign in again or pick another model.`,
+      description: shared()
+        ? `This affects everyone on this gateway. Agents that use the ${item.name} stop until a superadmin signs in again, or until their model changes.`
+        : `Agents that use your ${item.name} stop until you sign in again or pick another model.`,
     }) };
     const again: ActionMenuItem = { label: "Sign in again", icon: "rotate-cw", onSelect: () => signIn(item.id) };
     const attempt = () => flow.attempts().find((row) => row.provider === item.id);
@@ -159,13 +199,15 @@ export function Providers() {
     // The status line already says "Sign-in failed".
     const reason = () => error()?.replace(/^Sign-in failed\.\s*/, "");
     const failed = () => !attempt() && !!error();
+    // A multi-user gateway opens no browser: the row waits for the link, and for Claude also for the code field.
+    const ready = () => !shared() || !!attempt()?.userCode || (!!attempt()?.authUrl && attempt()?.state === "waiting-code");
     return <section class="providers-row" classList={{ "providers-row--wide": !!attempt() || failed() || expired() }} aria-label={item.name}>
       <span class="providers-tile providers-tile--brand"><ModelSourceIcon source={item.mark} /></span>
       <div class="providers-text">
         <div class="providers-name"><span>{item.name}</span><Show when={"tag" in item && item.tag}>{(tag) => <span class="providers-tag">{tag()}</span>}</Show></div>
         <Switch fallback={<StatusWord tone="mute">Not signed in</StatusWord>}>
           <Match when={attempt()}>
-            <span class="providers-waiting" role="status"><span class="providers-spin" aria-hidden="true" />Finish the sign-in in your browser</span>
+            <span class="providers-waiting" role="status"><span class="providers-spin" aria-hidden="true" />{ready() ? "Finish the sign-in in your browser" : `Connecting to ${item.short}…`}</span>
           </Match>
           <Match when={failed()}>
             <span role="alert"><StatusWord tone="bad" icon="circle-alert">Sign-in failed</StatusWord></span>
@@ -188,8 +230,26 @@ export function Providers() {
         </Switch>
         <Show when={saved() && !attempt()}><RowMenu name={item.name} disabled={changing()} items={expired() || failed() ? [signOut] : [again, signOut]} /></Show>
       </div>
-      <Show when={attempt()?.state === "waiting-code" && attempt()!.handle} keyed>
-        <CodeEntry busy={flow.busy()} onSubmit={(code) => void flow.perform(async () => { await flow.answer(attempt()!, code); })} />
+      <Show when={attempt()?.state === "waiting-code" && ready() && attempt()!.handle} keyed>
+        {(_handle) => {
+          const submit = (code: string) => void flow.perform(async () => { await flow.answer(attempt()!, code); });
+          const code = createSignal("");
+          return <Show when={shared()} fallback={<CodeEntry busy={flow.busy()} onSubmit={submit} />}>
+            <div class="providers-more">
+              <SignInLink name={item.short} href={attempt()!.authUrl!} />
+              <p class="providers-why">Sign in, copy the code that {item.short} shows, and paste it here.</p>
+              <CodeForm code={code} busy={flow.busy()} onSubmit={submit} />
+            </div>
+          </Show>;
+        }}
+      </Show>
+      <Show when={attempt()?.userCode} keyed>
+        {(userCode) => <div class="providers-more">
+          <SignInLink name={item.short} href={attempt()!.authUrl!} />
+          <p class="providers-why">Enter this code on that page:</p>
+          <DeviceCode code={userCode} />
+          <p class="providers-why providers-help">Does ChatGPT refuse the code? Turn on device code sign-in in the ChatGPT security settings, or ask the admin of your ChatGPT workspace.</p>
+        </div>}
       </Show>
       <Show when={attempt() && error()}><p class="providers-more providers-error" role="alert">{error()}</p></Show>
       <Show when={asked()}>{(asked) => <div class="providers-more providers-terms" role="alertdialog" aria-label="Before you sign in to Claude">
@@ -207,19 +267,25 @@ export function Providers() {
   };
 
   return <SettingsPage surface title="Providers"
-    lead={`The logins and API keys ${configuredPlatformName()} uses to run models on this computer.`}>
+    lead={`The logins and API keys ${configuredPlatformName()} uses to run models on this ${shared() ? "gateway" : "computer"}.`}>
     <Switch fallback={<Skeleton rows={3} label="Loading your logins" />}>
       <Match when={access.state === "ready" && !access.latest}>
         <Notice onAction={() => void refetch()}>Couldn’t read your logins.</Notice>
       </Match>
       <Match when={data()}>
         <SettingsSection title="Subscriptions">
+          <Show when={shared()}>
+            <WarningBox>A personal subscription shared by a team reaches its limits faster, and the provider can limit or close the account. For a team, use API keys.</WarningBox>
+          </Show>
           <For each={subscriptions}>{subscription}</For>
         </SettingsSection>
         <SettingsSection title="API keys" right={<Button size="sm" icon="plus" onClick={() => { keys.start(); setKeyDialog({ title: "Add a key" }); }}>Add a key</Button>}>
           <For each={savedKeys()} fallback={<p class="providers-none">No keys saved.</p>}>{savedKey}</For>
         </SettingsSection>
-        <p class="providers-also">Claude Code, Codex and other CLIs keep their own logins. See them in <A href="/settings/local-clis">Local CLIs</A>.</p>
+        <p class="providers-also">Claude Code, Codex and other CLIs keep their own logins.<Switch>
+          <Match when={!shared()}> See them in <A href="/settings/local-clis">Local CLIs</A>.</Match>
+          <Match when={serverClis()}> See them in <A href={adminHref("server-clis", gateway)}>Server CLIs</A>.</Match>
+        </Switch></p>
       </Match>
     </Switch>
     <Show when={keyDialog()} keyed>{(open) => <KeyDialog keys={keys} picker={!open.replace} busy={flow.busy()}

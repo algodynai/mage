@@ -15,12 +15,19 @@ function forViewer(text: string, saved?: boolean) {
     : `${name} can’t use its model login. Ask a superadmin to fix it, or pick another model.`;
 }
 
-/** A reply that failed on a login, with its time. `providersLink`: this chat can send the user to Settings > Providers. */
-export function LoginFailureRow(props: { text: string; subscription?: boolean; providersLink?: boolean; time?: JSX.Element }) {
+/**
+ * Where a chat sends the user to fix a login: `true` is Settings > Providers of the gateway that serves the app,
+ * a name is the page of that linked gateway, which the chat gives only when the viewer has it there.
+ */
+export type ProvidersLink = boolean | string;
+
+/** A reply that failed on a login, with its time. */
+export function LoginFailureRow(props: { text: string; subscription?: boolean; providersLink?: ProvidersLink; time?: JSX.Element }) {
+  const linked = () => typeof props.providersLink === "string" ? props.providersLink : undefined;
   const row = () => <div class="message assistant system-message no-anim login-failure" role="status">
     <Icon name="circle-alert" aria-hidden="true" />
     <span class="login-failure-text">{forViewer(props.text, props.subscription)}</span>
-    <Show when={props.providersLink && providersPageAvailable()}><OpenProvidersLink /></Show>
+    <Show when={linked() !== undefined || (props.providersLink && providersPageAvailable())}><OpenProvidersLink gateway={linked()} /></Show>
   </div>;
   // Each read of a JSX prop builds it again.
   const time = children(() => props.time);

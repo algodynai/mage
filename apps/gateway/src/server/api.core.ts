@@ -20,6 +20,7 @@ import { cliRuntimesBody, readCliRuntimesMode, widensCliRuntimes, writeCliRuntim
 import { contextDetailsBody, readContextDetailsMode, writeContextDetailsMode } from "../agent-management/context-details.js";
 import { agentManagementRequest } from "../agent-management/request.js";
 import { desktopSetupAllowed } from "../desktop/guard.js";
+import { mayUseModelAccess } from "../desktop/model-access-guard.js";
 import { createMcpAppRoutes, appsAvailable } from "../mcp-apps/views.js";
 import { htmlPreviewPage } from "./html-preview.js";
 import { mockupFramePage } from "./mockup-frame.js";
@@ -216,6 +217,7 @@ type MultiUserApiDeps = {
   getAgentFilter: typeof import("@mage/extension-multi-user").getAgentFilter;
   hasAgentAccess: typeof import("@mage/extension-multi-user").hasAgentAccess;
   canManageAgent: typeof import("@mage/extension-multi-user").canManageAgent;
+  getManagedKeyState: typeof import("@mage/extension-multi-user").getManagedKeyState;
 };
 
 let multiUserApiDepsPromise: Promise<MultiUserApiDeps> | null = null;
@@ -227,6 +229,8 @@ function loadMultiUserApiDeps(): Promise<MultiUserApiDeps> {
       getAgentFilter: module.getAgentFilter,
       hasAgentAccess: module.hasAgentAccess,
       canManageAgent: module.canManageAgent,
+      // Only a request with an API key reads it.
+      getManagedKeyState: (keyId, ownerId) => module.getManagedKeyState(keyId, ownerId),
     })
   );
   return multiUserApiDepsPromise;
@@ -1037,6 +1041,7 @@ api.get("/capabilities", async (c) => {
     ...(isMultiUserEnabled && await isSuperadminRequest(c) ? { gatewayUpdate: true } : {}),
     desktopSetup: access?.class !== "device" && desktopSetupAllowed(c, isMultiUserEnabled, config.ui?.port ?? 3000),
     ...(remoteAccess ? { remoteAccess } : {}),
+    ...(isMultiUserEnabled && mayUseModelAccess(authContext, (await loadMultiUserApiDeps()).getManagedKeyState) ? { modelAccess: true } : {}),
     ribbonAvatars: true,
     ...(isMultiUserEnabled
       ? {

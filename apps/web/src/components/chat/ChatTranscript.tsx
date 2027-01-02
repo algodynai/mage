@@ -9,7 +9,7 @@ import { formatTimestamp } from "../../lib/format";
 import { formatAgentReply } from "../../lib/reply-clipboard";
 import { writeReplyClipboard } from "../../lib/clipboard";
 import { CopyButton } from "../CopyButton";
-import { LoginFailureRow } from "./LoginFailureRow";
+import { LoginFailureRow, type ProvidersLink } from "./LoginFailureRow";
 import { LegacyUserMessage } from "./UserImageThumbnails";
 import { Activity, type ActivityStep } from "./Activity";
 import { humanizeToolName } from "@mage/shared/tool-labels";
@@ -69,7 +69,7 @@ function messageItem<T>(segment: ActivitySegment<T>): T | undefined {
 }
 
 
-export function ChatTranscript(props: { agentId: string; gateway?: string; gatewayPending?: boolean; /** As in `FeedTranscript`. */ providersLink?: boolean; session: ChatTranscriptSession; viewMode: Accessor<HistoryViewMode>; appViews: AppViews; readOnly?: boolean; highlightHistoryIndex?: number; onUserMessage?: (viewKey: string, text: string) => Promise<void> }) {
+export function ChatTranscript(props: { agentId: string; gateway?: string; gatewayPending?: boolean; /** As in `FeedTranscript`. */ providersLink?: ProvidersLink; session: ChatTranscriptSession; viewMode: Accessor<HistoryViewMode>; appViews: AppViews; readOnly?: boolean; highlightHistoryIndex?: number; onUserMessage?: (viewKey: string, text: string) => Promise<void> }) {
   const { simpleMessages, fullMessages, streamingBlocks: liveBlocks, streamingText, streamingThinking, streamingToolCalls, streamingFiles, streamingTextAt, streamingStartedAt, isStreaming, streamingFinished, showInterrupted, activeTools, historyCursor, loadingEarlier, historyError, compactStatusForCurrentSession, copyTurnFor, shouldAnimate, loadEarlierHistory } = props.session;
   const streamingBlocks = createMemo(() => liveBlocks().filter((block) => block.type !== "toolCall" || !block.view || !props.appViews.isLiveDuplicate(block.id)));
   const disclosures = new Map<string, boolean>();

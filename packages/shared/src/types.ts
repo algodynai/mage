@@ -2676,6 +2676,8 @@ export const CapabilitiesResponseSchema = z.object({
   version: z.number(),
   apps: z.object({ available: z.boolean() }).optional(),
   desktopSetup: z.boolean().optional(),
+  /** A multi-user gateway: this viewer has Settings > Providers. Absent in all other cases. */
+  modelAccess: z.boolean().optional(),
   ribbonAvatars: z.boolean().optional(),
   extensions: z.record(z.string(), z.boolean()),
   agents: z.array(z.string()),

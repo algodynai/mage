@@ -4,6 +4,7 @@ import { MemoryRouter, Route, createMemoryHistory } from "@solidjs/router";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Providers } from "./Providers";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
 import { readAccess, request, signOutProvider, SetupError, type Access, type Attempt } from "../desktop-setup/api";
 
 vi.mock("../desktop-setup/api", async (load) => ({
@@ -37,11 +38,12 @@ afterEach(() => {
   dispose();
   root.remove();
   vi.resetAllMocks();
+  resetCapabilitiesForTests();
 });
-const mount = () => {
+const mount = (props: Parameters<typeof Providers>[0] = {}) => {
   root = document.body.appendChild(document.createElement("div"));
   const history = createMemoryHistory();
-  dispose = render(() => <MemoryRouter history={history}><Route path="*" component={Providers} /></MemoryRouter>, root);
+  dispose = render(() => <MemoryRouter history={history}><Route path="*" component={() => <Providers {...props} />} /></MemoryRouter>, root);
 };
 const row = (name: string) => within(getByRole(root, "region", { name }));
 const claudeRow = () => row("Claude subscription");
@@ -457,4 +459,177 @@ it("keeps the menu of a key off while a sign-in that replaces it is open", async
   expect(button(row("OpenRouter API key"), "More for OpenRouter").disabled).toBe(false);
   finished = true;
   await waitFor(() => expect(claudeRow().getByText("Signed in")).toBeTruthy(), { timeout: 3_000 });
+});
+
+const onMultiUser = (localClis = false) => setCapabilitiesForTests({ multiUser: true, modelAccess: true, localClis });
+
+it("speaks of the gateway on a multi-user one, and warns about a shared subscription", async () => {
+  onMultiUser();
+  saved.owned = [claude(), apiKey("openrouter", "OpenRouter")];
+  mount();
+  await loaded();
+  expect(root.textContent).toContain("The logins and API keys Mage uses to run models on this gateway.");
+  const warning = within(getByRole(root, "region", { name: "Subscriptions" })).getByRole("note");
+  expect(warning.textContent).toBe("A personal subscription shared by a team reaches its limits faster, and the provider can limit or close the account. For a team, use API keys.");
+  expect(warning.compareDocumentPosition(getByRole(root, "region", { name: "Claude subscription" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(root.textContent).toContain("Claude Code, Codex and other CLIs keep their own logins.");
+  expect(root.textContent).not.toContain("See them in");
+
+  menuItems(claudeRow(), "Claude subscription");
+  fireEvent.click(claudeRow().getByRole("menuitem", { name: "Sign out" }));
+  const signOut = dialog("alertdialog", "Sign out of Claude?");
+  expect(signOut.getByText("This affects everyone on this gateway. Agents that use the Claude subscription stop until a superadmin signs in again, or until their model changes.")).toBeTruthy();
+  fireEvent.click(signOut.getByRole("button", { name: "Cancel" }));
+
+  menuItems(row("OpenRouter API key"), "OpenRouter");
+  fireEvent.click(row("OpenRouter API key").getByRole("menuitem", { name: "Remove key" }));
+  expect(dialog("alertdialog", "Remove the OpenRouter key?").getByText(
+    "This affects everyone on this gateway. Agents that use this key stop until a superadmin adds a key again. Mage doesn’t delete the key at OpenRouter.")).toBeTruthy();
+});
+
+it("links to Server CLIs from a multi-user gateway that shows them", async () => {
+  onMultiUser(true);
+  mount();
+  await loaded();
+  expect(root.textContent).toContain("keep their own logins. See them in Server CLIs.");
+  expect(getByRole(root, "link", { name: "Server CLIs" }).getAttribute("href")).toBe("/settings/admin/server-clis");
+});
+
+const claudeLink = "https://claude.ai/oauth/authorize?state=fake-state";
+const chatgptLink = "https://auth.openai.com/codex/device";
+const externalLink = (scope: ReturnType<typeof row>, name: string) => {
+  const link = scope.getByRole("link", { name });
+  return [link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel")];
+};
+
+it("waits for Claude with a link and an open code field, also after a reload, and takes the code", async () => {
+  onMultiUser();
+  const waiting: Attempt = { ...attempt("anthropic", "waiting-code"), authUrl: claudeLink };
+  saved.attempts = [waiting];
+  const open = vi.spyOn(window, "open");
+  vi.mocked(request).mockImplementation(async (_path, method) => {
+    if (method !== "POST") return structuredClone(waiting);
+    // The gateway drops the link once it has the code.
+    return attempt("anthropic", "waiting-browser");
+  });
+  mount();
+  await loaded();
+  expect(claudeRow().getByText("Finish the sign-in in your browser")).toBeTruthy();
+  expect(externalLink(claudeRow(), "Open the Claude sign-in page")).toEqual([claudeLink, "_blank", "noopener noreferrer"]);
+  expect(claudeRow().getByText("Sign in, copy the code that Claude shows, and paste it here.")).toBeTruthy();
+  expect(claudeRow().queryByRole("button", { name: /Browser didn’t return/ })).toBeNull();
+  expect(button(claudeRow(), "Cancel")).toBeTruthy();
+  fireEvent.input(claudeRow().getByRole("textbox", { name: "Sign-in code" }), { target: { value: "fake-code" } });
+  fireEvent.click(button(claudeRow(), "Submit code"));
+  await waitFor(() => expect(claudeRow().getByText("Connecting to Claude…")).toBeTruthy());
+  expect(claudeRow().queryByRole("link")).toBeNull();
+  expect(claudeRow().queryByRole("textbox")).toBeNull();
+  expect(button(claudeRow(), "Cancel")).toBeTruthy();
+  expect(request).toHaveBeenCalledWith("model-access/oauth/attempts/h-anthropic/answer", "POST", { code: "fake-code" });
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("waits for ChatGPT with a link, a code to copy and the help line, once the gateway has them", async () => {
+  onMultiUser();
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  vi.mocked(request).mockImplementation(async (_path, method) => method === "POST"
+    ? attempt("openai-codex", "waiting-browser")
+    : { ...attempt("openai-codex", "waiting-browser"), authUrl: chatgptLink, userCode: "ABCD-12345" });
+  mount();
+  await loaded();
+  fireEvent.click(button(chatgptRow(), "Sign in"));
+  await waitFor(() => expect(chatgptRow().getByText("Connecting to ChatGPT…")).toBeTruthy());
+  await waitFor(() => expect(chatgptRow().getByText("ABCD-12345")).toBeTruthy(), { timeout: 3_000 });
+  expect(chatgptRow().getByText("Finish the sign-in in your browser")).toBeTruthy();
+  expect(externalLink(chatgptRow(), "Open the ChatGPT sign-in page")).toEqual([chatgptLink, "_blank", "noopener noreferrer"]);
+  expect(chatgptRow().getByText("Enter this code on that page:")).toBeTruthy();
+  expect(chatgptRow().getByText("Does ChatGPT refuse the code? Turn on device code sign-in in the ChatGPT security settings, or ask the admin of your ChatGPT workspace.")).toBeTruthy();
+  expect(chatgptRow().queryByRole("textbox")).toBeNull();
+  fireEvent.click(button(chatgptRow(), "Copy"));
+  await waitFor(() => expect(button(chatgptRow(), "Copied")).toBeTruthy());
+  expect(writeText).toHaveBeenCalledWith("ABCD-12345");
+  vi.unstubAllGlobals();
+});
+
+it("says that another superadmin is signing in", async () => {
+  onMultiUser();
+  const busy = "Another superadmin is signing in to this provider. Try again in a few minutes.";
+  vi.mocked(request).mockRejectedValue(new SetupError("provider_busy", busy));
+  mount();
+  await loaded();
+  fireEvent.click(button(chatgptRow(), "Sign in"));
+  await waitFor(() => expect(chatgptRow().getByText(busy)).toBeTruthy());
+});
+
+it("keeps a typed code of the single-user page while its field is closed", async () => {
+  saved.attempts = [attempt("anthropic", "waiting-code")];
+  vi.mocked(request).mockResolvedValue(attempt("anthropic", "waiting-code"));
+  mount();
+  await loaded();
+  const toggle = () => fireEvent.click(button(claudeRow(), "Browser didn’t return to Mage?"));
+  toggle();
+  fireEvent.input(claudeRow().getByRole("textbox", { name: "Sign-in code" }), { target: { value: "half-a-code" } });
+  toggle();
+  toggle();
+  expect(claudeRow().getByRole<HTMLInputElement>("textbox", { name: "Sign-in code" }).value).toBe("half-a-code");
+});
+
+it("keeps the ChatGPT code on screen when the browser has no clipboard", async () => {
+  onMultiUser();
+  vi.stubGlobal("navigator", { userAgent: navigator.userAgent });
+  const waiting: Attempt = { ...attempt("openai-codex", "waiting-browser"), authUrl: chatgptLink, userCode: "ABCD-12345" };
+  saved.attempts = [waiting];
+  vi.mocked(request).mockResolvedValue(waiting);
+  const failed = vi.fn();
+  window.addEventListener("error", failed);
+  mount();
+  await loaded();
+  fireEvent.click(button(chatgptRow(), "Copy"));
+  await Promise.resolve();
+  expect(failed).not.toHaveBeenCalled();
+  expect(chatgptRow().getByText("ABCD-12345")).toBeTruthy();
+  expect(button(chatgptRow(), "Copy")).toBeTruthy();
+  window.removeEventListener("error", failed);
+  vi.unstubAllGlobals();
+});
+
+// This computer is single-user: every text and every call is that of the linked gateway.
+it("reads and changes only the logins of the linked gateway that it has", async () => {
+  const prefix = "relay/gateways/Harbor/api/model-access";
+  saved.owned = [claude(), apiKey("openrouter", "OpenRouter")];
+  saved.attempts = [{ ...attempt("openai-codex", "waiting-browser"), authUrl: chatgptLink, userCode: "ABCD-12345" }];
+  vi.mocked(request).mockImplementation(async (path) => path.includes("oauth/attempts")
+    ? attempt("openai-codex", path.endsWith("/cancel") ? "cancelled" : "waiting-browser") : attempt("anthropic", "done"));
+  mount({ gateway: "Harbor", localClis: true });
+  await loaded();
+  expect(root.textContent).toContain("on this gateway.");
+  expect(getByRole(root, "link", { name: "Server CLIs" }).getAttribute("href")).toBe("/settings/admin/server-clis?gateway=Harbor");
+  expect(readAccess).toHaveBeenCalledWith("Harbor");
+
+  fireEvent.click(button(chatgptRow(), "Cancel"));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(`${prefix}/oauth/attempts/h-openai-codex/cancel`, "POST", undefined));
+  await enabled(claudeRow(), "More for Claude subscription");
+  menuItems(claudeRow(), "Claude subscription");
+  fireEvent.click(claudeRow().getByRole("menuitem", { name: "Sign in again" }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(`${prefix}/oauth/anthropic`, "POST", { warningAccepted: true, replace: true }));
+
+  // Each read draws the key rows again.
+  const keyMenuReady = async (reads: number) => {
+    await waitFor(() => expect(readAccess).toHaveBeenCalledTimes(reads));
+    await waitFor(() => expect(button(row("OpenRouter API key"), "More for OpenRouter").disabled).toBe(false));
+    menuItems(row("OpenRouter API key"), "OpenRouter");
+  };
+  await keyMenuReady(3);
+  fireEvent.click(row("OpenRouter API key").getByRole("menuitem", { name: "Replace key" }));
+  const form = dialog("dialog", "Replace the OpenRouter key");
+  fireEvent.input(form.getByLabelText("API key"), { target: { value: "fake-key" } });
+  fireEvent.click(form.getByRole("button", { name: "Save key" }));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(`${prefix}/api-key`, "POST", { provider: "openrouter", key: "fake-key", replace: true }));
+
+  await keyMenuReady(4);
+  fireEvent.click(row("OpenRouter API key").getByRole("menuitem", { name: "Remove key" }));
+  fireEvent.click(dialog("alertdialog", "Remove the OpenRouter key?").getByRole("button", { name: "Remove key" }));
+  await waitFor(() => expect(signOutProvider).toHaveBeenCalledWith("openrouter", "Harbor"));
+  expect(vi.mocked(request).mock.calls.filter(([path]) => !path.startsWith(`${prefix}/`))).toEqual([]);
 });

@@ -417,6 +417,17 @@ it("keeps webhook management on the computer", async () => {
   expect((await call("DELETE", `${base}/triage`)).status).toBe(200);
 }, 30_000);
 
+it("lets a device reach the logins of a linked gateway, and keeps those of this computer", async () => {
+  await start();
+  await setHost();
+  const cookie = await signedIn();
+  const prefix = "/api/relay/gateways/orchard/api";
+  for (const [method, target] of [["GET", `${prefix}/model-access`], ["DELETE", `${prefix}/model-access/openai`]]) {
+    expect((await call(method, target, proxied(cookie))).body).not.toEqual({ error: "computer_only" });
+  }
+  expect((await call("GET", "/api/model-access", proxied(cookie))).body).toEqual({ error: "computer_only" });
+}, 30_000);
+
 it("keeps skill import tokens on the computer", async () => {
   await start();
   await setHost();

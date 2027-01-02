@@ -15,6 +15,7 @@ const users: SettingsItem = { page: "users", label: "Users", icon: "user-round" 
 const teams: SettingsItem = { page: "teams", label: "Teams", icon: "users" };
 const agentManagement: SettingsItem = { page: "agent-management", label: "Agent management", icon: "bot" };
 const features: SettingsItem = { page: "features", label: "Features", icon: "toggle-right" };
+const providers: SettingsItem = { page: "providers", label: "Providers", icon: "key-round" };
 const serverClis: SettingsItem = { page: "server-clis", label: "Server CLIs", icon: "terminal" };
 const updates: SettingsItem = { page: "updates", label: "Updates", icon: "refresh-cw" };
 const linkedItems: SettingsItem[] = [
@@ -29,7 +30,7 @@ const quota: SettingsItem = { page: "quota", label: "Quota", icon: "gauge" };
 /** This computer's own setup, for a single-user gateway. */
 export const configurationItems: SettingsItem[] = [
   features,
-  { page: "providers", label: "Providers", icon: "key-round" },
+  providers,
   { page: "local-clis", label: "Local CLIs", icon: "terminal" },
   ...linkedItems,
   agentConversations,
@@ -72,7 +73,7 @@ export function adminItems(requester?: Requester): SettingsItem[] {
   const projectItems = isPageOff(projects.page, requester!.isExtensionEnabled) ? [] : [projects];
   // Only a linked gateway has the Updates page.
   const updateItems = requester?.gateway !== undefined && requester.gatewayUpdate ? [updates] : [];
-  return [...updateItems, users, teams, agentManagement, features, ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...projectItems, ...conversations, ...quotaItems];
+  return [...updateItems, users, teams, agentManagement, features, ...(requester?.modelAccess ? [providers] : []), ...(requester?.localClis ? [serverClis] : []), ...linkedItems, ...projectItems, ...conversations, ...quotaItems];
 }
 
 export { adminGatewayFromSearch };

@@ -159,6 +159,59 @@ describe("configuration transport", () => {
     }
   });
 
+  it.each<[string, string, unknown?]>([
+    ["GET", "/api/model-access"],
+    ["POST", "/api/model-access/oauth/anthropic", { warningAccepted: true, replace: false }],
+    ["GET", "/api/model-access/oauth/attempts/h1"],
+    ["POST", "/api/model-access/oauth/attempts/h1/answer", { code: "fake-code" }],
+    ["POST", "/api/model-access/oauth/attempts/h1/cancel"],
+    ["POST", "/api/model-access/api-key", { provider: "openai", key: "fake-key" }],
+    ["DELETE", "/api/model-access/openai"],
+  ])("forwards %s %s of Providers to the selected gateway only", async (method, path, body) => {
+    const response = await app.request(`${prefix("west")}${path}`, body === undefined ? { method, headers: { origin } } : { ...json(body), method });
+    expect(response.status).toBe(200);
+    expect(records.map(({ url, init }) => [init.method, url.href])).toEqual([[method, `https://west.test${path}`]]);
+    expect(records[0].headers.get("authorization")).toBe("Bearer fake-west-bearer");
+    if (body !== undefined) expect(JSON.parse(records[0].body)).toEqual(body);
+    expect(localCalls).toEqual([]);
+    // Without the gateway name, the route is the one of this computer.
+    records.length = 0;
+    expect((await app.request(path, { method, headers: { origin } })).status).toBe(200);
+    expect(records).toEqual([]);
+    expect(localCalls).toEqual([`${method} ${path}`]);
+  });
+
+  it.each([
+    ["GET", "/api/model-access/models"],
+    ["POST", "/api/model-access/models/check"],
+    ["GET", "/api/model-access/cli-runtimes/codex"],
+    ["POST", "/api/model-access/cli-runtimes/codex"],
+  ])("does not forward %s %s", async (method, path) => {
+    const response = await app.request(`${prefix()}${path}`, { ...json({}), method, body: method === "GET" ? undefined : "{}" });
+    expect(response.status).toBe(405);
+    expect(records).toEqual([]);
+    expect(localCalls).toEqual([]);
+  });
+
+  it("refuses a Providers call that was made for an earlier link of that name", async () => {
+    const west = fixture.gateways[1];
+    west.generation = "second-link";
+    try {
+      const read = await app.request(`${prefix("west")}/api/model-access`, { headers: { origin } });
+      expect(read.headers.get("x-mage-link")).toBe("second-link");
+      records.length = 0;
+      const stale = await app.request(`${prefix("west")}/api/model-access/openai`, { method: "DELETE", headers: { origin, "x-mage-link": "first-link" } });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toEqual({ error: "link_changed", message: "This link changed. Reload the page." });
+      expect(records).toEqual([]);
+      const current = await app.request(`${prefix("west")}/api/model-access/openai`, { method: "DELETE", headers: { origin, "x-mage-link": "second-link" } });
+      expect(current.status).toBe(200);
+      expect(records).toHaveLength(1);
+    } finally {
+      delete west.generation;
+    }
+  });
+
   it("suffixes the selected agent catalog", async () => {
     answer = () => Response.json([{ id: "agent", avatar: "/api/agents/agent/avatar" }]);
     expect(await (await app.request(`${prefix()}/api/agents`)).json()).toEqual([{ id: "agent@east", avatar: "/api/agents/agent%40east/avatar", gateway: "east" }]);

@@ -50,6 +50,10 @@ Existing chat and media routes keep their contracts.
 | PATCH, DELETE | `/schedules/:agentId/:jobId` | Path `agentId` |
 | POST | `/schedules/:agentId/:jobId/run` | Path `agentId` |
 | GET | `/schedules/:agentId/:jobId/runs` and `/schedules/:agentId/:jobId/runs/:runId/trace` | Path `agentId` |
+| GET | `/model-access` and `/model-access/oauth/attempts/:handle` | Gateway prefix. Settings > Providers; the remote admits a superadmin's link key only ([rule](api.md#multi-user-gateways)). A signed-in device passes, as the computer does. |
+| POST | `/model-access/oauth/:provider`, `/model-access/oauth/attempts/:handle/answer` and `/model-access/api-key` | Gateway prefix. JSON inside the 1 MiB bound. |
+| POST | `/model-access/oauth/attempts/:handle/cancel` (no body) | Gateway prefix |
+| DELETE | `/model-access/:provider` (no body) | Gateway prefix |
 | GET | `/mcp/catalog`, `/schedule-alerts`, `/dashboards`, `/dashboards/recipients` | Gateway prefix |
 | PUT, DELETE | `/dashboards/:id/pin` | Gateway prefix |
 | PATCH | `/dashboards/:id/sharing` | Gateway prefix |
@@ -81,6 +85,8 @@ Existing chat and media routes keep their contracts.
 | PUT | `/skills/:id/agents/:agentId` | Gateway prefix. JSON inside the 1 MiB bound. The agent ID is the remote gateway's own ID, from its `/skills/:id/agents` answer, and passes as an opaque segment (no agent rewrite). |
 | GET, PUT, POST, DELETE | `/skill-ids/:wireId` and its actions (see "Skill ID alias") | Gateway prefix. The same body rules as the legacy route. |
 | POST, DELETE | `/skills/import-token`, `/skills/import-token/:tokenId`, `/skills/:id/default`, `/skills/:id/versions/:versionId/restore`, `DELETE /skills/:id` | Gateway prefix. No body. |
+
+Each model access answer names the link in `x-mage-link`. A later call with an earlier value gets `409 link_changed` and does not pass.
 
 The relay uses only the linked bearer. The remote gateway checks agent access and permissions.
 The relay removes caller cookies, authorization, Origin, Host, forwarded headers, and `x-mage-*` identity headers.

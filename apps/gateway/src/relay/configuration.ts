@@ -16,8 +16,13 @@ import type { RemoteGateway } from "./store.js";
  * `multipart` bounds the whole envelope before parsing or forwarding, with the skills limit as the default.
  * `bodyless` marks a write that must carry no body.
  * `prefixOnly` marks a route that stays local without the gateway prefix.
- * `json` marks a global write whose JSON body the relay reads within the 1 MiB bound before it forwards. */
-type Rule = { methods: string[]; path: RegExp; agent?: "path" | "query" | "body"; json?: true | "optional"; multipart?: true | number; bodyless?: boolean; prefixOnly?: true };
+ * `json` marks a global write whose JSON body the relay reads within the 1 MiB bound before it forwards.
+ * `pinned` marks a call that stops when it names an earlier link than the one the name has now. */
+type Rule = { methods: string[]; path: RegExp; agent?: "path" | "query" | "body"; json?: true | "optional"; multipart?: true | number; bodyless?: boolean; prefixOnly?: true; pinned?: true };
+
+/** Which link of a gateway name a call is for. */
+const LINK_HEADER = "x-mage-link";
+
 const rules: Rule[] = [
   // Agent conversations: the two lists, one conversation, its first agent, one run, and the two stops.
   { methods: ["GET"], path: /^\/api\/agent-conversations(?:\/[^/]+(?:\/first|\/runs\/[^/]+)?)?$/, prefixOnly: true },
@@ -68,6 +73,15 @@ const rules: Rule[] = [
   // The update of the linked gateway. It reads no input from the two writes, and it checks its superadmin itself.
   { methods: ["GET"], path: /^\/api\/admin\/gateway-update$/, prefixOnly: true },
   { methods: ["POST"], path: /^\/api\/admin\/gateway-update\/(?:start|cancel)$/, bodyless: true, prefixOnly: true },
+  // Settings > Providers: only these routes of model access. The remote checks that the link is a superadmin's.
+  // `pinned`: a page that read one link of a name cannot change the logins of a newer one.
+  { methods: ["GET"], path: /^\/api\/model-access$/, prefixOnly: true, pinned: true },
+  { methods: ["POST"], path: /^\/api\/model-access\/oauth\/[^/]+$/, json: true, prefixOnly: true, pinned: true },
+  { methods: ["GET"], path: /^\/api\/model-access\/oauth\/attempts\/[^/]+$/, prefixOnly: true, pinned: true },
+  { methods: ["POST"], path: /^\/api\/model-access\/oauth\/attempts\/[^/]+\/answer$/, json: true, prefixOnly: true, pinned: true },
+  { methods: ["POST"], path: /^\/api\/model-access\/oauth\/attempts\/[^/]+\/cancel$/, bodyless: true, prefixOnly: true, pinned: true },
+  { methods: ["POST"], path: /^\/api\/model-access\/api-key$/, json: true, prefixOnly: true, pinned: true },
+  { methods: ["DELETE"], path: /^\/api\/model-access\/(?!models$|oauth$|cli-runtimes$)[^/]+$/, bodyless: true, prefixOnly: true, pinned: true },
   // Global extension and MCP catalog administration. The remote checks its own superadmin policy.
   { methods: ["GET"], path: /^\/api\/admin\/extension-catalog$/ },
   { methods: ["POST"], path: /^\/api\/admin\/extension-catalog\/refresh$/, bodyless: true },
@@ -502,6 +516,10 @@ export async function relayConfiguration(
   if (!gateway) return body ? request : null;
   if (unsafePath) return fail("invalid_remote_path");
   if (!trusted) return fail("untrusted_origin", 403);
+  // Each new link of a name gets a new generation.
+  const link = rule?.pinned ? gateway.generation ?? gateway.managed?.linkId : undefined;
+  const named = request.headers.get(LINK_HEADER);
+  if (link && named && named !== link) return Response.json({ error: "link_changed", message: "This link changed. Reload the page." }, { status: 409, headers: { "cache-control": "no-store" } });
   if (rule && !rule.methods.includes(request.method)) return fail("relay_route_not_allowed", 405);
   if (authorize) return fail("use_oauth_start", 405);
   if (agentKind && !agent) return fail("invalid_remote_agent");
@@ -605,6 +623,11 @@ export async function relayConfiguration(
     request = withJson(request, input);
   }
   const response = await forward(request, gateway, `${remotePath}${url.search}`, request.method === "GET" && /^\/api\/agents\/[^/]+$/.test(path));
+  if (link) {
+    const headers = new Headers(response.headers);
+    headers.set(LINK_HEADER, link);
+    return new Response(response.body, { status: response.status, headers });
+  }
   if (mcpAdd && response.ok) {
     let result: unknown;
     try { result = await response.json(); }

@@ -6,6 +6,7 @@ import { ownsExtensionCatalogPath } from "./extension-catalog-policy.js";
 import { createInstructionWriter } from "../desktop/agent-instructions.js";
 import { createAgentRoutes } from "../desktop/agent-create.js";
 import { desktopSetupGuard } from "../desktop/guard.js";
+import { MODEL_ACCESS_PATH, multiUserModelAccessGuard } from "../desktop/model-access-guard.js";
 import { createDesktopSetupRoutes } from "../desktop/setup.js";
 import { serve } from "@hono/node-server";
 import path from "node:path";
@@ -109,7 +110,9 @@ const globalCors = cors({
 app.use("*", (c, next) => {
   const pathname = new URL(c.req.url).pathname;
   if (pathname === "/api/agents" && c.req.method === "POST") return next();
-  return ownsDashboardViewPath(pathname) || ownsExtensionViewRequest(c, pathname) || ownsLinkPath(pathname) || pathname === "/api/desktop-setup" || pathname === "/api/model-access" || pathname.startsWith("/api/model-access/") ? next() : globalCors(c, next);
+  // The router decodes the path, so the model access test reads the same one: no other spelling gets CORS headers.
+  const modelAccessPath = c.req.path === MODEL_ACCESS_PATH || c.req.path.startsWith(`${MODEL_ACCESS_PATH}/`);
+  return ownsDashboardViewPath(pathname) || ownsExtensionViewRequest(c, pathname) || ownsLinkPath(pathname) || pathname === "/api/desktop-setup" || modelAccessPath ? next() : globalCors(c, next);
 });
 app.use("*", accessLogger());
 app.use("/api/*", compressJson());
@@ -158,8 +161,12 @@ const setupGuard = desktopSetupGuard(
 );
 app.use("/api/desktop-setup/*", setupGuard);
 app.route("/api/desktop-setup", createDesktopSetupRoutes(CONFIG_DIR));
-app.use("/api/model-access/*", setupGuard);
-app.route("/api/model-access", modelAccess.routes);
+// Model access answers here on a single-user gateway, and after the sign-in check on a multi-user one.
+app.use(`${MODEL_ACCESS_PATH}/*`, async (c, next) => {
+  if (!currentExtensionRuntime().isEnabled("multiUser")) return setupGuard(c, next);
+  await next();
+  c.res.headers.set("cache-control", "no-store");
+});
 app.on("POST", "/api/agents", setupGuard);
 app.route("/api/agents", createAgentRoutes(CONFIG_DIR, modelAccess.listModels, createInstructionWriter(modelAccess.getAuth)));
 const configurationRelay = relayConfigurationHttp();
@@ -247,6 +254,17 @@ app.use("/api/*", async (c, next) => {
 
   await next();
 });
+
+app.use(`${MODEL_ACCESS_PATH}/*`, async (c, next) => {
+  if (!currentExtensionRuntime().isEnabled("multiUser")) return next();
+  const { getRequestAuthContext, getManagedKeyState } = await loadMultiUserMiddlewareModule();
+  return multiUserModelAccessGuard({
+    authContext: async (context) => getRequestAuthContext(context),
+    allowsWriteOrigin: allowsCatalogWriteOrigin,
+    keyState: getManagedKeyState,
+  })(c, next);
+});
+app.route(MODEL_ACCESS_PATH, modelAccess.routes);
 
 // The signed-in routes of Remote access in multi-user mode. The public ones answered before the sign-in check.
 app.route("/api/remote-access", createUserRemoteAccessRoutes({ multiUser: loadMultiUserMiddlewareModule, allowsWriteOrigin: allowsCatalogWriteOrigin }));

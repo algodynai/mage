@@ -125,7 +125,7 @@ const LinkedGatewaysRoute = () =>
   capabilities.remoteAccess === "device" ? <Navigate href="/settings/remote-access" /> : <LazyRemoteGateways />;
 const LazyGatewayLinks = lazyPage(() => import("./pages/GatewayLinks"), (m) => m.GatewayLinks);
 const LazyGatewayLink = lazyPage(() => import("./pages/GatewayLink"), (m) => m.GatewayLink);
-const LazyProviders = lazyPage(() => import("./pages/Providers"), (m) => m.Providers);
+const LazyProviders = lazy(async () => ({ default: (await import("./pages/Providers")).Providers }));
 const LazyProvidersPage = lazy(async () => ({ default: (await import("./pages/SettingsRoutes")).ProvidersPage }));
 const LazyLocalClis = lazyPage(() => import("./pages/LocalClis"), (m) => m.LocalClis);
 const LazyAdminUsersPage = lazy(() => import("./pages/admin/Users"));
@@ -535,6 +535,7 @@ export default function App() {
           <Route path="/admin/teams" component={settingsPage(LazyAdministrationRoute, "teams", LazyAdminTeamsPage)} preload={preloadSettings("teams")} />
           <Route path="/admin/agent-management" component={settingsPage(LazyAdministrationRoute, "agent-management", LazyAgentManagementPage)} preload={preloadSettings("agent-management")} />
           <Route path="/admin/features" component={settingsPage(LazyAdministrationRoute, "features", LazyAdminFeaturesPage)} preload={preloadSettings("features")} />
+          <Route path="/admin/providers" component={() => <LazyProvidersPage component={LazyProviders} administration />} />
           <Route path="/admin/server-clis" component={settingsPage(LazyAdministrationRoute, "server-clis", LazyServerClisPage)} preload={preloadSettings("server-clis")} />
           <Route path="/admin/extensions/:tab?" component={settingsPage(LazyAdministrationRoute, "extensions", LazyAdminExtensionsPage)} preload={preloadSettings("extensions")} />
           <Route path="/admin/mcp-servers/:tab?" component={settingsPage(LazyAdministrationRoute, "mcp-servers", LazyAdminMcpServersPage)} preload={preloadSettings("mcp-servers")} />

@@ -1,12 +1,12 @@
 import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
 import { SearchPicker } from "../components/SearchPicker";
 import { Icon } from "../components/ui/Icon";
-import { errorText, request, SetupError, type Access, type Attempt } from "./api";
+import type { GatewayName } from "../api/gateway";
+import { errorText, modelAccessPath, request, SetupError, type Access, type Attempt } from "./api";
 
 // The sign-in and key logic that the Model access dialog, onboarding and Settings > Providers share.
 
 const shortList = ["anthropic", "openai", "google", "openrouter", "zai", "opencode", "deepseek"];
-const attemptPath = (attempt: Attempt) => `model-access/oauth/attempts/${encodeURIComponent(attempt.handle)}`;
 const POLL_TIMEOUT_MS = 8_000;
 const REPLACE_QUESTION = "Replace the current credential for this provider?";
 
@@ -27,10 +27,14 @@ export type Question = { row: string; code: "warning_required" | "replacement_re
  * `reload` reads the logins again after each ended attempt.
  */
 export function createModelSignIn(options: {
+  /** The linked gateway whose logins change. Unset: the gateway that serves the page. */
+  gateway?: GatewayName;
   reload: () => unknown;
   ask: (question: Question) => void;
   onDetachedActionSettled?: () => void;
 }) {
+  const path = (rest: string) => modelAccessPath(options.gateway, `model-access/${rest}`);
+  const attemptPath = (attempt: Attempt) => path(`oauth/attempts/${encodeURIComponent(attempt.handle)}`);
   const [attempts, setAttempts] = createSignal<Attempt[]>([]);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
@@ -117,7 +121,7 @@ export function createModelSignIn(options: {
   const signIn = async (id: string, warningAccepted = false, replace = false): Promise<void> => {
     abortPoll(id);
     clearRowErrors(id);
-    try { await finish(await request<Attempt>(`model-access/oauth/${id}`, "POST", { warningAccepted, replace })); }
+    try { await finish(await request<Attempt>(path(`oauth/${id}`), "POST", { warningAccepted, replace })); }
     catch (cause) {
       if (cause instanceof SetupError && cause.code === "warning_required") {
         options.ask({ row: id, code: "warning_required", message: cause.message, accept: () => signIn(id, true, replace) });
@@ -159,6 +163,8 @@ export function createModelSignIn(options: {
  * `withdraw` drops a replacement question that no longer matches what is typed.
  */
 export function createKeyForm(options: {
+  /** As in `createModelSignIn`. */
+  gateway?: GatewayName;
   providers: () => Access["apiKeyProviders"];
   ask: (question: Question) => void;
   withdraw: () => void;
@@ -190,7 +196,7 @@ export function createKeyForm(options: {
     if (!current()) return;
     setError("");
     try {
-      await request("model-access/api-key", "POST", { provider: id, key: value, replace });
+      await request(modelAccessPath(options.gateway, "model-access/api-key"), "POST", { provider: id, key: value, replace });
       if (current()) options.onSaved();
       if (!disposed) await options.reload();
     } catch (cause) {

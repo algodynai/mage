@@ -27,6 +27,23 @@ See [remote configuration transport](relay-configuration.md) for the API and pag
 
 A superadmin of the linked gateway can [update it](self-hosting.md#update-from-the-ui) through the link, from this computer or from a signed-in device. The linked gateway must allow it with `selfUpdate: true`.
 
+## Providers of a linked gateway
+
+When the account of your link is a superadmin there, **Providers** shows under Administration for that gateway,
+at `/settings/admin/providers?gateway=<name>`. You can sign in to Claude and ChatGPT, save and remove API keys
+and sign out, as on the gateway itself. The sign-in link opens in the browser of your computer. A failed login in
+the chat of an agent of that gateway has **Open Providers**, which opens this page. Changes are in the audit of
+that gateway, with you as the actor. A sign-in that you start through the link is the same as one in your browser there.
+
+The linked gateway needs a version with this page. An older one, and a gateway where you are an admin or a member,
+has no menu item and no button. A device that is signed in with [Remote access](self-hosting.md#remote-access-single-user)
+has the page of a linked gateway, as the computer does. The relay forwards only the routes of this page, and not the CLI
+switches, the model list or the model check.
+
+When the key of the link ends, the page says "You do not have access to this page.", as the other linked
+administration pages do. When the linked gateway is offline, it shows an error with **Retry**. When another link
+gets the same name while the page is open, the relay refuses its calls with `409 link_changed`. Reload the page.
+
 ## Thread marks of a linked gateway
 
 The sidebar activity of this gateway lists the open agent and room threads of each linked gateway, with their

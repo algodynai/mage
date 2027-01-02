@@ -1,15 +1,31 @@
 import type { DesktopSetupState, ModelSource } from "@mage/shared/types";
 import { apiFetch } from "../api/core";
+import { gatewayApiPath, type GatewayName } from "../api/gateway";
 
 export class SetupError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
 }
 
+/**
+ * The link that the page of a linked gateway read first, for each relayed path prefix. Another gateway can get the
+ * same name while the page is open, so each later call names this link and the relay refuses a newer one.
+ */
+const links = new Map<string, string>();
+const linkOf = (path: string) => /^relay\/gateways\/[^/]+\//.exec(path)?.[0];
+/** A page that opens reads the link of `gateway` again. */
+export const forgetLink = (gateway: GatewayName) => { links.delete(linkOf(modelAccessPath(gateway, "model-access")) ?? ""); };
+
 async function setupRequest(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<Response> {
+  const relayed = linkOf(path);
+  const link = relayed === undefined ? undefined : links.get(relayed);
+  const headers = { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(link ? { "x-mage-link": link } : {}) };
   const response = await apiFetch(`/api/${path}`, {
     method, signal,
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+  const answered = response.headers.get("x-mage-link");
+  if (relayed !== undefined && answered && !links.has(relayed)) links.set(relayed, answered);
   if (!response.ok) {
     const reply = await response.json().catch(() => null);
     throw new SetupError(reply?.error ?? "request_failed", reply?.message ?? "The request failed. Try again.");
@@ -26,12 +42,16 @@ export type SetupUpdate = Partial<DesktopSetupState> & { retryOf?: string };
 export const saveSetup = (body: SetupUpdate) => request<DesktopSetupState>("desktop-setup", "PUT", body);
 
 export type Model = { provider: string; model: string; name: string; source: ModelSource; runtime?: string; runtimeName?: string; runtimeIcon?: string; credentialType: "oauth" | "api_key"; native?: true; ready: boolean; free: boolean };
-export type Attempt = { provider: string; handle: string; state: "waiting-browser" | "waiting-code" | "done" | "failed" | "cancelled"; message?: string };
+export type Attempt = { provider: string; handle: string; state: "waiting-browser" | "waiting-code" | "done" | "failed" | "cancelled"; message?: string;
+  /** Multi-user gateways only: the sign-in page that the superadmin opens, and the code to type there. */
+  authUrl?: string; userCode?: string };
 export type CliRuntime = { id: string; name: string; detected: boolean; installed: boolean; enabled: boolean; version?: string };
 export type Access = { owned: { providerId: string; type: string; name: string; keyHint?: string; status?: "ok" | "expired" }[]; cliRuntimes: CliRuntime[]; attempts: Attempt[]; apiKeyProviders: { id: string; name: string }[] };
-export const readAccess = async (): Promise<Access> => (await setupRequest("model-access", "GET", undefined, AbortSignal.timeout(8_000))).json();
-export const signOutProvider = async (provider: string) => {
-  await setupRequest(`model-access/${encodeURIComponent(provider)}`, "DELETE", undefined, AbortSignal.timeout(8_000));
+/** A model access path of this gateway or of a linked one, as `request` takes it. */
+export const modelAccessPath = (gateway: GatewayName, path: string) => gatewayApiPath(gateway, `/api/${path}`).slice("/api/".length);
+export const readAccess = async (gateway?: GatewayName): Promise<Access> => (await setupRequest(modelAccessPath(gateway, "model-access"), "GET", undefined, AbortSignal.timeout(8_000))).json();
+export const signOutProvider = async (provider: string, gateway?: GatewayName) => {
+  await setupRequest(modelAccessPath(gateway, `model-access/${encodeURIComponent(provider)}`), "DELETE", undefined, AbortSignal.timeout(8_000));
 };
 /** The gateway sends each CLI's icon once in `runtimeIcons`; each of its rows gets it here. */
 export type ModelList = { models: Model[]; runtimeIcons?: Record<string, string> };

@@ -382,6 +382,12 @@ describe("an expired sign-in in the popover", () => {
     expect(queryByRole(document.body, "dialog")).toBeNull();
   });
 
+  it("opens Providers for a multi-user superadmin who has the page", async () => {
+    setCapabilitiesForTests({ multiUser: true, modelAccess: true, user: { id: "u", role: "superadmin" } as never });
+    const card = await open(failed({ managed: true }));
+    expect(button(card)?.getAttribute("href")).toBe("/settings/providers");
+  });
+
   it.each([
     { case: "a CLI login", caps: { desktopSetup: true }, over: {} },
     { case: "a multi-user superadmin", caps: { desktopSetup: true, multiUser: true, user: { id: "u", role: "superadmin" } as never }, over: { managed: true as const } },

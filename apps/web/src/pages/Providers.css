@@ -18,6 +18,8 @@
   color: var(--ink-muted);
 }
 .providers-tile > .lucide { width: 16px; height: 16px; }
+/* A brand mark in muted ink looks disabled. */
+.providers-tile--brand { color: var(--ink); }
 /* The marks keep their own colors, so their tile stays light in the dark theme. */
 [data-theme="dark"] .providers-tile--brand { background: var(--extension-logo-tile); color: var(--on-ink); }
 .providers-tile--brand .model-source-icon { display: grid; }
@@ -93,7 +95,7 @@
 /* Dialogs: 440 px, a bottom sheet on a phone (DialogSheet.css). */
 .ui-modal.ui-modal--sheet.providers-dialog,
 .ui-confirm-dialog.ui-confirm-dialog--sheet.providers-confirm { width: min(440px, 100%); }
-.providers-key-form { display: grid; gap: 16px; }
+.providers-key-form { display: grid; gap: 16px; padding-bottom: 16px; }
 .providers-key-form label { display: block; font: 500 13px/18px var(--font); }
 .providers-key-form .search-picker { gap: 6px; }
 .providers-key-form .search-picker-trigger { min-height: 36px; padding: 0 12px; border: 0; background: var(--field); font: 400 14px/20px var(--font); }
@@ -112,7 +114,8 @@
 }
 .providers-key-form label > input:focus { box-shadow: inset 0 0 0 1px var(--accent-ink); }
 .providers-key-form label > input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--danger); }
-.providers-key-form .ui-warning-box { margin: 0; }
+.providers-key-form .ui-warning-box { gap: 8px; margin: 0; padding: 12px 14px; line-height: 19px; }
+.providers-key-form .ui-warning-box > .lucide { margin-top: 1.5px; }
 .providers-key-form .ui-warning-box .providers-actions { margin-left: auto; }
 .providers-key-form .setup-key-error { display: flex; align-items: center; gap: 6px; margin: -8px 0 0; color: var(--danger); font: 400 13px/18px var(--font); }
 .providers-key-form .setup-key-error .lucide { flex: none; width: 15px; height: 15px; }
@@ -130,7 +133,7 @@
   .providers-row:not(.providers-row--wide) .providers-end .settings-row-menu-trigger { margin-right: -12px; }
   .providers-link { padding: 10px 0; margin: -10px 0; }
   .providers-code .setting-input, .providers-key-form label > input { height: 44px; font-size: 16px; }
-  .providers-key-form .search-picker-trigger { min-height: 44px; }
+  .providers-key-form .search-picker-trigger { min-height: 44px; font-size: 16px; }
 }
 
 .settings-page:has(> .settings-section .providers-row) > .settings-section { margin-bottom: 36px; }

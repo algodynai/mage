@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { getCurrentTools } from "@earendil-works/pi-ai-durable";
 import { expect, it, vi } from "vitest";
 import { fixtureThreadOwner, startDurableTestGateway } from "../test-utils/durable-gateway.js";
 import { runtimeFixture } from "../test-utils/durable-runtime.js";
@@ -1686,7 +1687,6 @@ it("marks a posted item with a page, by the tool and by a job script, and no oth
       button: "Two gates.\n\n" + button,
       "off at start": offAtStart,
       "no button": "```openui-lang\nroot = Text(\"Two gates\")\n```",
-      broken: "```openui-lang\nroot = Stack([send]\nsend = Button(\"Yes\n```",
       quoted: "> ```openui-lang\n> root = Button(\"Yes\")\n> ```",
       listed: "- Example:\n\n  ```openui-lang\n  root = Button(\"Yes\")\n  ```",
       plain: "Two gates are built.",
@@ -1697,7 +1697,7 @@ it("marks a posted item with a page, by the tool and by a job script, and no oth
     expect((await gateway.send("local", "Post it.", { clientSendId: "post" })).status).toBe(202);
     await gateway.waitForIdle("local");
     const posted = (await items(gateway)).filter(({ key }) => key) as (Loop & { page?: true })[];
-    expect(posted).toHaveLength(9);
+    expect(posted).toHaveLength(8);
     expect(posted.filter(({ page }) => page).map(({ key }) => key).sort()).toEqual(["button", "off at start", "tool"]);
     expect(posted.filter((item) => "page" in item && item.page !== true)).toEqual([]);
     for (const item of posted.filter(({ page }) => page)) {
@@ -1998,6 +1998,124 @@ it("gives no page to a stored question that has no reply ID, and a memory note w
     const body = JSON.stringify(await read(gateway, loop.id));
     expect(body).toContain("[Open the north gate]");
     expect(body).not.toContain("openui-lang");
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("saves a post with an empty optional field as a post without that field", async () => {
+  const gateway = await posting();
+  try {
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    const saved = async (key: string, extra: object) => {
+      expect(await post({ ...gate, key, ...extra })).toMatchObject({ status: 200 });
+      const item = (await items(gateway)).find((found) => found.key === key)!;
+      return { due: item.due, source: item.source, text: (await read(gateway, item.id) as Exchange).reply.text };
+    };
+    const bare = { due: undefined, source: undefined, text: gate.context };
+    expect(await saved("empty", { suggestedAnswer: "", due: "", source: { url: "", title: "" } })).toEqual(bare);
+    expect(await saved("blank", { suggestedAnswer: " \n ", due: "  ", source: { url: " \n", title: "Beds" } })).toEqual(bare);
+    expect(await saved("no title", { source: { url: source.url, title: " " } })).toEqual({ ...bare, source: { url: source.url } });
+
+    // An update with an empty field takes the stored value away, like an update without the field.
+    await saved("update", { suggestedAnswer: "North.", due: "2999-03-01", source });
+    expect(await saved("update", { suggestedAnswer: "", due: "", source: { url: "" } })).toEqual(bare);
+
+    for (const wrong of [{ due: "2027-02-30" }, { source: { url: "file:///etc/hosts" } }, { source: { title: "Beds" } }, { source: { url: "", title: 1 }, due: 5 }]) {
+      expect(await post({ ...gate, key: "wrong", ...wrong })).toMatchObject({ status: 400 });
+    }
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("tells the agent when to leave out the due date and the source", async () => {
+  const gateway = await posting();
+  try {
+    await list(gateway);
+    await ask(gateway, "Paint the shed.", "Done.");
+    await gateway.waitForIdle("local");
+    const post = getCurrentTools(gateway.requests.at(-1)!.messages).find(({ name }) => name === "open_loops_post")!;
+    expect(post.parameters).toMatchObject({ properties: {
+      due: { description: "YYYY-MM-DD. Only a date that you were given. Else leave it out." },
+      source: { description: "Only a page that you were given or have read. Else leave it out.",
+        properties: { url: { description: "http or https" } } },
+    } });
+  } finally {
+    await gateway.close();
+  }
+}, 40_000);
+
+const undrawable = "Seats.\n\n```openui-lang\nroot = Stack([$seat = \"Folding mats\"])\n```";
+const drawable = "Seats.\n\n```openui-lang\nroot = Text(\"Folding mats\")\n```";
+
+it("refuses a block that cannot be drawn, from the tool and the route, and saves the corrected post", async () => {
+  const gateway = await posting({ extraConfig: {} });
+  try {
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    const error = /^context: .*openui-lang block cannot be drawn/;
+    const ways = {
+      script: async (context: string) => await post({ ...gate, key: "script", context }),
+      route: async (context: string) => await outside(gateway, "local", { agent: "pilot", ...gate, key: "route", context }),
+    };
+    for (const way of Object.values(ways)) {
+      expect(await way(undrawable)).toMatchObject({ status: 400, body: { error: expect.stringMatching(error) } });
+    }
+    gateway.script({ tool: "open_loops_post", args: { ...gate, key: "tool", context: undrawable } }, "Refused.");
+    expect((await gateway.send("local", "Post it.", { clientSendId: "post" })).status).toBe(202);
+    await gateway.waitForIdle("local");
+    expect(JSON.stringify(gateway.requests.at(-1)!.messages.filter(({ role }) => role === "toolResult").at(-1)))
+      .toMatch(/context: .*openui-lang block cannot be drawn/);
+    expect((await items(gateway)).filter(({ key }) => key)).toEqual([]);
+
+    for (const way of Object.values(ways)) expect(await way(drawable)).toMatchObject({ status: 200 });
+    const [item] = (await items(gateway)).filter(({ key }) => key === "script");
+    // A refused update leaves the stored item as it was.
+    expect(await post({ ...gate, key: "script", question: "Which seat?", context: undrawable })).toMatchObject({ status: 400 });
+    expect((await items(gateway)).find(({ key }) => key === "script")).toEqual(item);
+    expect((await read(gateway, item!.id) as Exchange).reply.text).toBe(drawable);
+  } finally {
+    await gateway.close();
+  }
+}, 60_000);
+
+it("refuses a block without its fence lines, from the tool and the route", async () => {
+  const gateway = await posting({ extraConfig: {} });
+  try {
+    await list(gateway);
+    const post = await script(gateway, undefined);
+    const block = 'root = Stack([a])\na = Text("Folding mats")';
+    const error = /^context: .*no fence lines.*```openui-lang/;
+    // The apostrophe opens a string for a parser that starts at the first line.
+    for (const context of [block, "I don't know.\n\n" + block]) {
+      expect(await post({ ...gate, context })).toMatchObject({ status: 400, body: { error: expect.stringMatching(error) } });
+      expect(await outside(gateway, "local", { agent: "pilot", ...gate, context }))
+        .toMatchObject({ status: 400, body: { error: expect.stringMatching(error) } });
+    }
+    expect(await items(gateway)).toEqual([]);
+
+    const accepted = {
+      plain: "Two gates are built.",
+      table: "| Gate | Side |\n| -- | -- |\n| One | North |",
+      code: "```sh\nsow --crop kale\n```",
+      "code with root": '```\nroot = Text("x")\n```',
+      quoted: '> ```openui-lang\n> root = Text("Yes")\n> ```',
+      listed: '- Example:\n\n  ```openui-lang\n  root = Stack([send]\n  ```',
+      "lost part": '```openui-lang\nroot = Stack([a, b])\na = Text("Kept")\nb = Nothing()\n```',
+      device: "The disk is\nroot = /dev/sda1",
+      truth: "root = true",
+      call: "root = Max(a, b)",
+      words: "root = the base of the tree",
+      indented: 'Example:\n  root = Text("x")',
+      "indented code": '    root = Text("x")',
+      "space and tab": '  \troot = Text("x")',
+      "after an empty line": '\r\n    root = Text("x")',
+    };
+    for (const [key, context] of Object.entries(accepted)) {
+      expect(await post({ ...gate, key, context }), key).toMatchObject({ status: 200 });
+    }
   } finally {
     await gateway.close();
   }

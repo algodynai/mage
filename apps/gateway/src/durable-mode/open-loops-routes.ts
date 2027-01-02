@@ -4,7 +4,7 @@ import { getAgent, loadConfig } from "../config/index.js";
 import type { DurableWeb } from "../durable/web.js";
 import { canUseRooms } from "../rooms/access.js";
 import type { RoomStore } from "../rooms/store.js";
-import { personId, postOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
+import { personId, postAgentOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { openLoopExchange, readLoops, setOpenLoopHandled, setOpenLoopRead, type OpenLoopsInput } from "./open-loops.js";
 import { questionCheckOn } from "./questions.js";
 import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
@@ -44,7 +44,7 @@ export function createOpenLoopRoutes(deps: OpenLoopDeps): Hono {
   }
 
   /** A post or a withdraw outside a run: the account of the request is the person. */
-  async function outsideRun(c: Context, call: typeof postOpenLoop | typeof withdrawOpenLoop) {
+  async function outsideRun(c: Context, call: typeof postAgentOpenLoop | typeof withdrawOpenLoop) {
     const userId = await deps.getUserId(c);
     if (deps.isMultiUser() && (!userId || userId === "local")) return c.json({ error: "Unauthorized" }, 401);
     const body = outsideBody.safeParse(await c.req.json().catch(() => null)).data;
@@ -66,7 +66,7 @@ export function createOpenLoopRoutes(deps: OpenLoopDeps): Hono {
     }
   }
 
-  routes.post("/me/open-loops/posts", (c) => outsideRun(c, postOpenLoop));
+  routes.post("/me/open-loops/posts", (c) => outsideRun(c, postAgentOpenLoop));
   routes.delete("/me/open-loops/posts", (c) => outsideRun(c, withdrawOpenLoop));
   routes.get("/me/open-loops", async (c) => {
     const found = await caller(c);

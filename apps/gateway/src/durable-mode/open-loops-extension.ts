@@ -2,7 +2,7 @@ import type { DeliverySink, Extension, ExtensionAgentToolContext } from "@mage/s
 import { z } from "zod";
 import { readOpenLoops } from "./open-loops-read.js";
 import { startOpenLoopsTidy, stopOpenLoopsTidy } from "./open-loops-tidy.js";
-import { contextLimit, openLoopOffer, postJobAlert, postOpenLoop, settleJobAlert, tagOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
+import { contextLimit, openLoopOffer, postAgentOpenLoop, postJobAlert, settleJobAlert, tagOpenLoop, withdrawOpenLoop, type PostingRun } from "./open-loop-post.js";
 import { durableAgentEligible } from "./resolve.js";
 
 const postDescription =
@@ -34,9 +34,10 @@ const postFields = {
   question: text(240, "One sentence. The text of the list row."),
   context: text(contextLimit, "What the person needs to decide."),
   suggestedAnswer: text(1_000),
-  due: { type: "string", description: "YYYY-MM-DD" },
+  due: { type: "string", description: "YYYY-MM-DD. Only a date that you were given. Else leave it out." },
   source: {
     type: "object",
+    description: "Only a page that you were given or have read. Else leave it out.",
     properties: { url: { type: "string", description: "http or https" }, title: text(240) },
     required: ["url"],
   },
@@ -100,7 +101,7 @@ export const openLoopsExtension: Extension = {
         core: true,
         description: postDescription,
         parameters: parameters(["key", "question", "context"], postFields, multiUser),
-        execute: async (args, call) => postOpenLoop(postingRun(call), args),
+        execute: async (args, call) => postAgentOpenLoop(postingRun(call), args),
       },
       {
         name: "open_loops_withdraw",

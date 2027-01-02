@@ -239,6 +239,9 @@ function blockText({ code, closed }: VisualSource): string {
   }
 }
 
+/** Whether the drawing shows only that it cannot draw this block. A block that loses a part can still be used. */
+export const cannotBeDrawn = (source: VisualSource) => blockText(source) === NOT_DRAWN;
+
 /** The text between the drawn blocks and the blocks, in order. */
 function segments(text: string): (string | VisualSource)[] {
   const parts: (string | VisualSource)[] = [""];

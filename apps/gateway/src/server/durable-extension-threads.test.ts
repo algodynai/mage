@@ -475,6 +475,11 @@ it("takes a question only for a thread that the extension made for this person, 
     })).status).toBe(200);
     await context().postThreadQuestion!("pilot", bob, thread, change);
     expect(await context().waitingThreadQuestions!("pilot", bob)).toEqual([]);
+
+    // A block that a post of an agent cannot have does not stop the question of an extension.
+    const broken = "```openui-lang\nroot = Stack([send]\n```";
+    await context().postThreadQuestion!("pilot", bob, thread, { ...item, key: "broken", context: broken });
+    expect(await context().waitingThreadQuestions!("pilot", bob)).toEqual(["broken"]);
   } finally {
     await gateway.close();
   }

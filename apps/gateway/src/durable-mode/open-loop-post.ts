@@ -2,7 +2,9 @@ import type { AgentConfig, DeliveryDestination, DeliveryJob, GatewayConfig } fro
 import { getMultiUserRuntime } from "@mage/extension-multi-user/runtime-state";
 import { z } from "zod";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
-import { plainText, previewText } from "@mage/shared/plain-text";
+import { cannotBeDrawn, plainText, previewText } from "@mage/shared/plain-text";
+import { visualSource } from "@mage/shared/ui-fence";
+import { Lexer } from "marked";
 import { activityExcerpt } from "../durable/feed.js";
 import { oneLine } from "../history/condense.js";
 import type { DurableWeb } from "../durable/web.js";
@@ -17,6 +19,10 @@ import { durableAgentEligible, durableModeEnabledFor } from "./resolve.js";
 const realDate = (value: string) => new Date(value + "T00:00:00Z").toJSON()?.startsWith(value) === true;
 const key = z.string().trim().min(1).max(200);
 const person = z.string().trim().min(1).max(320).optional();
+/** A model fills an optional field with empty text rather than leave it out. It counts as left out. */
+const isBlank = (value: unknown) => typeof value === "string" && !value.trim();
+const maybe = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((value) => isBlank(value) ? undefined : value, schema.optional());
 
 /** A page of a drawn block and text around it fit in this. */
 export const contextLimit = 16_000;
@@ -35,12 +41,13 @@ export const postBody = z.object({
   key,
   question: z.string().trim().min(1).max(240),
   context: z.string().trim().max(contextLimit),
-  suggestedAnswer: z.string().trim().min(1).max(1_000).optional(),
-  due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDate, "due must be a real date").optional(),
-  source: z.object({
+  suggestedAnswer: maybe(z.string().trim().min(1).max(1_000)),
+  due: maybe(z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDate, "due must be a real date")),
+  // A source without a URL to open is no source.
+  source: z.preprocess((value) => isBlank((value as { url?: unknown } | undefined)?.url) ? undefined : value, z.object({
     url: z.string().url().max(2_000).refine((url) => /^https?:/i.test(url), "must be http or https"),
-    title: z.string().trim().min(1).max(240).optional(),
-  }).optional(),
+    title: maybe(z.string().trim().min(1).max(240)),
+  }).optional()),
   waiting: z.boolean().default(true),
   person,
 });
@@ -150,6 +157,39 @@ export async function postOpenLoop(run: PostingRun, args: unknown, job?: JobAler
   const created = await postQuestion(CONFIG_DIR, account(userId), { ...post, agentId: run.agent.id, agentName: run.agent.name }, where, now, job, ifWaiting);
   host?.questions.changed(run.agent.id, userId);
   return { person: { id: userId, name: roomPerson(userId).name }, status: created ? "new" : "updated" };
+}
+
+const blockError = "context: the openui-lang block cannot be drawn. Put each statement on its own line as name = value, " +
+  "define root and each name once, or write plain text.";
+
+const fenceError = "context: the openui-lang block has no fence lines. Put ```openui-lang on the line before it " +
+  "and ``` on the line after it.";
+
+/** Refuses a block that the person cannot see: one that cannot be drawn, or one that shows as its code. */
+function assertBlocksDraw(context: string, sent: string) {
+  for (const token of new Lexer().lex(context)) {
+    const block = visualSource(token);
+    if (block && cannotBeDrawn(block)) throw refuse(blockError);
+  }
+  // The trim of the stored context takes the indent of a first code block away. A code block never misses its
+  // fence lines, so such a text is read as the agent sent it.
+  const first = new Lexer().lex(sent).find(({ type }) => type !== "space");
+  const text = new Lexer().lex(first?.type === "code" ? sent : context)
+    .filter(({ type }) => type !== "code").map(({ raw }) => raw).join("");
+  // From that line on only: an apostrophe before it would open a string for the parser.
+  const start = text.search(/^root = /m);
+  if (start >= 0 && !cannotBeDrawn({ code: text.slice(start), closed: true })) throw refuse(fenceError);
+}
+
+/**
+ * A post that an agent makes itself, with its tool or from its shell: the agent can correct it, so a broken block is
+ * refused. The item of a job and of an extension thread goes to `postOpenLoop`, which takes each block.
+ */
+export async function postAgentOpenLoop(run: PostingRun, args: unknown) {
+  const sent = (args as { context?: unknown } | undefined)?.context;
+  const context = postBody.shape.context.safeParse(sent);
+  if (context.success) assertBlocksDraw(context.data, sent as string);
+  return postOpenLoop(run, args);
 }
 
 export async function withdrawOpenLoop(run: PostingRun, args: unknown) {

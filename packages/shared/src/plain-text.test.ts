@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { livePlainText, plainText, plainTextComponents, previewText } from "./plain-text.js";
+import { cannotBeDrawn, livePlainText, plainText, plainTextComponents, previewText } from "./plain-text.js";
 import { uiLibrary } from "./ui-catalog.js";
 import { allComponentsMessage } from "./testing/all-components.fixture.js";
 import { buttonMessage } from "./testing/button.fixture.js";
@@ -340,5 +340,15 @@ describe("plain text of a button", () => {
     ["a sentence over the text limit", `root = Button("Go", @ToAssistant(s + s + s + s + s))\ns = "${"x".repeat(45_000)}"`],
   ])("does not draw %s", (_name, source) => {
     expect(block(source)).toBe("This visual could not be drawn.");
+  });
+});
+
+describe("cannotBeDrawn", () => {
+  const drawn = (code: string) => !cannotBeDrawn({ code, closed: true });
+
+  it("is true for a block with no drawing, and false for one that only loses a part", () => {
+    for (const code of ["hello", "root = Card([])", "root = Stack([send]\nsend = Button(\"Yes"]) expect(drawn(code), code).toBe(false);
+    expect(drawn('root = Text("Two gates")')).toBe(true);
+    expect(drawn('root = Stack([a, b])\na = Text("Kept")\nb = Nothing()')).toBe(true);
   });
 });

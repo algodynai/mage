@@ -6,6 +6,11 @@ import { Route, Router } from "@solidjs/router";
 import { SessionSearch, openSessionSearch } from "./SessionSearch";
 import { saveDurableMode } from "../api/durable-mode";
 import { forgetGatewayList } from "../api/gateway";
+import { clearCached } from "../api/cache";
+import { startAgentActivity } from "../lib/agent-activity";
+import { resetCapabilitiesForTests, setCapabilitiesForTests } from "../lib/capabilities";
+import { resetExtensionItemsForTests } from "../lib/extension-items";
+import { resetSidebarArrangementForTests } from "../lib/sidebar-arrangement";
 import { defaultAvatarSources, defaultAvatarUrl } from "../lib/default-avatar.fixture";
 
 let container: HTMLDivElement;
@@ -327,7 +332,7 @@ describe("session search", () => {
     key("k");
     typeQuery("pears");
     await vi.advanceTimersByTimeAsync(200);
-    expect(container.textContent).toContain("No chat mentions “pears”");
+    expect(container.textContent).toContain("No chat or message matches “pears”");
     expect(container.textContent).toContain("Could not search mbp.");
     expect(container.querySelector('[role="alert"]')).toBeNull();
     localStatus = 500;
@@ -595,7 +600,7 @@ it("says Searching… with hits when only the session search is pending", async 
   typeQuery("revolut");
   await vi.advanceTimersByTimeAsync(200);
   expect(container.querySelectorAll('[role="option"]')).toHaveLength(1);
-  expect(container.querySelector('[role="status"]')?.textContent).toBe("Searching…");
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("Searching messages…");
 });
 
 it("stays silent about a failed source when the other one has hits", async () => {
@@ -690,7 +695,7 @@ it("walks current results and Older chats in order and opens the exact legacy an
   };
   const press = (key: string) => input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   const options = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="option"]'));
-  const group = () => container.querySelector('[role="group"]');
+  const group = () => container.querySelector('[role="group"]:last-of-type');
   const active = () => document.getElementById(input().getAttribute("aria-activedescendant") ?? "");
 
   await search();
@@ -764,4 +769,271 @@ it("keeps the previous hits while the query changes, and does not open them with
 
   typeQuery("");
   expect(container.querySelector('[role="status"]')).toBeNull();
+});
+
+describe("command palette", () => {
+  const now = Date.now();
+  const ago = (minutes: number) => now - minutes * 60_000;
+  const quiet = { running: false, lastResponseAt: 0, excerpt: "", unread: false, mainUnread: false };
+  const main = (minutes: number) => ({ ...quiet, mainMessageAt: ago(minutes), lastMessageAt: ago(minutes) });
+  const thread = (id: string, title: string, minutes: number, more: object) =>
+    ({ id, title, lastActivityAt: ago(minutes), excerpt: "Said", unread: false, working: false, ...more });
+  const room = (id: string, name: string, minutes?: number) => ({ id, name, role: "owner", ownerUserId: "local",
+    pinned: false, unread: false, working: false, roomWorking: false, ...(minutes ? { lastMessageAt: ago(minutes) } : {}) });
+
+  type World = {
+    agents: object[]; activity: Record<string, object>; threads: object[]; threadGateways: Record<string, boolean>;
+    rooms: object[]; linkedRooms: object[]; extensions: object[]; tabs: boolean;
+    chat: (url: string) => Promise<Response> | Response;
+  };
+  let world: World;
+  let feed: ReturnType<typeof startAgentActivity> | undefined;
+
+  beforeEach(() => {
+    setCapabilitiesForTests({ multiUser: false });
+    world = {
+      agents: [{ id: "iris", name: "Iris", role: "Assistant" }, { id: "jony", name: "Jony", role: "Design Agent" },
+        { id: "pom", name: "Pom" }],
+      activity: { iris: main(12), jony: main(64) },
+      threads: [thread("t1", "New sidebar", 8, { agentId: "jony" }),
+        thread("t2", "Empty thread", 1, { agentId: "jony", excerpt: undefined })],
+      threadGateways: {}, rooms: [room("web", "website", 20)], linkedRooms: [], extensions: [], tabs: false,
+      chat: () => answer([]),
+    };
+    let stored: object = { items: [], pinned: [], groups: [] };
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/me/durable-mode") return Response.json({ enabled: true, threadsAsTabs: world.tabs });
+      if (url === "/api/me/sidebar-arrangement") {
+        if (init?.method === "PUT") stored = JSON.parse(String(init.body));
+        return Response.json(stored);
+      }
+      if (url === "/api/me/agent-activity") {
+        return Response.json({ agents: world.activity, threads: world.threads, threadGateways: world.threadGateways });
+      }
+      if (url === "/api/agents") return Response.json(world.agents);
+      if (url === "/api/rooms") return Response.json({ items: world.rooms });
+      if (url === "/api/relay/gateways/mbp/api/rooms") return Response.json({ items: world.linkedRooms });
+      if (url === "/api/relay/gateways") {
+        return Response.json({ gateways: world.linkedRooms.length ? [{ name: "mbp" }] : [] });
+      }
+      if (url === "/api/me/sidebar-extensions") return Response.json({ extensions: world.extensions });
+      if (url.includes("chat-search")) return world.chat(url);
+      return Response.json({ items: [] });
+    });
+  });
+
+  afterEach(() => {
+    dispose?.();
+    dispose = undefined;
+    feed?.stop();
+    feed = undefined;
+    localStorage.clear();
+    clearCached();
+    resetSidebarArrangementForTests();
+    resetExtensionItemsForTests();
+    resetCapabilitiesForTests();
+  });
+
+  const options = () => Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'));
+  const names = () => options().map((option) => option.querySelector(".session-search-name, .session-search-title")?.textContent);
+  const selected = () => container.querySelector('[role="option"][aria-selected="true"] .session-search-name, [role="option"][aria-selected="true"] .session-search-title')?.textContent;
+  const press = (key: string) => input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const url = () => location.pathname + location.search + location.hash;
+
+  /** The palette on a page, with Natural conversations on and the activity read as the app does it. */
+  async function openPalette(path = "/chat/iris") {
+    history.replaceState({}, "", path);
+    const base = globalThis.fetch;
+    await saveDurableMode(true);
+    vi.stubGlobal("fetch", base);
+    feed = startAgentActivity(() => {});
+    mount();
+    key("k");
+    await vi.waitFor(() => expect(input()).not.toBeNull());
+  }
+  const listed = (expected: string[]) => vi.waitFor(() => expect(names()).toEqual(expected));
+
+  it("opens with the chats, newest message first, without the open one, and Enter opens the newest", async () => {
+    await openPalette();
+    await listed(["New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    expect(input().placeholder).toBe("Go to a chat or search messages");
+    expect(container.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Recent");
+    expect(container.querySelector('[role="group"]')).toBeNull();
+    expect(options().map((option) => option.textContent)).toEqual([
+      "New sidebarThread with Jony8m", "#websiteRoom20m", "JonyDesign Agent1h", "Empty threadThread with Jony", "PomAgent",
+    ]);
+    expect(options().map((option) => option.getAttribute("href"))).toEqual([
+      "/chat/jony?thread=t1", "/rooms/web", "/chat/jony", "/chat/jony?thread=t2", "/chat/pom",
+    ]);
+    expect(selected()).toBe("New sidebar");
+    press("Enter");
+    await vi.waitFor(() => expect(url()).toBe("/chat/jony?thread=t1"));
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it.each([false, true])("opens the main chat of a typed agent, also with a newer thread (tabs on: %s)", async (tabs) => {
+    world.tabs = tabs;
+    world.activity = { iris: main(12), jony: { ...main(64), unread: true, focusThread: "t1", lastResponseAt: ago(8) } };
+    await openPalette();
+    await listed(["New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    // The dot of the thread is not a dot of the main chat.
+    expect(options()[2]!.querySelector('[role="img"]')).toBeNull();
+    typeQuery("jony");
+    await listed(["Jony", "New sidebar", "Empty thread"]);
+    expect(container.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Results");
+    expect(container.querySelector('[role="group"] h2')?.textContent).toBe("Go to");
+    press("Enter");
+    await vi.waitFor(() => expect(url()).toBe("/chat/jony"));
+  });
+
+  it("shows five of seven or more name matches, and Show more opens the rest and selects the first new row", async () => {
+    world.agents = [];
+    world.threads = [];
+    world.rooms = Array.from({ length: 7 }, (_, index) => room(`r${index}`, `plan ${index}`, index + 1));
+    await openPalette("/agents");
+    await listed(["plan 0", "plan 1", "plan 2", "plan 3", "plan 4", "plan 5", "plan 6"]);
+    typeQuery("plan");
+    expect(options().map((option) => option.textContent).at(-1)).toBe("Show 2 more");
+    expect(options()).toHaveLength(6);
+    press("ArrowUp");
+    press("Enter");
+    expect(names()).toEqual(["plan 0", "plan 1", "plan 2", "plan 3", "plan 4", "plan 5", "plan 6"]);
+    expect(selected()).toBe("plan 5");
+    typeQuery("plan ");
+    typeQuery("pla");
+    expect(options()).toHaveLength(6);
+    world.rooms = world.rooms.slice(0, 6);
+    window.dispatchEvent(new Event("focus"));
+    await listed(["plan 0", "plan 1", "plan 2", "plan 3", "plan 4", "plan 5"]);
+  });
+
+  it("shows name matches while the message search runs, and late hits do not move the selection", async () => {
+    let reply!: (response: Response) => void;
+    world.chat = () => new Promise((resolve) => { reply = resolve; });
+    await openPalette();
+    await listed(["New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    typeQuery("jony");
+    expect(names()).toEqual(["Jony", "New sidebar", "Empty thread"]);
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Searching messages…");
+    press("ArrowDown");
+    await vi.waitFor(() => expect(reply).toBeDefined());
+    reply(answer([chatHit("Ask Jony", ago(1))]));
+    await listed(["Jony", "New sidebar", "Empty thread", "Pif"]);
+    expect(Array.from(container.querySelectorAll('[role="group"] h2'), (title) => title.textContent)).toEqual(["Go to", "Messages"]);
+    expect(selected()).toBe("New sidebar");
+
+    // The old hits are dimmed and do not open. A name match opens.
+    typeQuery("jony s");
+    expect(container.querySelector(".session-search-stale")?.textContent).toContain("Ask Jony");
+    expect(selected()).toBe("New sidebar");
+    press("ArrowDown");
+    press("Enter");
+    expect(url()).toBe("/chat/iris");
+    press("ArrowUp");
+    press("Enter");
+    await vi.waitFor(() => expect(url()).toBe("/chat/jony?thread=t1"));
+  });
+
+  it("keeps the name matches when the message search fails, and offers Try again", async () => {
+    world.chat = () => new Response(null, { status: 500 });
+    await openPalette();
+    await listed(["New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    typeQuery("web");
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t search your chats."));
+    expect(names()).toEqual(["website"]);
+    typeQuery("zzz");
+    world.chat = () => answer([]);
+    await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent)
+      .toBe("No chat or message matches “zzz”. Try fewer or different words."));
+  });
+
+  it("moves a chat to the top on a new message, and not when it opens", async () => {
+    await openPalette();
+    await listed(["New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    press("ArrowDown");
+    world.activity = { iris: main(12), jony: main(64), pom: main(1) };
+    feed!.refresh();
+    await listed(["Pom", "New sidebar", "website", "Jony", "Empty thread"]);
+    expect(selected()).toBe("website");
+    options()[3]!.click();
+    await vi.waitFor(() => expect(url()).toBe("/chat/jony"));
+    key("k");
+    // Iris is not open now, so it is back at the place of its last message.
+    await listed(["Pom", "New sidebar", "Iris", "website", "Empty thread"]);
+  });
+
+  const projects = { id: "projects", name: "Projects", status: "ok", entries: [],
+    types: [{ id: "project", name: "Project", icon: "square-kanban" }],
+    items: [
+      { type: "project", id: "p1", key: "ext/projects/project/p1", title: "Billing tests", lastMessage: "Passed",
+        activityAt: Date.now() - 300_000, question: "Ship it?", thread: { agentId: "lead", id: "th1" } },
+      { type: "project", id: "all", key: "ext/projects/list", title: "Projects", list: "project" },
+    ] };
+
+  it("shows a project once and opens its chat, and no list row", async () => {
+    world.extensions = [projects];
+    await openPalette();
+    await listed(["Billing tests", "New sidebar", "website", "Jony", "Empty thread", "Pom"]);
+    expect(options()[0]!.textContent).toBe("Billing testsProject5m");
+    expect(options()[0]!.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Needs you");
+    typeQuery("proj");
+    expect(names()).toEqual([]);
+    typeQuery("bill");
+    press("Enter");
+    await vi.waitFor(() => expect(url()).toBe("/chat/lead?thread=th1"));
+  });
+
+  it("shows and opens an agent, a room and a thread of a linked gateway", async () => {
+    world.agents = [{ id: "scout@mbp", name: "Scout", role: "Scouting", gateway: "mbp" }];
+    world.activity = { "scout@mbp": main(2) };
+    world.threadGateways = { mbp: true };
+    world.threads = [thread("t9", "Probe logs", 3, { agentId: "scout@mbp", gateway: "mbp", unread: true })];
+    world.rooms = [];
+    world.linkedRooms = [room("r9", "band", 4)];
+    const targets = ["/chat/scout%40mbp", "/chat/scout%40mbp?thread=t9", "/rooms/mbp/r9"];
+    await openPalette("/agents");
+    await listed(["Scout", "Probe logs", "band"]);
+    expect(options().map((option) => option.textContent)).toEqual([
+      "Scout@mbp · Scouting2m", "Probe logsThread with Scout3m", "#band@mbp · Room4m",
+    ]);
+    expect(options()[1]!.title).toContain("mbp");
+    expect(options()[1]!.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Unread");
+    for (const [index, target] of targets.entries()) {
+      if (index) {
+        history.replaceState({}, "", "/agents");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        key("k");
+        await listed(["Scout", "Probe logs", "band"]);
+      }
+      options()[index]!.click();
+      await vi.waitFor(() => expect(url()).toBe(target));
+    }
+  });
+
+  it("keeps a selected name match that a newer one pushes under Show more", async () => {
+    world.agents = [];
+    world.threads = [];
+    world.rooms = Array.from({ length: 6 }, (_, index) => room(`r${index}`, `plan ${index}`, index + 2));
+    await openPalette("/agents");
+    await listed(["plan 0", "plan 1", "plan 2", "plan 3", "plan 4", "plan 5"]);
+    typeQuery("plan");
+    press("ArrowUp");
+    expect(selected()).toBe("plan 5");
+    world.rooms = [...world.rooms, room("r6", "plan 6", 1)];
+    window.dispatchEvent(new Event("focus"));
+    await listed(["plan 6", "plan 0", "plan 1", "plan 2", "plan 3", "plan 4", "plan 5"]);
+    expect(selected()).toBe("plan 5");
+  });
+
+  it.each(["/chat/iris?session=old", "/chat/iris?run=job"])("lists the main chat of the agent on %s, which is not it", async (path) => {
+    await openPalette(path);
+    await listed(["New sidebar", "Iris", "website", "Jony", "Empty thread", "Pom"]);
+  });
+
+  it("has a close button for a phone", async () => {
+    await openPalette();
+    container.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
 });

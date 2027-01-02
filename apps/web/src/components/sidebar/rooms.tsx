@@ -23,6 +23,8 @@ export function roomSource(props: {
   now: number;
   relativeTime: (timestamp: number, now: number) => string;
   onSelect?: () => void;
+  /** Act as with "Show threads as tabs" off. */
+  tabsOff?: boolean;
 }): SidebarSourceFactory {
   return (host) => {
     const navigate = useNavigate();
@@ -74,7 +76,7 @@ export function roomSource(props: {
       let last = first;
       const room = () => last = rooms().get(key) ?? last;
       // An unreadable gateway keeps its last list on screen, so its run flag is stale.
-      const apart = () => threadsInSidebar(room().gateway);
+      const apart = () => threadsInSidebar(room().gateway, props.tabsOff);
       const working = () => (apart() ? room().roomWorking : room().working) === true && roomListLoaded(room().gateway);
       return {
         key,
@@ -83,6 +85,7 @@ export function roomSource(props: {
         get href() { return roomHref(room()); },
         get gateway() { return room().gateway; },
         about: "Room",
+        get palette() { return { at: room().lastMessageAt || undefined }; },
         get preview() {
           const last = room().lastMessage;
           // An older linked gateway leaves the field out, which is not the same as no message.

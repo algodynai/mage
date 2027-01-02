@@ -28,6 +28,8 @@ The account menu is at the bottom of the sidebar. In single-user mode, open
 **Local**. In either mode, choose **Light**, **Dark**, or **System** under
 **Theme**. The choice applies immediately and persists across reloads.
 
+### Search
+
 Search is the first navigation item, including in the collapsed sidebar. Click it
 or press Cmd+K (Ctrl+K on Windows/Linux) on any page except login to search your
 chat titles and user/assistant message text across accessible agents and chat
@@ -39,7 +41,19 @@ threads, rooms and room threads, on this gateway and on linked gateways. Closed 
 are included. A result opens the conversation at the message. The palette names a linked
 gateway that does not answer.
 
-The palette opens with a focused input and no recent-session list. Results show
+With Natural conversations on, the palette is also the way to switch chats. With an
+empty field it lists agents (their Main chat), rooms, open threads and extension items
+such as projects, newest message first, without the open chat. Cmd+K then Enter opens
+the newest other chat. A chat without a message is at the end. Opening a chat does not
+move it. The list is the same with **Show threads as tabs** on and off, and it includes
+linked gateways. A thread of a linked gateway without a thread list does not show.
+
+When you type, **Go to** shows matching names at once: agents first, then other names,
+then open threads whose agent or room also matches. From seven matches it shows five
+and **Show N more**. **Messages** and **Older chats** follow. On a phone the palette is
+full screen and has a close button.
+
+With Natural conversations off, the palette opens with a focused input and no recent-session list. Results show
 the chat label, agent, relative date and a highlighted content snippet. Durable
 Main results show a message snippet, agent, role and relative date, newest first.
 Message results come first. Session results retain title matches first. Use Up/Down and Enter, or click a result, to open the

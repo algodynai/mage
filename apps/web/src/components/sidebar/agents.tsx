@@ -40,6 +40,8 @@ export function agentSource(props: {
   now: number;
   relativeTime: (timestamp: number, now: number) => string;
   onSelect?: () => void;
+  /** Act as with "Show threads as tabs" off. */
+  tabsOff?: boolean;
   /** Only the sidebar says when a run ends. */
   announceFinish?: (text: string) => void;
 }): SidebarSourceFactory {
@@ -92,7 +94,7 @@ export function agentSource(props: {
       props.onSelect?.();
     };
     // With its threads in the sidebar, the row opens Main.
-    if (threadsInSidebar(linked?.gateway)) return go(null);
+    if (props.tabsOff || threadsInSidebar(linked?.gateway)) return go(null);
     // The activity of a linked agent can be a minute old, so its gateway must answer. The pointer already asked it.
     const known = linked ? undefined : knownAgentFocus(id);
     if (known !== undefined) {
@@ -271,7 +273,7 @@ export function agentSource(props: {
     const timestamp = () => (apart() ? entry()?.mainMessageAt : entry()?.lastMessageAt ?? entry()?.lastResponseAt) ?? 0;
     const exit = () => agentExitPhase(id);
     // With the threads in the sidebar, the row is about Main only.
-    const apart = () => threadsInSidebar(gateway());
+    const apart = () => threadsInSidebar(gateway(), props.tabsOff);
     const closing = () => exit()?.closing === true && !(apart() && exit()?.thread);
     const active = () => apart() ? mainWorking(entry()) : !!entry()?.running;
     const working = () => active() || closing();
@@ -294,6 +296,7 @@ export function agentSource(props: {
       href: `/chat/${encodeURIComponent(id)}`,
       get name() { return name(); },
       get gateway() { return gateway(); },
+      get palette() { return { at: timestamp() || undefined, main: true }; },
       get about() { return agent()?.role?.trim() || "Agent"; },
       get preview() {
         const activity = entry();

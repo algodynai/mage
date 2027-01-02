@@ -57,7 +57,7 @@ newer linked gateway as not available.
 
 ## New project on a linked gateway
 
-The [New project form](web-ui.md#new-project) can create a project on a linked gateway, as the account of the link. That gateway decides the leads and the folder right. Its folder path is a path on that computer. The linked gateway needs a version with the form and Natural conversations on for the account.
+The [New project form](web-ui.md#new-project) can create a project on a linked gateway, as the account of the link. That gateway decides the leads and the folder right. Its folder path is a path on that computer. The linked gateway needs a version with the form and Natural conversations on for the account. The form and the header of a project show the [model of the Lead](web-ui.md#new-project) with the models of that gateway; an older linked gateway has neither control.
 
 The folder picker of the form and of the Projects settings reads the folders of the linked gateway (`/api/projects/folders` and `/api/admin/projects/folders`). Recent folders are those of the account of the link. A linked gateway without these routes shows an error in the picker, and you can create the project without a folder.
 

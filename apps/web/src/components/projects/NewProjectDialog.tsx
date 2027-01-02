@@ -1,5 +1,6 @@
 /* New → New project. One dialog for the New menu and for Add on a group page. */
 import { createResource, createSignal, createUniqueId, For, Show } from "solid-js";
+import type { LeadModel } from "@mage/shared/types";
 import { createProject, fetchNewProject, NoAnswer, Refused } from "../../api/new-project";
 import { fetchFolderListing } from "../../api/folders";
 import { qualifiedAgentId, type GatewayName } from "../../api/gateway";
@@ -12,6 +13,7 @@ import { Modal } from "../ui/Modal";
 import { Select } from "../ui/Select";
 import { FolderBox, folderName } from "./Folder";
 import { FolderPicker } from "./FolderPicker";
+import { LeadModelFields } from "./LeadModelFields";
 import "./NewProjectDialog.css";
 
 const LEAD = "project-lead";
@@ -26,6 +28,8 @@ export function NewProjectDialog(props: {
   const [name, setName] = createSignal("");
   const [picked, setPicked] = createSignal<{ gateway: GatewayName } | undefined>(props.gateways.length > 1 ? undefined : { gateway: props.gateways[0] });
   const [chosenLead, setChosenLead] = createSignal<string>();
+  /** What the person set for the Lead. Empty, the project follows the Lead. */
+  const [leadModel, setLeadModel] = createSignal<LeadModel>({});
   const [error, setError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
   const [nameInput, setNameInput] = createSignal<HTMLInputElement>();
@@ -49,6 +53,7 @@ export function NewProjectDialog(props: {
   function pick(gateway: GatewayName) {
     setPicked({ gateway });
     setChosenLead(undefined);
+    setLeadModel({});
     setError("");
   }
   // The faces only. Read after the options, because that read can set up Project Lead. The form does not wait.
@@ -67,6 +72,11 @@ export function NewProjectDialog(props: {
     const offered = offeredLeads();
     return offered.find((item) => item.id === chosenLead())?.id ?? offered.find((item) => item.id === LEAD)?.id;
   };
+  /** Another Lead starts with its own setting. */
+  function chooseLead(next: string) {
+    if (next !== lead()) setLeadModel({});
+    setChosenLead(next);
+  }
   const folder = () => picked() && folders().get(picked()!.gateway);
   function setFolder(path: string | undefined) {
     const next = new Map(folders());
@@ -102,6 +112,8 @@ export function NewProjectDialog(props: {
     try {
       const project = await createProject(target.gateway, {
         title: name().trim(), lead: chosen, ...(options()?.chooseFolder && folder() && { folder: folder() }),
+        // An older gateway refuses a create with an unknown field.
+        ...(Object.keys(leadModel()).length && { leadModel: leadModel() }),
       });
       await props.onCreate(qualifiedAgentId(project.leadAgentId, target.gateway), project.threadId);
     } catch (reason) {
@@ -176,11 +188,15 @@ export function NewProjectDialog(props: {
             <Show when={!options() || options()!.leads.length} fallback={
               <p class="np-help">No agent can lead your project yet. Ask a superadmin for help.</p>
             }>
-              <Select aria-label="Who leads it" options={leads()} value={lead()} onChange={setChosenLead}
+              <Select aria-label="Who leads it" options={leads()} value={lead()} onChange={chooseLead}
                 disabled={!options() || saving()} placeholder="Choose a lead" />
             </Show>
           </Show>
         </div>
+        <Show when={options() && lead()}>
+          <LeadModelFields gateway={picked()!.gateway} lead={lead()!} leadName={offeredLeads().find((item) => item.id === lead())!.name}
+            value={leadModel()} disabled={saving()} onChange={setLeadModel} />
+        </Show>
       </>}>{(problem) => <div class="np-problem" role="alert">
         <Show when={problem().away} fallback={<p>{(problem() as { text: string }).text}</p>}>
           <p>{gatewayName()} isn't answering. Check that it's awake and online.</p>

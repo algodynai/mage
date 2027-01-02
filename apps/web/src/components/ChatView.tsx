@@ -129,6 +129,10 @@ import {
 } from "../lib/attachments";
 import { createChatAttachmentRuntime, type PendingFile } from "../lib/chat-runtime";
 import { impersonationStatus } from "./ImpersonationBanner";
+import { rawAgentId } from "../api/gateway";
+import { Portal } from "solid-js/web";
+import { leadModelText } from "./projects/lead-model-text";
+import { LeadModelDialog } from "./projects/LeadModelDialog";
 import { SuggestionCards } from "./SuggestionCards";
 import { reducedMotion } from "./viewer/stage";
 import { showToast } from "../lib/toast";
@@ -1148,6 +1152,26 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   const threadExtensionOff = () => threadId() ? feed()?.threadExtensionOff() : undefined;
   const composerBlocked = () => !!threadExtensionOff();
   const projectTitle = () => projectItem()?.item.title ?? feedChat()?.project()?.title;
+  /** The Lead setting of the open project. An older gateway gives none, and an archived project takes no new one. */
+  const leadSetting = () => {
+    const project = projectItem() && !threadExtensionOff() ? feedChat()?.project() : undefined;
+    if (!project?.id || !project.leadDefault || project.archived) return;
+    return { projectId: project.id, saved: project.leadModel, text: leadModelText(project.leadModel, project.leadDefault) };
+  };
+  /** The open Model & thinking dialog, with the setting as it was at the click. */
+  const [leadDialog, setLeadDialog] = createSignal<Omit<Parameters<typeof LeadModelDialog>[0], "onClose" | "onSaved"> & { session: string }>();
+  function openLeadDialog() {
+    const setting = leadSetting();
+    const item = projectItem();
+    if (!setting || !item) return;
+    const gateway = item.extension.gateway;
+    setLeadDialog({ session: currentSession(), gateway, lead: rawAgentId(params.agentId, gateway),
+      leadName: agent.latest?.name ?? "the Lead", projectId: setting.projectId, saved: setting.saved });
+  }
+  function leadSaved() {
+    setLeadDialog(undefined);
+    feedChat()?.watch?.refresh(true);
+  }
   const projectWelcome = () => !!projectItem() && !feedChat()?.project()?.archived && !composerBlocked();
   const projectsFeaturesHref = () => {
     if (threadExtensionOff()?.id !== "projects" || !extensionsAgent()) return;
@@ -2278,16 +2302,32 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
         <Show when={!isPhone() && agent.latest?.name}>{(name) =>
           <span class="item-lead">{itemPage()!.extension.gateway ? "· " : ""}Led by {name()}</span>
         }</Show>
+        <Show when={!isPhone() && leadSetting()}>{(setting) =>
+          <button type="button" class="item-lead-model" aria-label={`Model & thinking: ${setting().text}`}
+            title={setting().text} disabled={!!impersonationStatus()?.active} onClick={openLeadDialog}>
+            <span>{setting().text}</span><Icon name="chevron-down" aria-hidden="true" />
+          </button>
+        }</Show>
       </div>
       {panelButtons()}
       <Show when={isPhone()}>
         <ChatSettingsMenu chatOnly agentId={params.agentId} onPick={startFreshChat}
           triggerRef={(element) => { moreButton = element; }}
-          phoneTools={extensionsGateway() || askAccess.links().length > 0 ? deviceMenuItem : undefined} />
+          phoneTools={leadSetting() || deviceTools() ? itemMenuItems : undefined} />
         <PanelButtons host={panels} phone />
       </Show>
     </div>
   );
+  const deviceTools = () => !!extensionsGateway() || askAccess.links().length > 0;
+  const itemMenuItems = (close: () => void) => <>
+    <Show when={leadSetting()}>
+      <button type="button" role="menuitem" disabled={!!impersonationStatus()?.active}
+        onClick={() => { close(); moreButton?.focus(); openLeadDialog(); }}>
+        <Icon name="cpu" aria-hidden="true" />Model & thinking
+      </button>
+    </Show>
+    <Show when={deviceTools()}>{deviceMenuItem(close)}</Show>
+  </>;
   const deviceMenuItem = (close: () => void) => (
     <button type="button" role="menuitemcheckbox" aria-checked={panels.isOpen("device")}
       onClick={() => { close(); panels.open("device", moreButton); }}>
@@ -2705,6 +2745,10 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       {body()}
       <panels.Dialog />
       <DashboardDialogs state={dashboards} />
+      {/* Outside the header, so that it covers the page. */}
+      <Show when={leadDialog()?.session === currentSession() && leadDialog()} keyed>{(open) =>
+        <Portal><LeadModelDialog {...open} onClose={() => setLeadDialog(undefined)} onSaved={leadSaved} /></Portal>
+      }</Show>
     </DashboardAnnotationsContext.Provider>
   );
 }

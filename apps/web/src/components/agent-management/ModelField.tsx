@@ -52,15 +52,16 @@ export function reasoningLabel(value: string) {
   return reasoningOptions.find(([key]) => key === value)?.[1] ?? value;
 }
 
-export function ReasoningField(props: { value: string | null; excludeMax?: boolean; disabled?: boolean; onChange: (value: ThinkLevel | null) => void }) {
+export function ReasoningField(props: { value: string | null; label?: string; firstLabel?: string; excludeMax?: boolean; disabled?: boolean; onChange: (value: ThinkLevel | null) => void }) {
   const value = () => props.value ?? "";
-  const label = () => reasoningLabel(value());
-  return <SearchPicker label="Reasoning" searchLabel="Search reasoning levels" placeholder="Default" disabled={props.disabled}
+  const named = (key: string) => key === "" && props.firstLabel ? props.firstLabel : reasoningLabel(key);
+  const label = () => named(value());
+  return <SearchPicker label={props.label ?? "Reasoning"} searchLabel="Search reasoning levels" placeholder="Default" disabled={props.disabled}
     selected={value()} selectionLabel={label()} summary={<span>{label()}</span>}
     groups={(query) => [{
       id: "reasoning",
-      rows: reasoningOptions.filter(([key, label]) => (!props.excludeMax || key !== "max") && label.toLowerCase().includes(query.trim().toLowerCase()))
-        .map(([key, label]) => ({ id: key || "default", value: key, content: label })),
+      rows: reasoningOptions.filter(([key]) => (!props.excludeMax || key !== "max") && named(key).toLowerCase().includes(query.trim().toLowerCase()))
+        .map(([key]) => ({ id: key || "default", value: key, content: named(key) })),
     }]}
     onSelect={(key) => props.onChange(reasoningOptions.find(([value]) => value === key)?.[0] || null)} />;
 }

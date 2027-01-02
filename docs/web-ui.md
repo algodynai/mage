@@ -240,6 +240,7 @@ Its page is at `/items/<extension>/<type>/<id>`. Mage draws it from the sidebar 
 A chat whose agent and thread are those of an [item that opens a thread](extensions.md#items-that-open-a-thread) is the page of that item.
 
 - The header has the icon of the item, its name, `@gateway` for a linked one and `Led by <agent>`. The browser tab has the name. There are no thread tabs, thread menu or agent panels.
+- The header of a project shows the model ID and the thinking level of its Lead after `Led by <agent>`, for example `claude-opus-5-5 · High`. A CLI has its name first. `(default)` means that the project follows its lead agent. A click opens **Model & thinking**. On a phone, it is an item in the More menu. **Save** applies from the next message. **Use <lead>’s default** and **Save** remove the setting of the project. An archived project has no control. While you view the app as another person, the control is disabled.
 - Each reply has the avatar and the `role` of the item, or else the name of the agent. It shows again above text that follows worker rows. The message box says `Message the Lead…`.
 - Subagents are called workers in the strip, the rows and the reports.
 - A `panel` of the item has one button. On a desktop it opens at half of the chat area, where the chat keeps at least 480 px beside a project Board. Drag its edge or use the arrow keys to resize it, and double-click the edge to reset it. It has no title row. It covers the chat on a phone. See [Project board](#project-board) for the Projects opening rules. Device access and Agent Conversations open from their cards and rows. The **Full access** warning button stays.
@@ -553,6 +554,8 @@ A run of an agent on a linked gateway shows its steps and files in the run detai
 ### New project
 
 **New** then **New project**, **Add** on a group page, or **New project** on the [Projects page](#page-of-a-list) opens the form. The entry and the button show when one gateway or more lets you start a project. They are not there while you view the app as another person. The form asks for a name, the gateway (only with a linked gateway, and nothing is picked at first), an optional folder (only when you can choose folders) and the lead. **Create project** makes the project on that gateway and opens its chat. From **Add**, the project goes to the top of the group. A linked gateway that does not answer stays a choice, with **Try again**.
+
+Below the lead, **Model** and **Thinking** set what the Lead of this project runs on. They start with the setting of the lead agent, and you can leave them alone. A change of the gateway or of the lead removes your choice. A pick of the model of the lead agent, or the **Default** row of **Thinking**, makes the project follow its lead again. **Use <lead>’s default** does that for both. **Create project** does not wait for the model list. With a list that fails, the form says **Couldn’t load models.** and has **Try again**.
 
 The folder box opens the folder picker for the chosen gateway. A line below a chosen folder tells if Mage makes it, if another project of yours works there, or if it is a Git repo.
 

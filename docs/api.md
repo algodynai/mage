@@ -1343,7 +1343,7 @@ that the agent gets. `values` is an object with string, number, boolean or
 `null` values. Its JSON form has a limit of 32 KB.
 
 The gateway returns `400` for a wrong form and for the text `/stop` or `/abort`.
-It also returns `400` for an answer in a legacy chat, a Room or a new thread. A
+It also returns `400` for an answer in a legacy chat or a new thread. For rooms, see [Rooms](#rooms). A
 WebSocket send to Durable Main with an answer gets `send_rejected`. The gateway returns `404` when `to.message` is not a reply of the agent
 with a drawn block. It returns `409` while the run of that reply is live. A
 reply that a person stopped takes an answer.
@@ -1848,7 +1848,7 @@ available independently of the Durable mode preference.
 | `GET /api/rooms/:roomId/channels` | | `{ items: ChannelBinding[] }` |
 | `PUT /api/rooms/:roomId/channels` | `{ surface, workspace, channelId }` | `ChannelBinding` |
 | `DELETE /api/rooms/:roomId/channels/:bindingId` | | `{ ok: true }` |
-| `POST /api/rooms/:roomId/messages` | `{ clientSendId, message }` | `{ id, seq, duplicate }`. An archived room answers 409 `Room is archived`, and ignores channel mentions and thread messages the same way. Runs already in flight may still add their reply. |
+| `POST /api/rooms/:roomId/messages` | `{ clientSendId, message, answer? }` | `{ id, seq, duplicate }`. An archived room answers 409 `Room is archived`, and ignores channel mentions and thread messages the same way. Runs already in flight may still add their reply. |
 | `DELETE /api/rooms/:roomId/messages/:messageId/mentions/:agentId` | | `{ ok: true }` |
 | `GET /api/rooms/:roomId/feed` | | `FeedWindow` |
 | `GET /api/rooms/:roomId/feed/messages/:messageId` | | `FeedDetail` |
@@ -1856,7 +1856,7 @@ available independently of the Durable mode preference.
 | `GET /api/rooms/:roomId/threads` | | `{ items: ThreadDescription[] }` |
 | `GET /api/rooms/:roomId/threads/:threadId/feed` | | `FeedWindow` |
 | `GET /api/rooms/:roomId/threads/:threadId/feed/messages/:messageId` | | `FeedDetail` |
-| `POST /api/rooms/:roomId/threads/:threadId/messages` | `{ clientSendId, message }` | `{ id, seq, duplicate }` |
+| `POST /api/rooms/:roomId/threads/:threadId/messages` | `{ clientSendId, message, answer? }` | `{ id, seq, duplicate }` |
 | `POST /api/rooms/:roomId/threads/:threadId/rename` | `{ title }` | Thread description. Needs `write` or `owner`, so a `read` member gets 403. A blank or missing title returns 400. |
 | `POST /api/rooms/:roomId/threads/:threadId/close` | `{ generation }` | Thread description |
 | `POST /api/rooms/:roomId/threads/:threadId/reopen` | | Thread description |
@@ -1959,6 +1959,21 @@ An agent message in the feed has `agentId` and `mentions`. A mention can have th
 | `agentRunId` | The stored agent run, when an agent mention started it |
 | `cancelBy` | On a `received` mention of an agent: the user who may cancel it, besides the room owner |
 | `notStarted` | `{ reason: "hop_limit" \| "offline" \| "not_allowed", text }` |
+
+#### Answer a drawn block in a room
+
+Both message routes take the same optional `answer` as the chat route. `to.message` is the ID of an agent message with a drawn block in this room (`r_12`) or this thread (`t_3`). The access checks are those of a typed message.
+
+The gateway puts the mention of the agent who wrote the page in front of `message`, unless `message` has it already. No other `@name` in the text wakes anyone.
+
+A success returns the usual body and the saved record in `answered`: `{ by: { id, name }, at, values }`. The feed item of the page has the same `answered`. A retry with the same `clientSendId` returns the same record.
+
+| Status | Case |
+| --- | --- |
+| 400 | A wrong form, or the text `/stop`. |
+| 404 | `to.message` is not in this room or thread, is a message of a person, or has no drawn block. |
+| 409 `{ error, answered }` | The page already has an answer. No message is saved. |
+| 409 `{ error }` | The agent left the room or its gateway is offline, the room is archived, or the `clientSendId` is that of another message. Nothing is saved. |
 
 #### Room runs
 

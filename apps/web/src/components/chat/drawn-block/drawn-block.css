@@ -261,7 +261,7 @@
 
   & .g-toggle { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
   & .g-toggle input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
-  & .g-toggle ~ p { padding-left: 24px; }
+  & .g-toggle ~ p:not(.g-btn-error) { padding-left: 24px; }
   & .g-toggle + p { margin-top: -4px; }
   & :is(input, select, textarea, button):disabled { cursor: default; }
   & :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

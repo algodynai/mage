@@ -23,8 +23,6 @@ import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   type ChatAnswer,
 } from "@mage/shared";
 import { drawingText } from "@mage/shared/ui-drawing";
-import { visualSource } from "@mage/shared/ui-fence";
-import { marked } from "marked";
 import { CONFIG_DIR, getAgent, loadConfig, resolveWorkspaceDir } from "../config/index.js";
 import { durableAgentEligible, durableModeFor } from "../durable-mode/resolve.js";
 import { isSafeModelAccessError } from "../desktop/model-auth.js";
@@ -46,7 +44,7 @@ import { contextDetails } from "./context-details.js";
 import { cliSessionCeiling, preventRuntimeReplay, RuntimeDoc, type RuntimeLiveTools } from "./runtime.js";
 import { COMPACTION_MEMORY_CHARS, compactionInputCeiling, createMainCompactionSettings, keptLoadedTools, summarizeCompaction } from "./compaction.js";
 
-import { DurableAttachmentError, ThreadError, type DurableWebInput, type WebSender } from "./contract.js";
+import { hasDrawnBlock, DurableAttachmentError, ThreadError, type DurableWebInput, type WebSender } from "./contract.js";
 import type { GatewayExtensionContext } from "../extensions/context.js";
 import { getBuiltInExtensionRegistrations, isExtensionLoaded } from "../extensions/registry.js";
 import { requireActorExecution, userMayReadTeamRuns, type ExtensionRuntime } from "../extensions/runtime.js";
@@ -4360,11 +4358,6 @@ export async function accountName(userId: string) {
   const { getMultiUserRuntime, getUser } = await import("@mage/extension-multi-user");
   const runtime = getMultiUserRuntime();
   return runtime && getUser(runtime.db, userId)?.name.trim();
-}
-
-/** The web app draws a fence of the top level only, so a quoted or listed one is an example. */
-function hasDrawnBlock(text: string) {
-  return marked.lexer(text).some((token) => visualSource(token) !== undefined);
 }
 
 /** An addition must not wait in the inbox and join a later request. */

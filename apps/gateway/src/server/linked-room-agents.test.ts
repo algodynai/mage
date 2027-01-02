@@ -508,3 +508,38 @@ it("attaches from the dialing gateway to a room host that lends no agents", asyn
     await hub.close();
   }
 }, 35_000);
+
+it("saves an answer to a linked agent only while its gateway is reachable, and gives it the sentence", async () => {
+  const { hub, desktop, transport } = await linkedGateways({ switchable: true });
+  try {
+    const { path, present, feed, post, answered } = await threadRoom(desktop);
+    const reply = "Pick a glaze.\n\n```openui-lang\nroot = Card([])\n```";
+    hub.script(reply, "Celadon it is.");
+    await post("ask", "@iris show the glazes.");
+    await answered(reply);
+    const page = (await feed()).items.at(-1)!.id;
+    const press = () => desktop.request(path + "/messages", json("POST", {
+      clientSendId: "pick", message: "I pick celadon.", answer: { to: { message: page }, values: { glaze: "celadon" } },
+    }));
+
+    transport!.setOnline(false);
+    await present(0);
+    const refused = await press();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "Iris is not available in this room now." });
+    expect((await feed()).items).toHaveLength(2);
+
+    transport!.setOnline(true);
+    await present(1);
+    const response = await press();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ answered: { values: { glaze: "celadon" } } });
+    await answered("Celadon it is.");
+    expect(JSON.stringify(hub.requests.at(-1)?.messages)).toContain("@iris I pick celadon.");
+    expect((await feed()).items[1]).toMatchObject({ id: page, answered: { values: { glaze: "celadon" } } });
+  } finally {
+    transport?.close();
+    await desktop.close();
+    await hub.close();
+  }
+}, 40_000);

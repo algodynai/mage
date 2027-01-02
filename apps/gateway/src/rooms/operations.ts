@@ -1,8 +1,8 @@
-import { agentRoomMentions, roomMentions, UserFacingError } from "@mage/shared";
+import { agentRoomMentions, roomMentionId, roomMentions, UserFacingError, type ChatAnswer } from "@mage/shared";
 import { assertCliRuntimeRun } from "../agent-management/cli-runtimes.js";
 import { validName } from "../chat-projects/routes.js";
 import { getAgent } from "../config/index.js";
-import type { WebSender } from "../durable/contract.js";
+import { hasDrawnBlock, type WebSender } from "../durable/contract.js";
 import { agentConversationsOn } from "../durable/hop-limit.js";
 import type { RoomMessageAttachment } from "./projection.js";
 import { RoomAgentConflict, type RoomAgentInput, type RoomStore } from "./store.js";
@@ -62,13 +62,21 @@ export function setRoomArchived(rooms: RoomStore, roomId: string, userId: string
 export async function postRoomMessage(rooms: RoomStore, post: {
   roomId: string; userId: string; text: string; producerId: string; author: WebSender;
   threadId?: string; attachments?: RoomMessageAttachment[];
+  /** Answers a drawn block: `text` then mentions the agent who wrote it, and no other agent. */
+  answer?: ChatAnswer;
   /** Set for a post of an agent. `author` is then the agent, and `starter` is the user that it acts for. */
   agentPost?: { agentId: string; starter: WebSender };
 }) {
-  const { roomId, userId, text, agentPost } = post;
+  const { roomId, userId, agentPost, answer } = post;
+  let { text } = post;
   const members = rooms.memberships(roomId);
+  const page = answer && rooms.message(roomId, answer.to.message, post.threadId);
+  // A "user" row with an agent ID is a post that an agent made for a user, and shows as a message of the agent.
+  const asker = page && (page.authorKind === "agent" || page.authorKind === "user") ? page.agentId ?? undefined : undefined;
+  if (answer && (!asker || !hasDrawnBlock(page!.text))) throw new RoomOperationError("This message has no block to answer", 404);
+  if (asker && !roomMentions(text, [asker]).length) text = `@${roomMentionId(asker)} ${text}`;
   // The text of an agent follows the mention rules for agents: code, quotes and links ask nobody.
-  const mentions = agentPost && (agentConversationsOn()
+  const mentions = asker ? [asker] : agentPost && (agentConversationsOn()
     ? agentRoomMentions(text, rooms.mentionableAgents(roomId).filter((agentId) => agentId !== agentPost.agentId &&
         rooms.present(rooms.membership(roomId, agentId)!)))
     : []);
@@ -86,5 +94,6 @@ export async function postRoomMessage(rooms: RoomStore, post: {
   if (!rooms.mayAccess(roomId, userId)) throw new RoomOperationError("Room not found", 404);
   if (rooms.isArchived(roomId)) throw new RoomOperationError("Room is archived", 409);
   return rooms.append(roomId, post.producerId, post.author, text,
-    { kind: "user", attachments: post.attachments, ...(agentPost && { agentPost, mentions }) }, post.threadId);
+    { kind: "user", attachments: post.attachments, mentions, ...(agentPost && { agentPost }),
+      ...(answer && { answer: { to: answer.to.message, values: answer.values, asker: { id: asker!, name: page!.authorName } } }) }, post.threadId);
 }

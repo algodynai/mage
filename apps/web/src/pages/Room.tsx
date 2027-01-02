@@ -2,12 +2,12 @@ import { useIsPhone } from "../lib/viewport";
 import { Icon, type IconName } from "../components/ui/Icon";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
-import type { FeedItem, FeedWindow } from "@mage/shared/types";
+import type { FeedItem, FeedWindow, Answered, ChatAnswer } from "@mage/shared/types";
 import { dropCached, loadCached, peekCached, putCached } from "../api/cache";
 import { getDurableMode, useDurableMode } from "../api/durable-mode";
 import { subscribeToRoomFeed } from "../api/feed";
 import { archiveRoom, fetchRoom, fetchRoomFeed, fetchRoomFiles, fetchRoomMessage, fetchRoomRecipients, markRoomRead, postRoomMessage,
-  roomAgentMention, roomFileHref, roomHref, saveRoomSharing, uploadRoomFile, type RoomDetail, type RoomRef, type RoomScope, type RoomThread } from "../api/rooms";
+  roomAgentMention, roomFileHref, roomHref, saveRoomSharing, uploadRoomFile, type RoomDetail, type RoomRef, type RoomScope, type RoomThread, linkedAway } from "../api/rooms";
 import { RoomMessageContent, type RoomRunSelection, type RoomTurnSelection } from "../components/rooms/MentionPill";
 import { RoomAgentAvatar, RoomFaces, RoomPersonAvatar } from "../components/rooms/RoomAgentAvatar";
 import { agentConversationsOff, isSingleUser, useRequester } from "../lib/requester";
@@ -740,6 +740,34 @@ function RoomView(props: { room: RoomRef }) {
               return linked && linked.replyCount ? <RoomThreadLink thread={linked} agents={profiles()} people={context().people}
                 onOpen={() => void threads.open(linked.id)} /> : undefined;
             };
+            /** What the pane does after a send: the composer and the button of a page. */
+            function showSent() {
+              if (threadId) threads.refresh(true);
+              if (!connected && !openingSource && !feedLifetime.signal.aborted && !feed.lost()) {
+                feed.disconnected();
+                if (sourceId) {
+                  clearFeedCentering(scroller);
+                  setFollowing(true);
+                }
+                void feed.openTail();
+              }
+            }
+            async function postAnswer(answer: ChatAnswer, sentence: string, clientSendId: string) {
+              try {
+                const { answered } = await postRoomMessage(scope, clientSendId, sentence, undefined, answer);
+                if (answered) feed.recordAnswer(answer.to.message, answered);
+              } catch (error) {
+                const { status, answered, refusal } = error as { status?: number; answered?: Answered; refusal?: string };
+                // Another send answered this page first. Its answer shows, and this is no failure.
+                // Without a text of the gateway, the block shows its own.
+                if (status !== 409 || !answered) {
+                  // A relay gives a code, not words, for a linked gateway that it cannot reach.
+                  throw new Error(refusal && linkedAway.includes(refusal) ? `The gateway “${room.gateway}” did not answer.` : refusal ?? "");
+                }
+                feed.recordAnswer(answer.to.message, answered);
+              }
+              showSent();
+            }
             const reveal = createScrollReveal();
             return <>
               <div class="chat-body room-body">
@@ -759,6 +787,8 @@ function RoomView(props: { room: RoomRef }) {
                     }} />}</Show>
                   <Show when={feed.hasBefore()}><Button onClick={() => { setFollowing(false); void feed.loadBefore(); }}>Load earlier messages</Button></Show>
                   <FeedTranscript agentId="" feed={feed} details={details} sending={false}
+                    drawBlocks controls={!context().archived && !impersonationStatus()?.active} onAnswer={postAnswer}
+                    answeredBy={(record) => record.by.id === viewerId() ? undefined : record.by.name}
                     mode={detailLevel()} appViews={appViews} flashing={flashing()} onUserMessage={async () => {}} showAssistantSender showUserActions
                     precedingTimestamp={threadId ? activeThread()?.fork?.timestamp : undefined}
                     onStartThread={threadId || context().archived || impersonationStatus()?.active ? undefined : (id) => void threads.start(id)}
@@ -781,8 +811,8 @@ function RoomView(props: { room: RoomRef }) {
                           name: profiles().find((agent) => agent.id === request().agentId)?.name ?? request().agentId })}>
                         <Icon name="list" aria-hidden="true" />
                       </button>}</Show>}
-                    assistantContent={(item, text) => <RoomMessageContent room={scope} item={item} text={text} agents={profiles()}
-                      status={feed.roomStatus()} viewerId={viewerId()} owner={context().role === "owner"} onOpenRun={openRun} />}
+                    assistantContent={(item, text, drawing) => <RoomMessageContent room={scope} item={item()} text={text()} drawing={drawing()}
+                      agents={profiles()} status={feed.roomStatus()} viewerId={viewerId()} owner={context().role === "owner"} onOpenRun={openRun} />}
                     showAttachmentCards resolveUserAttachmentUrl={(file) => roomFileHref(room, file.fileId!)}
                     roomReplyFiles={(reply) => <For each={fileIdsByReply().get(reply.id)}>{(id) =>
                       <Show when={filesById().get(id)}>{(file) => <RoomFileCard file={file()} onOpen={() => openFileCard(id)} />}</Show>
@@ -852,15 +882,7 @@ function RoomView(props: { room: RoomRef }) {
                 onAddAgent={context().role === "owner" ? openRoom : undefined}
                 onSend={async (message, id, selected) => {
                   await sendWithFiles(() => scope, id, message, selected);
-                  if (threadId) threads.refresh(true);
-                  if (!connected && !openingSource && !feedLifetime.signal.aborted && !feed.lost()) {
-                    feed.disconnected();
-                    if (sourceId) {
-                      clearFeedCentering(scroller);
-                      setFollowing(true);
-                    }
-                    void feed.openTail();
-                  }
+                  showSent();
                 }} />
               </Show>
             </>;

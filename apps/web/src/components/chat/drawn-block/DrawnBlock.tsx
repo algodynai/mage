@@ -59,7 +59,7 @@ function AnsweredPage(props: BlockProps & { record: Answered }) {
   return <>
     <button ref={line} type="button" class="g-answered" aria-expanded={open()} onClick={toggle}>
       <Icon name="check" size={15} aria-hidden="true" />
-      <b>You answered</b>
+      <b>{props.answer?.otherName?.() ? `Answered by ${props.answer.otherName()}` : "You answered"}</b>
       <span>{open() ? "Hide the page" : "Show the page"}</span>
       <Icon name="chevron-down" size={14} aria-hidden="true" />
     </button>
@@ -79,7 +79,8 @@ export default function DrawnBlock(props: BlockProps) {
     if (!record || props.live) return;
     const block = drawableProgram(props.source, { live: false, closed: props.closed });
     return block && hasButton(block.program, record.values) ? record : undefined;
-  });
+    // A change of the reply can bring a new object for the same answer. The page must not mount again.
+  }, undefined, { equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next) });
   return <Show when={answered()} keyed fallback={<Block {...props} />}>
     {(record) => <AnsweredPage {...props} record={record} />}
   </Show>;

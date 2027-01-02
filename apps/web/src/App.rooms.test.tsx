@@ -10,6 +10,7 @@ import { resetCapabilitiesForTests } from "./lib/capabilities";
 import { resetSidebarArrangementForTests } from "./lib/sidebar-arrangement";
 import { setDetailLevel } from "./lib/detail-level";
 import { setSidebarCollapsed } from "./lib/layout";
+import { setImpersonationStatus } from "./components/ImpersonationBanner";
 
 const authSession = vi.hoisted(() => ({ user: undefined as { id: string; name: string } | undefined }));
 vi.mock("./auth/client", () => ({
@@ -1662,4 +1663,200 @@ it("shows a name that another member changed on the open room page", async () =>
   expect(await page.findByRole("heading", { name: /Apple orchard/, level: 1 })).toBeTruthy();
   expect(page.getByRole("link", { name: /Apple orchard/ })).toBeTruthy();
   await waitFor(() => expect(document.title).toContain("Apple orchard"));
+});
+
+const beds = 'Which bed?\n\n```openui-lang\nroot = Stack([d, t, send])\n$gift = false\nd = Details([w], "Why")\nw = Text("Shade helps.")\nt = Toggle("Water too", $gift)\nsend = Button("Plant", @ToAssistant("Plant the bed."))\n```';
+const bedPage = { id: "r_1", role: "assistant" as const, sender: "Pilot", agentId: "pilot",
+  timestamp: Date.parse("2026-09-10T12:00:00Z"), toolCallCount: 0, text: beds };
+const answerBy = (id: string, name: string) => ({ by: { id, name }, at: Date.parse("2026-09-10T12:01:00Z"), values: { $gift: true } });
+const plantButton = () => within(root).findByRole<HTMLButtonElement>("button", { name: "Plant" });
+const ready = async () => {
+  const button = await plantButton();
+  await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("false"));
+  return button;
+};
+
+/** Opens the room with one page in its feed. `post` answers each send of a message. */
+async function openBedPage(post?: (body: Record<string, unknown>) => Response | Promise<Response>, item: object = bedPage,
+  detail: object = room, impersonation?: object, at = path) {
+  const sent: Record<string, unknown>[] = [];
+  routes((url, init) => {
+    if (url === "/api/impersonation/status" && impersonation) return Response.json(impersonation);
+    if (url === "/api/capabilities" && impersonation) return Response.json({ multiUser: true, extensions: {}, agents: [], version: 2,
+      user: { id: "local", name: "Sam", email: "sam@example.test", role: "user", approved: true } });
+    if (url === at) return Response.json(detail);
+    if (url === at + "/threads") return Response.json({ items: [] });
+    if (url.startsWith(at + "/feed?")) return Response.json({ ...feed, items: [item] });
+    if (url === at + "/feed/messages/r_1") return Response.json(item);
+    if (url === at + "/messages") {
+      const body = JSON.parse(String(init?.body));
+      sent.push(body);
+      return post?.(body);
+    }
+  });
+  dispose = render(() => <App />, root);
+  const socket = () => Socket.sockets.find(({ requests }) =>
+    requests.some((request) => (request as { type?: string }).type === "subscribeRoomFeed"));
+  await waitFor(() => expect(socket()).toBeTruthy());
+  let seq = 0;
+  const frame = (items: object[]) => socket()!.frame({ ...feed, type: "feed_snapshot", roomId: "orchard", seq: ++seq, items });
+  return { sent, frame };
+}
+
+it("posts the answer of a member to the room and folds the page", async () => {
+  const { sent } = await openBedPage(() => Response.json({ id: "r_2", seq: 2, duplicate: false, answered: answerBy("local", "You") }));
+  const button = await ready();
+  fireEvent.click(within(root).getByRole("checkbox", { name: "Water too" }));
+  fireEvent.click(button);
+  expect(await within(root).findByRole("button", { name: /You answered/ })).toBeTruthy();
+  expect(sent).toEqual([{ clientSendId: expect.any(String), message: "Plant the bed.",
+    answer: { to: { message: "r_1" }, values: { $gift: true } } }]);
+  expect(within(root).getByText("Which bed?")).toBeTruthy();
+});
+
+it("says who answered to the other members, and shows the sent choices locked", async () => {
+  const { frame } = await openBedPage();
+  await ready();
+  frame([{ ...bedPage, answered: answerBy("u_avery", "Avery") }]);
+  const line = await within(root).findByRole("button", { name: /Answered by Avery/ });
+  expect(within(root).queryByRole("button", { name: /You answered/ })).toBeNull();
+  fireEvent.click(line);
+  const box = await within(root).findByRole<HTMLInputElement>("checkbox", { name: "Water too" });
+  expect(box.checked).toBe(true);
+  expect(box.disabled).toBe(true);
+});
+
+it("keeps an open Details and changed controls when a mention changes state and a message arrives", async () => {
+  const page = { ...bedPage, agentId: "scout", sender: "Scout", text: "@pilot, " + beds,
+    mentions: [{ agentId: "pilot", state: "received" }] };
+  const { frame } = await openBedPage(undefined, page);
+  await ready();
+  await within(root).findByRole("button", { name: /^@pilot, Received$/i });
+  const why = within(root).getByText("Why");
+  fireEvent.click(why);
+  const details = why.closest("details")!;
+  await waitFor(() => expect(details.open).toBe(true));
+  fireEvent.click(within(root).getByRole("checkbox", { name: "Water too" }));
+  const button = await plantButton();
+  button.focus();
+  frame([{ ...page, mentions: [{ agentId: "pilot", state: "replied", replyId: "r_2" }] },
+    { id: "r_2", role: "user", sender: "Morgan", timestamp: Date.parse("2026-09-10T12:02:00Z"), text: "Looks good." }]);
+  await within(root).findByRole("button", { name: /^@pilot, Replied$/i });
+  await within(root).findByText("Looks good.");
+  expect(details.isConnected && details.open).toBe(true);
+  expect(within(root).getByRole<HTMLInputElement>("checkbox", { name: "Water too" }).checked).toBe(true);
+  expect(button.isConnected).toBe(true);
+  expect(document.activeElement).toBe(button);
+});
+
+it("shows the saved answer and no error when another member answered first", async () => {
+  await openBedPage(() => Response.json({ error: "This page is already answered.", answered: answerBy("u_avery", "Avery") },
+    { status: 409 }));
+  fireEvent.click(await ready());
+  fireEvent.click(await within(root).findByRole("button", { name: /Answered by Avery/ }));
+  await plantButton();
+  // A toast of an earlier test can still show, so look in the feed only.
+  expect(within(within(root).getByLabelText("Room feed")).queryByRole("alert")).toBeNull();
+});
+
+it("shows why a press was not saved, keeps the choices, and sends the same answer again", async () => {
+  let away = true;
+  const { sent } = await openBedPage(() => away
+    ? Response.json({ error: "Pilot is not available in this room now." }, { status: 409 })
+    : Response.json({ id: "r_2", seq: 2, duplicate: false, answered: answerBy("local", "You") }));
+  const button = await ready();
+  const box = () => within(root).getByRole<HTMLInputElement>("checkbox", { name: "Water too" });
+  fireEvent.click(box());
+  fireEvent.click(button);
+  expect(await within(root).findByText("Pilot is not available in this room now.")).toBeTruthy();
+  expect(box().checked).toBe(true);
+  away = false;
+  fireEvent.click(button);
+  expect(await within(root).findByRole("button", { name: /You answered/ })).toBeTruthy();
+  expect(sent[1]).toEqual(sent[0]);
+});
+
+it("turns the controls and the button off in an archived room", async () => {
+  const { sent } = await openBedPage(undefined, bedPage, { ...room, archived: true });
+  const button = await plantButton();
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(within(root).getByRole<HTMLInputElement>("checkbox", { name: "Water too" }).disabled).toBe(true);
+  fireEvent.click(button);
+  expect(sent).toEqual([]);
+});
+
+it("turns the controls and the button off during impersonation", async () => {
+  authSession.user = { id: "local", name: "Sam" };
+  await openBedPage(undefined, bedPage, room, { active: true, target: { id: "u2", name: "Robin" } });
+  try {
+    const button = await plantButton();
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
+    expect(within(root).getByRole<HTMLInputElement>("checkbox", { name: "Water too" }).disabled).toBe(true);
+  } finally { setImpersonationStatus(null); }
+});
+
+it("draws the final reply in the run panel with its controls off", async () => {
+  const request = { id: "r_7", role: "user", sender: "Morgan", timestamp: Date.now(), text: "@pilot plan the bed",
+    mentions: [{ agentId: "pilot", state: "replied", replyId: "r_8" }] };
+  routes((url) => {
+    if (url.startsWith(path + "/feed?")) return Response.json({ ...feed, items: [request,
+      { ...bedPage, id: "r_8" }] });
+    if (url === path + "/feed/messages/r_7") return Response.json(request);
+    if (url === path + "/feed/messages/r_8") return Response.json({ ...bedPage, id: "r_8", reasoning: [], toolCalls: [] });
+  });
+  dispose = render(() => <App />, root);
+  const page = within(root);
+  fireEvent.click(await page.findByRole("button", { name: "View run" }));
+  const run = within(await page.findByRole("complementary", { name: "Run" }));
+  const button = await run.findByRole("button", { name: "Plant" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(run.getByRole<HTMLInputElement>("checkbox", { name: "Water too" }).disabled).toBe(true);
+});
+
+it.each([
+  ["a reply", {}],
+  ["a reply with a mention", { mentions: [{ agentId: "scout", state: "replied" }] }],
+])("keeps the steps of a run as text and draws only %s", async (_case, extra) => {
+  const step = '@scout first.\n\n```openui-lang\nroot = Button("Dig", @ToAssistant("Dig."))\n```';
+  // A row loads its steps when it is near the screen.
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private seen: (entries: object[]) => void) {}
+    observe(target: Element) { queueMicrotask(() => this.seen([{ target, isIntersecting: true }])); }
+    unobserve() {}
+    disconnect() {}
+  });
+  const tool = { id: "call-1", name: "read", args: {}, status: "done" };
+  await openBedPage(undefined, { ...bedPage, ...extra, toolCallCount: 1, reasoning: [], toolCalls: [tool],
+    parts: [{ type: "text", text: step }, { type: "tool", call: tool }, { type: "text", text: beds }] });
+  await ready();
+  await waitFor(() => expect(within(root).queryByRole("button", { name: "Dig" })
+    ?? (root.textContent!.includes('Button("Dig"') || null)).toBeTruthy());
+  expect(within(root).queryByRole("button", { name: "Dig" })).toBeNull();
+  expect(root.textContent).toContain('root = Button("Dig"');
+});
+
+it("keeps the opened page of an answer and its focus when a mention changes state", async () => {
+  const page = { ...bedPage, agentId: "scout", sender: "Scout", text: "@pilot, " + beds,
+    mentions: [{ agentId: "pilot", state: "received" }] };
+  const { frame } = await openBedPage(undefined, page);
+  await ready();
+  frame([{ ...page, answered: answerBy("u_avery", "Avery") }]);
+  const line = await within(root).findByRole("button", { name: /Answered by Avery/ });
+  fireEvent.click(line);
+  const box = await within(root).findByRole<HTMLInputElement>("checkbox", { name: "Water too" });
+  line.focus();
+  // Each frame brings a new `answered` object with the same answer.
+  frame([{ ...page, answered: answerBy("u_avery", "Avery"), mentions: [{ agentId: "pilot", state: "replied" }] }]);
+  await within(root).findByRole("button", { name: /^@pilot, Replied$/i });
+  expect(line.isConnected && box.isConnected).toBe(true);
+  expect(document.activeElement).toBe(line);
+});
+
+it.each(["gateway_offline", "remote_timeout"])("says in words that a linked gateway is away (%s)", async (code) => {
+  history.replaceState({}, "", "/rooms/Studio/orchard");
+  await openBedPage(() => Response.json({ error: code }, { status: 502 }), bedPage, room, undefined,
+    "/api/relay/gateways/Studio/api/rooms/orchard");
+  fireEvent.click(await ready());
+  expect(await within(root).findByText("The gateway “Studio” did not answer.")).toBeTruthy();
+  expect(within(root).queryByText(code)).toBeNull();
 });

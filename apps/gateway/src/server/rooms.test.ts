@@ -1,3 +1,4 @@
+import type { FeedWindow } from "@mage/shared";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
@@ -608,3 +609,221 @@ it("opens a legacy room and thread log without attachment metadata", async () =>
     await gateway.close();
   }
 });
+
+const BLOCK_REPLY = "Pick a glaze.\n\n```openui-lang\nroot = Card([])\n```\n";
+
+const roomFeed = async (gateway: Gateway, path: string) =>
+  await (await gateway.request("local", path + "/feed")).json() as FeedWindow;
+
+/** A room with the pilot, who answers one mention with a drawn block. `page` is the ID of that reply. */
+async function roomWithPage(gateway: Gateway, reply = BLOCK_REPLY) {
+  const project = await createProject(gateway, "local", "Orchard");
+  const room = "/api/rooms/" + project.id;
+  expect((await gateway.request("local", room + "/agents", jsonPost({ agentId: "pilot" }))).status).toBe(200);
+  gateway.script(reply, "Noted.");
+  expect((await gateway.request("local", room + "/messages", jsonPost({ clientSendId: "ask", message: "@pilot show the glazes" }))).status).toBe(200);
+  const page = await vi.waitFor(async () => {
+    const item = (await roomFeed(gateway, room)).items.find((item) => item.role === "assistant");
+    expect(item).toBeDefined();
+    return item!.id;
+  });
+  return { project, room, page };
+}
+
+const values = { glaze: "celadon", coats: 2, food: true, note: null };
+const answerTo = (message: string, clientSendId: string, text = "I pick celadon.") =>
+  ({ message: text, clientSendId, answer: { to: { message }, values } });
+const record = { by: { id: "local", name: "Local user" }, at: expect.any(Number), values };
+
+it("saves an answer as a mention of the agent who asked, and keeps the record after a restart", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: false });
+  try {
+    const { room, page } = await roomWithPage(gateway);
+    const response = await gateway.request("local", room + "/messages", jsonPost(answerTo(page, "pick")));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: "r_3", seq: 3, duplicate: false, answered: record });
+    await vi.waitFor(() => expect(gateway.callCount()).toBe(2));
+    expect(JSON.stringify(gateway.requests.at(-1))).toContain("@pilot I pick celadon.");
+    const answered = async () => (await roomFeed(gateway, room)).items;
+    expect((await answered())[1]).toMatchObject({ id: page, answered: record });
+    expect((await answered())[2]).toMatchObject({ role: "user", text: "@pilot I pick celadon.", sender: "Local user",
+      mentions: [{ agentId: "pilot" }] });
+    await vi.waitFor(async () => expect((await answered()).at(-1)).toMatchObject({ text: "Noted." }));
+    await gateway.restart();
+    expect((await answered())[1]).toMatchObject({ id: page, answered: record });
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("refuses an answer with a wrong form, or to anything but an agent message with a drawn block, and saves nothing", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: false });
+  try {
+    const { room, page } = await roomWithPage(gateway);
+    gateway.script("Use `openui-lang` for a drawn block.");
+    expect((await gateway.request("local", room + "/messages", jsonPost({ clientSendId: "plain", message: "@pilot and now?" }))).status).toBe(200);
+    await vi.waitFor(async () => expect((await roomFeed(gateway, room)).items).toHaveLength(4));
+    const before = await roomFeed(gateway, room);
+    const [person, , , plain] = before.items.map(({ id }) => id);
+    const good = answerTo(page, "bad");
+    for (const body of [
+      { ...good, answer: "celadon" },
+      { ...good, answer: { to: { message: page } } },
+      { ...good, answer: { to: { message: page }, values: { glaze: ["celadon"] } } },
+      { ...good, answer: { to: { message: page }, values: { note: "x".repeat(32 * 1024) } } },
+      { ...good, message: "/stop" },
+    ]) expect((await gateway.request("local", room + "/messages", jsonPost(body))).status).toBe(400);
+    for (const id of ["r_999", person!, plain!]) {
+      expect((await gateway.request("local", room + "/messages", jsonPost(answerTo(id, "no-" + id)))).status, id).toBe(404);
+    }
+    const thread = await (await gateway.request("local", room + "/threads", jsonPost({}))).json() as { id: string };
+    expect((await gateway.request("local", room + "/threads/" + thread.id + "/messages", jsonPost(answerTo(page, "elsewhere")))).status).toBe(404);
+    expect(await roomFeed(gateway, room)).toEqual(before);
+    expect((await roomFeed(gateway, room + "/threads/" + thread.id)).items).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("saves one message and one record for two members who answer at once, and wakes only the agent who asked", async () => {
+  const gateway = await startDurableTestGateway({
+    multiUser: true, enableDurableMode: false, additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }],
+  });
+  try {
+    const project = await createProject(gateway, "alice", "Orchard");
+    const room = "/api/rooms/" + project.id;
+    const post = (user: "alice" | "bob", path: string, body: object) => gateway.request(user, room + path, jsonPost(body));
+    for (const agentId of ["pilot", "scout"]) expect((await post("alice", "/agents", { agentId })).status).toBe(200);
+    expect((await post("alice", "/members", { userId: gateway.accountId("bob"), mode: "read" })).status).toBe(200);
+    gateway.script(BLOCK_REPLY, "Noted.");
+    await post("alice", "/messages", { clientSendId: "ask", message: "@pilot show the glazes" });
+    const items = async () => (await (await gateway.request("alice", room + "/feed")).json() as FeedWindow).items;
+    await vi.waitFor(async () => expect(await items()).toHaveLength(2));
+    const page = (await items())[1]!.id;
+
+    const sends = (["alice", "bob"] as const).map((user, index) => ({ user, glaze: ["celadon", "tenmoku"][index]!,
+      body: { clientSendId: user, message: `@scout hears ${["celadon", "tenmoku"][index]}.`,
+        answer: { to: { message: page }, values: { glaze: ["celadon", "tenmoku"][index]! } } } }));
+    const responses = await Promise.all(sends.map(({ user, body }) => post(user, "/messages", body)));
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const bodies = await Promise.all(responses.map((response) => response.json() as Promise<{ answered: object }>));
+    const won = responses.findIndex(({ status }) => status === 200);
+    const { user, glaze, body } = sends[won]!;
+    const answered = { by: { id: gateway.accountId(user), name: user }, at: expect.any(Number), values: { glaze } };
+    expect(bodies[won]).toEqual({ id: "r_3", seq: 3, duplicate: false, answered });
+    expect(bodies[1 - won]).toEqual({ error: "This block already has an answer", answered: bodies[won]!.answered });
+
+    await vi.waitFor(async () => expect((await items()).at(-1)).toMatchObject({ text: "Noted." }));
+    const saved = await items();
+    expect(saved).toHaveLength(4);
+    expect(saved[1]).toMatchObject({ id: page, answered: bodies[won]!.answered });
+    expect(saved[2]).toMatchObject({ sender: user, senderId: gateway.accountId(user), text: `@pilot @scout hears ${glaze}.` });
+    expect(saved[2]!.role === "user" && saved[2]!.mentions?.map(({ agentId }) => agentId)).toEqual(["pilot"]);
+    expect(gateway.callCount()).toBe(2);
+
+    const retry = await post(user, "/messages", body);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ id: "r_3", seq: 3, duplicate: true, answered: bodies[won]!.answered });
+    const foreign = await post("alice", "/messages", { ...body, clientSendId: "ask" });
+    expect(foreign.status).toBe(409);
+    expect(await foreign.json()).toEqual({ error: "This send ID was used for another message" });
+    expect((await post("bob", "/messages", { clientSendId: "typed", message: "I can still write." })).status).toBe(200);
+    expect(await items()).toHaveLength(5);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("keeps one record for each thread page, and adds the column to an older database", async () => {
+  const gateway = await startDurableTestGateway({ enableDurableMode: false });
+  try {
+    const { room } = await roomWithPage(gateway);
+    const threads: string[] = [];
+    for (const name of ["east", "west"]) {
+      const { id } = await (await gateway.request("local", room + "/threads", jsonPost({}))).json() as { id: string };
+      const thread = room + "/threads/" + id;
+      threads.push(thread);
+      gateway.script(BLOCK_REPLY);
+      await gateway.request("local", thread + "/messages", jsonPost({ clientSendId: name, message: "@pilot show the glazes" }));
+      await vi.waitFor(async () => expect((await roomFeed(gateway, thread)).items).toHaveLength(2));
+    }
+    const [east, west] = threads as [string, string];
+    const page = (await roomFeed(gateway, east)).items[1]!.id;
+    expect((await roomFeed(gateway, west)).items[1]!.id).toBe(page);
+
+    await gateway.restart();
+    const db = new Database(path.join(gateway.home, "rooms.sqlite"));
+    try {
+      db.exec("ALTER TABLE room_log DROP COLUMN answered; ALTER TABLE room_thread_log DROP COLUMN answered;");
+    } finally {
+      db.close();
+    }
+    await gateway.restart();
+    gateway.script("Noted.");
+    const response = await gateway.request("local", east + "/messages", jsonPost(answerTo(page, "pick")));
+    expect(await response.json()).toMatchObject({ answered: record });
+    expect((await roomFeed(gateway, east)).items[1]).toMatchObject({ id: page, answered: record });
+    expect((await roomFeed(gateway, west)).items[1]).not.toHaveProperty("answered");
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("saves nothing while the agent who asked is not in the room, and takes the same press when it is back", async () => {
+  const gateway = await startDurableTestGateway({
+    enableDurableMode: false, additionalAgents: [{ id: "scout", model: { provider: "faux", model: "fixture" } }],
+  });
+  try {
+    const { room, page } = await roomWithPage(gateway);
+    expect((await gateway.request("local", room + "/agents", jsonPost({ agentId: "scout" }))).status).toBe(200);
+    expect((await gateway.request("local", room + "/agents/pilot", { method: "DELETE" })).status).toBe(200);
+    const press = () => gateway.request("local", room + "/messages", jsonPost(answerTo(page, "pick", "@scout gets celadon.")));
+    const before = (await roomFeed(gateway, room)).items;
+    const refused = await press();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "pilot is not available in this room now." });
+    expect((await roomFeed(gateway, room)).items).toEqual(before);
+
+    expect((await gateway.request("local", room + "/agents", jsonPost({ agentId: "pilot" }))).status).toBe(200);
+    gateway.script("Noted.");
+    expect((await press()).status).toBe(200);
+    await vi.waitFor(async () => expect((await roomFeed(gateway, room)).items.at(-1)).toMatchObject({ text: "Noted." }));
+    // The other mention in the sentence wakes nobody.
+    const sent = (await roomFeed(gateway, room)).items.at(-2)!;
+    expect(sent).toMatchObject({ text: "@pilot @scout gets celadon.", mentions: [{ agentId: "pilot" }] });
+    expect(sent.role === "user" && sent.mentions).toHaveLength(1);
+    expect(gateway.callCount()).toBe(2);
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);
+
+it("lets a Can chat member answer, and saves nothing for an outsider or in an archived room", async () => {
+  const gateway = await startDurableTestGateway({ multiUser: true, enableDurableMode: false });
+  try {
+    const project = await createProject(gateway, "alice", "Orchard");
+    const room = "/api/rooms/" + project.id;
+    const post = (user: "alice" | "bob" | "carol", path: string, body: object) => gateway.request(user, room + path, jsonPost(body));
+    expect((await post("alice", "/agents", { agentId: "pilot" })).status).toBe(200);
+    expect((await post("alice", "/members", { userId: gateway.accountId("bob"), mode: "read" })).status).toBe(200);
+    gateway.script(BLOCK_REPLY, "Noted.");
+    await post("alice", "/messages", { clientSendId: "ask", message: "@pilot show the glazes" });
+    const items = async () => (await (await gateway.request("alice", room + "/feed")).json() as FeedWindow).items;
+    await vi.waitFor(async () => expect(await items()).toHaveLength(2));
+    const page = (await items())[1]!.id;
+
+    expect((await post("carol", "/messages", answerTo(page, "outside"))).status).toBe(404);
+    expect((await gateway.request("alice", room + "/archive", { method: "PUT" })).status).toBe(200);
+    expect((await post("bob", "/messages", answerTo(page, "archived"))).status).toBe(409);
+    expect(await items()).toHaveLength(2);
+    expect((await gateway.request("alice", room + "/archive", { method: "DELETE" })).status).toBe(200);
+
+    const answered = { by: { id: gateway.accountId("bob"), name: "bob" }, at: expect.any(Number), values };
+    const response = await post("bob", "/messages", answerTo(page, "pick"));
+    expect(await response.json()).toMatchObject({ answered });
+    expect((await items())[1]).toMatchObject({ id: page, answered });
+    expect((await items())[2]).toMatchObject({ sender: "bob", senderId: gateway.accountId("bob") });
+  } finally {
+    await gateway.close();
+  }
+}, 30_000);

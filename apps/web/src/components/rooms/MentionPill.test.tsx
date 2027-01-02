@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, within } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { render } from "solid-js/web";
 import type { RoomMention } from "@mage/shared/types";
 import { afterEach, expect, it, vi } from "vitest";
@@ -110,4 +110,22 @@ it("renders a message that writes the mention marks as HTML entities", () => {
   const view = showAgentMessage("&#xE000;999&#xE001; &#xE000;0&#xE001; @jony", { agentId: "jony", state: "replied" }, "morgan");
   expect(view.getAllByRole("button", { name: "@Jony, Replied" })).toHaveLength(1);
   expect(document.body.textContent).toContain("\uE000999\uE001 \uE0000\uE001 ");
+});
+
+it("draws a block of an agent message, with pills in the text before and after it", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 404 })));
+  const root = document.body.appendChild(document.createElement("div"));
+  const text = 'Ask @jony first.\n\n```openui-lang\nroot = Button("Plant @gordon")\n```\n\nThen @gordon digs.';
+  dispose = render(() => <RoomMessageContent room={{ id: "orchard" }} agents={agents} status={{ roomRuns: [] }} owner={false}
+    onOpenRun={() => {}}
+    item={{ id: "r_2", role: "assistant", agentId: "iris", sender: "Iris", timestamp: Date.now(), toolCallCount: 0, text,
+      mentions: [{ agentId: "jony", state: "replied" }, { agentId: "gordon@Mac-Studio.local", state: "replied" }] }} />, root);
+  const view = within(root);
+  const button = await view.findByRole("button", { name: "Plant @gordon" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  const jony = view.getByRole("button", { name: "@Jony, Replied" });
+  const gordon = view.getByRole("button", { name: "@Gordon, Replied" });
+  await waitFor(() => expect(jony.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+  expect(button.compareDocumentPosition(gordon) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(root.textContent).not.toContain("openui-lang");
 });

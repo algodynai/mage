@@ -219,7 +219,7 @@ export function RoomRunPanel(props: {
           failed={ended() && !replied()} timestamp={request()?.timestamp ?? openedAt} pendingLabel={pendingLabel()}
           disclosures={disclosures} mode={props.mode} narrationClass="room-run-reply markdown-content" openWhileWorking />
         <Show when={answer()}>{(text) =>
-          <AssistantText class="room-run-reply markdown-content" text={text()} options={{ copyCode: true }} />
+          <AssistantText class="room-run-reply markdown-content" text={text()} options={{ copyCode: true }} drawing={{ live: false }} />
         }</Show>
       </>}>
         <p role="alert" class="room-error">{error()} <Button size="sm" variant="ghost" onClick={() => { setError(""); setRetry((value) => value + 1); }}>Retry</Button></p>

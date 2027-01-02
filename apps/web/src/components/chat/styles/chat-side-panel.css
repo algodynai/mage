@@ -123,6 +123,11 @@
           .mcp-app-file-header .mcp-app-view-actions > .file-download { width: 40px; height: 44px; min-height: 44px; }
         }
 
+/* With a way back, the title stands next to it, and the worker name stays the title of the header. */
+.subagent-log-head:has(> .panel-surface-back) { gap: 12px; }
+.subagent-log-head > .panel-surface-back { flex: none; margin-right: 0; color: var(--ink-muted); }
+.subagent-log-head > h2 { flex: 1; min-width: 0; }
+
 .subagent-log-title-suffix {
   color: var(--ink-faint);
   font: 400 13px/18px var(--font);
@@ -132,6 +137,7 @@
   font: 400 13px/20px var(--font);
 }
 .subagent-log-entries > p { margin: 0; }
+.subagent-log-jump { position: relative; }
 
 .chat-artifact-layer { display: contents; }
 .chat-artifact-layer[hidden] { display: none; }

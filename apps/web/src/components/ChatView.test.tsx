@@ -6390,6 +6390,7 @@ describe("ChatView abort handling", () => {
       fireEvent.click(getByRole(container, "button", { name: "View log" }));
       expect(queryByRole(container, "region", { name: "Memory" })).toBeNull();
       expect(getByRole(getByRole(container, "complementary", { name: "Subagent log" }), "heading", { name: "Survey · Log" })).toBeTruthy();
+      expect(queryByRole(container, "button", { name: /^Back to/ })).toBeNull();
       expect(memory.getAttribute("aria-pressed")).toBe("false");
       await waitFor(() => expect(queryByText(container, "Loading log…")).not.toBeNull());
       emit();

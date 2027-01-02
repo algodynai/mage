@@ -2183,6 +2183,11 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
   createEffect(on(panels.active, (active) => {
     if (active) feedChat()?.subagents.openLog(undefined);
   }));
+  /** An item page with a panel offers the way from a log back to that panel. */
+  const logBack = () => {
+    const panel = itemPage() ? panels.panels().find((entry) => entry.id === "item-panel") : undefined;
+    return panel && { label: panel.label, run: () => panels.open(panel.id) };
+  };
   const homePanel = () => !isPhone() && panels.active()?.homeTab ? panels.active() : undefined;
   const viewsCovered = () => !!(log() || (panels.active() && !homePanel()));
   function openCapturedArtifact(item: AgentArtifact) {
@@ -2667,7 +2672,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
       </Show>
       </div>
       <Show when={panels.active() || viewsCovered() || appViews.tabs().length > 0}>
-        <ChatSidePanel defaultWidth={panels.active()?.bare ? 384 : undefined} project={!!projectItem() && panels.isOpen("item-panel")} durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
+        <ChatSidePanel project={!!projectItem() && panels.isOpen("item-panel")} durableShell={shell()} phoneStage={isPhone()} keepConversation={panels.isOpen("settings")}
           label={log() ? (itemPage() ? "Worker log" : "Subagent log") : undefined}>
           <div class="chat-artifact-layer" hidden={viewsCovered()}>
             <ChatPanelTabs appViews={appViews} agentId={params.agentId} gateway={chatGateway()} gatewayPending={agent.loading}
@@ -2682,7 +2687,7 @@ function LiveChatView({ params, agent, setAgent, explicitSessionId, linked, comp
                 canStop={!impersonationStatus()?.active} onClose={panels.closeFromSurface} />}
             </Show>
           </Show>}>
-            {(run) => <ChatSubagentLog chat={feedChat()!.subagents} run={run} workers={!!itemPage()} />}
+            {(run) => <ChatSubagentLog chat={feedChat()!.subagents} run={run} workers={!!itemPage()} back={logBack()} />}
           </Show>
         </ChatSidePanel>
       </Show>

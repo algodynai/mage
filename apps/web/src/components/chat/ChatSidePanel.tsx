@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { captureFeedScroll } from "./feed-scroll";
 import "./styles/durable-side-panel.css";
 
@@ -72,6 +72,8 @@ export function ChatSidePanel(props: { children: JSX.Element; durableShell?: boo
   const maxWidth = () => Math.max(MIN_PANEL_WIDTH, available() - (props.project ? 480 : 400) - PANEL_GAP);
   const clamp = (value: number) => Math.max(MIN_PANEL_WIDTH, Math.min(value, maxWidth()));
   const initial = () => props.defaultWidth ?? (available() - PANEL_GAP) / 2;
+  // A project Board leaves the chat more room than the log that it replaces in the same panel.
+  createEffect(on(() => props.project, (project) => { if (project) setWidth(clamp(width())); }, { defer: true }));
   onMount(() => {
     const container = panel.parentElement!;
     function measure() {

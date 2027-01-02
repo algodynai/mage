@@ -65,6 +65,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- Projects: the Board opens at half of the chat area on a desktop, and no longer 384 px wide. The log of a worker has a **← Board** button that shows the Board again. Logs of workers and subagents open at their latest entry and follow new entries, with **Jump to latest** after a scroll up.
 - Durable chats refresh their memory later on large models: at 250,000 input tokens on a model with a context window above 262,144, else at 150,000 or lower. The 25% reduction is gone. Models with a max output near their window no longer refresh on each request. A CLI agent follows the same rule when its runtime reports the window (`contextWindow` and `maxOutputTokens` on the `meta` history event). The memory gauge shows the limit that applies.
 - Projects: a create checks first that you can use the lead, so a refusal tells nothing about a private agent. A sandboxed agent on another runtime than Pi cannot lead.
 - Projects: a person who loses the right to use Projects cannot continue a project. A running lead stops, a new message gets a refusal, and the thread stays readable. When Projects is off, its chats show a read-only notice instead of the message box. Open chats update without a reload and keep unsent drafts. An extension can decide this for its own private threads with `getPrivateThreadScope` ([docs](docs/extensions.md#decide-if-a-thread-may-run)).

@@ -433,7 +433,7 @@ it("keeps the panel of a direct link to a normal thread while the page is unreso
   await vi.waitFor(() => expect(view.getByRole("region", { name: "Settings" })).toBeTruthy());
 });
 
-it("names the log beside a project chat a worker log", async () => {
+it("names the log that View log opens a worker log, and gives the Board its own width on the way back", async () => {
   const call = { id: "survey", name: "subagent", status: "done", isError: false, arguments: { action: "start", label: "Survey", prompt: "Count." } };
   const answer = { ...reply, text: "", toolCallCount: 1 };
   const run = { id: "run-1", toolCallId: call.id, label: "Survey", status: "done", mode: "async", cwd: "/tmp", prompt: "Count.",
@@ -447,7 +447,10 @@ it("names the log beside a project chat a worker log", async () => {
     unobserve() {}
     disconnect() {}
   });
-  const { view, shown } = await mount({ respond: (url) => {
+  give(projects(project("Billing tests", board)));
+  // The person closed the Board before, so View log opens the side panel first.
+  localStorage.setItem('mage:project-board-closed:[null,"projects","/x/projects/board"]', "1");
+  const { view, shown } = await mount({ width: 900, respond: (url) => {
     if (url.includes("/subagents/run-1/logs")) return new Response(null, { status: 500 });
     if (url.includes("/subagents")) return Response.json({ items: [run] });
     if (url.includes("/messages/m_1")) return Response.json({ ...answer, reasoning: [], toolCalls: [call], parts: [{ type: "tool", call }] });
@@ -459,6 +462,11 @@ it("names the log beside a project chat a worker log", async () => {
   view.getByRole("button", { name: "View log" }).click();
   await vi.waitFor(() => expect(view.getByRole("complementary", { name: "Worker log" })).toBeTruthy());
   await vi.waitFor(() => expect(view.getByRole("alert").textContent).toBe("Couldn’t load the worker log."));
+  // The chat beside a log can be 400 px narrow, and the chat beside a project Board keeps 480 px.
+  expect(view.getByRole("complementary").style.width).toBe("447px");
+  view.getByRole("button", { name: "Back to Board" }).click();
+  await vi.waitFor(() => expect(view.getByRole("region", { name: "Board" })).toBeTruthy());
+  await vi.waitFor(() => expect(view.getByRole("complementary").style.width).toBe("414px"));
 });
 
 it("shows a device request only when the page is known, so Change access always opens", async () => {
@@ -708,11 +716,60 @@ it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone:
     const log = await vi.waitFor(() => view.getByRole("complementary", { name: "Worker log" }));
     expect(within(log).getByText("Survey")).toBeTruthy();
     expect(view.queryByRole("region", { name: "Board" })).toBeNull();
-    within(log).getByRole("button", { name: /Close/ }).click();
+    within(log).getByRole("button", { name: "Close log" }).click();
     await vi.waitFor(() => expect(view.queryByRole("complementary")).toBeNull());
+    expect(view.queryByRole("region", { name: "Board" })).toBeNull();
     expect(view.getByText("Four areas have no tests.")).toBeTruthy();
     expect(view.queryByText(unavailable)).toBeNull();
   });
+
+/** A new project shows its Board without a press in a row that is wide enough. */
+async function openAtWidth(width: number, options: Options = {}) {
+  items = places[0]!.answer(project("Billing tests", board));
+  const page = await mount({ width, respond: linkedView, ...options });
+  const frame = await vi.waitFor(() => {
+    const found = page.container.querySelector<HTMLIFrameElement>('iframe[title="Board view"]');
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  return { ...page, frame };
+}
+
+/** The side panel takes half of the row minus the 6 px gap, and leaves the chat 480 px. */
+it.each([{ row: 1200, board: "597px" }, { row: 900, board: "414px" }, { row: 806, board: "320px" }])(
+  "opens the Board $board wide in a row of $row px", async ({ row, board: width }) => {
+    const { view } = await openAtWidth(row);
+    expect(view.getByRole("complementary").style.width).toBe(width);
+  });
+
+it.each(places.flatMap((place) => [{ ...place, phone: true }, { ...place, phone: false }]))(
+  "goes from the log of a worker back to the Board with one press, $place, phone $phone", async ({ phone, ...place }) => {
+    const { view, frame } = await openPanel(place, { phone, respond: workers(runs(worker)) });
+    openLog(frame);
+    const log = await vi.waitFor(() => view.getByRole("complementary", { name: "Worker log" }));
+    const back = within(log).getByRole("button", { name: "Back to Board" });
+    expect(back.textContent).toBe("Board");
+    back.click();
+    await vi.waitFor(() => expect(view.getByRole("region", { name: "Board" })).toBeTruthy());
+    expect(view.queryByRole("complementary", { name: "Worker log" })).toBeNull();
+    await vi.waitFor(() => expect(view.getByTitle("Board view")).toBeTruthy());
+  });
+
+it("keeps a width from the keyboard from the Board to a log and back, until a double press on the edge", async () => {
+  const { view, frame } = await openAtWidth(1200, { respond: workers(runs(worker)) });
+  const panel = () => view.getByRole("complementary");
+  const edge = () => view.getByRole("separator", { name: "Resize app view" });
+  fireEvent.keyDown(edge(), { key: "ArrowRight" });
+  expect(panel().style.width).toBe("577px");
+  openLog(frame);
+  await view.findByRole("complementary", { name: "Worker log" });
+  expect(panel().style.width).toBe("577px");
+  view.getByRole("button", { name: "Back to Board" }).click();
+  await vi.waitFor(() => expect(view.getByRole("region", { name: "Board" })).toBeTruthy());
+  expect(panel().style.width).toBe("577px");
+  fireEvent.dblClick(edge());
+  expect(panel().style.width).toBe("597px");
+});
 
 it("asks once before a worker log replaces a Board with a draft", async () => {
   const { view, frame } = await openPanel(places[0]!, { respond: workers(runs(worker)) });

@@ -242,10 +242,12 @@ A chat whose agent and thread are those of an [item that opens a thread](extensi
 - The header has the icon of the item, its name, `@gateway` for a linked one and `Led by <agent>`. The browser tab has the name. There are no thread tabs, thread menu or agent panels.
 - Each reply has the avatar and the `role` of the item, or else the name of the agent. It shows again above text that follows worker rows. The message box says `Message the Lead…`.
 - Subagents are called workers in the strip, the rows and the reports.
-- A `panel` of the item has one button. It is about 384 px wide on a desktop and has no title row. It covers the chat on a phone. See [Project board](#project-board) for the Projects opening rules. Device access and Agent Conversations open from their cards and rows. The **Full access** warning button stays.
+- A `panel` of the item has one button. On a desktop it opens at half of the chat area, where the chat keeps at least 480 px beside a project Board. Drag its edge or use the arrow keys to resize it, and double-click the edge to reset it. It has no title row. It covers the chat on a phone. See [Project board](#project-board) for the Projects opening rules. Device access and Agent Conversations open from their cards and rows. The **Full access** warning button stays.
 - The panel button has a dot while the item has a `question`. The desktop tooltip shows the text.
 - On a phone the page of the panel draws the only row, and Mage puts the close button at its right end.
 - The page can [open the log of a worker or send you to the message box](extensions.md#messages-of-a-panel-page).
+- The log of a worker has a back button with the name of the panel, such as **← Board**. It shows the panel again. The **×** button closes the side panel.
+- A log of a worker or of a subagent opens at its latest entry and follows new entries while you are within 64 px of the end. After a scroll up it stays in place, and **Jump to latest** returns to the end.
 - On a phone the header has a back arrow to `/` and a More menu with Device access and Reply sound.
 - On a direct link, the header and transcript wait until the thread list has the thread or the items answer. When the items cannot be read, the page is the thread page of the agent until a later read has the item. A page stays while its gateway or extension misses a read.
 

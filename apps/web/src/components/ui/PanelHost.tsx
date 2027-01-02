@@ -166,8 +166,8 @@ export function PanelButtons(props: { host: PanelHost; phone?: boolean; leading?
   </Show>;
 }
 
-function BackButton(props: { label: string; onClick: () => void }) {
-  return <button type="button" class="panel-surface-back" onClick={() => props.onClick()}>
+export function BackButton(props: { label: string; ariaLabel?: string; onClick: () => void }) {
+  return <button type="button" class="panel-surface-back" aria-label={props.ariaLabel} onClick={() => props.onClick()}>
     <Icon name="arrow-left" aria-hidden="true" />{props.label}
   </button>;
 }

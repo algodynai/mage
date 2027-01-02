@@ -101,7 +101,7 @@ it("delivers a branded runtime failure to the durable feed and the sending socke
   const gateway = await startDurableTestGateway({ extraYaml: "sdk: echo", fixtureExtensions: [runtimeFixture(run)] });
   try {
     const sender = await gateway.send("local", "Water the trays", { clientSendId: "water" }, "ws");
-    await vi.waitFor(() => expect(sender.events).toContainEqual({ type: "error", message: "Install the Greenhouse CLI." }));
+    await vi.waitFor(() => expect(sender.events).toContainEqual({ type: "error", code: "run_failed", message: "Install the Greenhouse CLI." }));
     expect((await gateway.waitForIdle("local")).items.at(-1)).toMatchObject({ text: "Install the Greenhouse CLI." });
     expect(run).toHaveBeenCalledTimes(1);
   } finally {
@@ -986,7 +986,7 @@ it.each(["queue", "steer"])("with %s, batches queued CLI inputs in order and pre
     }
     release.resolve();
     for (const socket of waiters) {
-      await vi.waitFor(() => expect(socket.events).toContainEqual({ type: "error", message: "Local runtime sign-in expired." }));
+      await vi.waitFor(() => expect(socket.events).toContainEqual({ type: "error", code: "run_failed", message: "Local runtime sign-in expired." }));
     }
     expect((await gateway.waitForIdle("local")).items.filter(({ role }) => role === "failure").map(({ text }) => text))
       .toEqual(["Local runtime sign-in expired.", "Local runtime sign-in expired."]);
@@ -1358,7 +1358,7 @@ it("shows a generic notice and does not retry when runtime stderr looks transien
   });
   try {
     const sender = await gateway.send("local", "Check tool health", { clientSendId: "runtime-error" }, "ws");
-    await vi.waitFor(() => expect(sender.events).toContainEqual({ type: "error", message: "Something went wrong, please try again." }));
+    await vi.waitFor(() => expect(sender.events).toContainEqual({ type: "error", code: "run_failed", message: "Something went wrong, please try again." }));
     const window = await gateway.waitForIdle("local");
     expect(window.items.at(-1)).toMatchObject({ role: "failure", text: "Something went wrong, please try again." });
     expect(JSON.stringify(window)).not.toContain("CLI stderr canary");
@@ -1373,7 +1373,7 @@ it("does not treat a Pi provider's invented runtime reference as a user-facing m
   try {
     gateway.script({ errorMessage: "The runtime request failed (reference 00000000-0000-4000-8000-000000000000)." });
     const sender = await gateway.send("local", "Check tool health", { clientSendId: "invented-reference" }, "ws");
-    await vi.waitFor(() => expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", message: "Something went wrong, please try again." }]));
+    await vi.waitFor(() => expect(sender.events).toEqual([{ type: "admitted" }, { type: "error", code: "run_failed", message: "Something went wrong, please try again." }]));
     expect((await gateway.waitForIdle("local")).items.at(-1)).toMatchObject({
       role: "failure", text: "Something went wrong, please try again.",
     });

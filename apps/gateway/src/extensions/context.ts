@@ -110,6 +110,7 @@ export function bindExtensionContext(
   const writeEnv = context.updateAgentEnv;
   const manageWebhooks = context.manageAgentWebhooks;
   const ensureLead = context.ensureProjectLead;
+  const leadModels = context.projectLeadModels;
   const envPrefix = `${extensionId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_`;
   return {
     ...context,
@@ -122,6 +123,7 @@ export function bindExtensionContext(
     }),
     manageAgentWebhooks: extensionId === "webhooks" ? manageWebhooks : undefined,
     ensureProjectLead: extensionId === "projects" ? ensureLead : undefined,
+    projectLeadModels: extensionId === "projects" ? leadModels : undefined,
     getHandoff: extensionId === "scheduler" || extensionId === "webhooks" ? context.getHandoff : undefined,
     resolveRoomReportTarget: extensionId === "subagents" ? context.resolveRoomReportTarget : undefined,
     preparePiSubagent: extensionId === "subagents" ? context.preparePiSubagent : undefined,
@@ -398,6 +400,12 @@ export function createExtensionContext(_resolvedConfig: GatewayConfig): GatewayE
       // A hot reload starts extensions under the extension lock, where a config reload throws.
       return afterExtensionMutation(async () =>
         (await import("../agent-management/project-lead.js")).ensureProjectLead(input));
+    },
+    projectLeadModels: async (input) => {
+      const [{ modelAccess }, { createProjectLeadModels }] = await Promise.all([
+        import("../server/api.core.js"), import("../agent-management/lead-models.js"),
+      ]);
+      return createProjectLeadModels(modelAccess.listModels)(input);
     },
     manageAgentWebhooks: async (agentId, actor, request) => {
       assertOutsideExtensionMutation();

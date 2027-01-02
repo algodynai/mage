@@ -13,6 +13,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Added
 
+- Projects: each project can have its own model and thinking level for the Lead. Set it at the create (`leadModel`, also in `project_create`) or later with `PATCH /api/projects/:id`, also through a linked gateway. `agent.yaml` of the Lead does not change. See [Lead model](packages/extensions/projects/README.md#lead-model).
 - The Projects page has a **New project** button in its header, and also below **No projects yet**. It opens the same form as **New → New project**.
 - Agents draw in normal replies without being asked, when a visual is faster to read than text: comparisons, charts, timelines, flows and mockups. Small answers stay text. Set `drawing.enabled: false` in `mage.json` to stop the drawing text for all agents, without a restart. See [Drawn blocks](docs/web-ui.md#drawn-blocks).
 - **Copy reply** and search give the readable version of a drawn block, not its source.
@@ -66,6 +67,7 @@ Breaking changes are marked **⚠ BREAKING**.
 
 ### Changed
 
+- A CLI session starts again with a handoff when another model answered in the chat since its last turn. Before, the CLI continued its old session and did not see those turns.
 - Projects: the Board opens at half of the chat area on a desktop, and no longer 384 px wide. The log of a worker has a **← Board** button that shows the Board again. Logs of workers and subagents open at their latest entry and follow new entries, with **Jump to latest** after a scroll up.
 - Durable chats refresh their memory later on large models: at 250,000 input tokens on a model with a context window above 262,144, else at 150,000 or lower. The 25% reduction is gone. Models with a max output near their window no longer refresh on each request. A CLI agent follows the same rule when its runtime reports the window (`contextWindow` and `maxOutputTokens` on the `meta` history event). The memory gauge shows the limit that applies.
 - Projects: a create checks first that you can use the lead, so a refusal tells nothing about a private agent. A sandboxed agent on another runtime than Pi cannot lead.

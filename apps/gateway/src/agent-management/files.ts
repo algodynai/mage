@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { ModelSourceSchema, readEnv } from "@mage/shared";
+import { ModelChoiceSchema, readEnv, type ModelChoice } from "@mage/shared";
 import { decodeRibbonAvatar, encodeRibbonAvatar, ribbonAvatarSchema } from "@mage/shared/ribbon-avatar";
 import { writeFileAtomic, writeJsonAtomic } from "../util/atomic-write.js";
 
@@ -12,13 +12,8 @@ export const creatorFile = ".created-by.json";
 const avatarFile = ".agent-avatar.json";
 const defaultFaceSchema = z.number().int().min(1).max(10);
 export const avatarChoiceSchema = z.union([ribbonAvatarSchema, defaultFaceSchema, z.null()]);
-export const modelChoiceSchema = z.object({
-  provider: z.string().min(1),
-  model: z.string().min(1),
-  source: ModelSourceSchema.optional(),
-  runtime: z.string().min(1).optional(),
-}).strict();
-export type ModelChoice = z.infer<typeof modelChoiceSchema>;
+export const modelChoiceSchema = ModelChoiceSchema;
+export type { ModelChoice };
 export function matchesModelChoice(row: ModelChoice, choice: ModelChoice) {
   return row.provider === choice.provider && row.model === choice.model && row.runtime === choice.runtime
     && (!choice.source || row.source === choice.source);

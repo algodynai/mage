@@ -2,7 +2,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { UserFacingError } from "@mage/shared";
+import { UserFacingError, type LeadModel } from "@mage/shared";
 import { z } from "zod";
 
 export type Project = {
@@ -14,6 +14,8 @@ export type Project = {
   machine: string;
   projectDir?: string;
   repoUrl?: string;
+  /** The model and the thinking level of the Lead in this project. A missing part follows the Lead agent. */
+  leadModel?: LeadModel;
   /** Mage made the folder in the Projects folder. A path alone does not show this. */
   folderMade?: boolean;
   /** The rule that was added last, for the mark on the board. */
@@ -63,6 +65,10 @@ export const MAX_NOTES = 8000;
 /** One write at a time for each data folder, also across stores after an extension restart. */
 const writes = new Map<string, Promise<unknown>>();
 
+/** An empty setting is no setting. */
+export const storedLeadModel = (choice?: LeadModel | null): LeadModel | undefined =>
+  choice?.model || choice?.thinking ? choice : undefined;
+
 export function checkNotes(notes: string): void {
   if (notes.length > MAX_NOTES) throw new Error(`Notes can have at most ${MAX_NOTES} characters.`);
 }
@@ -110,7 +116,10 @@ export async function countActiveProjects(dir: string): Promise<number> {
 
 export async function projectForThread(dir: string, owner: string, lead: string, thread: string) {
   const project = (await readRegistry(dir)).find((item) => item.owner === owner && item.leadAgentId === lead && item.threadId === thread);
-  return project && { title: project.title, archived: project.status === "archived" };
+  return project && {
+    id: project.id, title: project.title, archived: project.status === "archived",
+    ...(project.leadModel && { leadModel: project.leadModel }),
+  };
 }
 
 export function createProjectStore(dir: string) {
@@ -298,6 +307,11 @@ export function createProjectStore(dir: string) {
       const project: Project = { ...await get(owner, id), status: archived ? "archived" : "active" };
       await saveRecord(project);
       await saved?.(project);
+      return project;
+    }),
+    setLeadModel: (owner: string, id: string, choice: LeadModel | null) => write(async () => {
+      const project: Project = { ...await get(owner, id), leadModel: storedLeadModel(choice) };
+      await saveRecord(project);
       return project;
     }),
     rename: (owner: string, id: string, name: string) => write(async () => {

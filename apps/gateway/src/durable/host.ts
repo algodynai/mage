@@ -21,6 +21,7 @@ import { type AgentConversationSource, type RoomRunTrace, type Schedule,
   type ChannelAdmission, type TurnOutcome, type ChannelCommand, type ChannelCommandResult, type ChannelIngress, type DmChannelInput, type ChannelMessageInput, type ChannelMessage, type ChannelHistoryResult, type JobTickInput, type JobTickResult, type WebhookAdmission, type WebhookInput, type DurableStopResult, type HistoryViewMode, type RunAgentResult, type SimpleHistoryMessage, type StreamEvent, type WsActiveTurnSnapshot, type WsServerMessage,
   type InTurnMode, type ExtensionInput, type ExtensionInputResult, type PrivateThreadOptions, type PrivateThreadHistory, type PrivateThreadHistoryOptions, type SubagentReportInput, type SubagentReportResult, type FeedHit,
   type ChatAnswer,
+  type PrivateThreadScope,
 } from "@mage/shared";
 import { drawingText } from "@mage/shared/ui-drawing";
 import { plainText } from "@mage/shared/plain-text";
@@ -41,8 +42,9 @@ import { appendAttachmentContext, buildDocumentAttachmentContext, getAttachmentF
 import { createDurableModels, type DurableModelsFactory } from "./models.js";
 import { IMAGE_DIMENSIONS_REJECTION } from "../provider-bad-request.js";
 import { runtimeFailureMessage } from "./runtime-failure.js";
+import { leadAgent, leadDefaultOf } from "../agent-management/lead-models.js";
 import { contextDetails } from "./context-details.js";
-import { cliSessionCeiling, preventRuntimeReplay, RuntimeDoc, type RuntimeLiveTools } from "./runtime.js";
+import { cliSessionCeiling, noteGatewayRequest, preventRuntimeReplay, RuntimeDoc, type RuntimeLiveTools } from "./runtime.js";
 import { COMPACTION_MEMORY_CHARS, compactionInputCeiling, createMainCompactionSettings, keptLoadedTools, summarizeCompaction } from "./compaction.js";
 
 import { hasDrawnBlock, DurableAttachmentError, ThreadError, type DurableWebInput, type WebSender } from "./contract.js";
@@ -383,7 +385,7 @@ export class DurableHost {
           this.harness.snapshot(LiveDoc, conversation.id, context),
         ]);
         // Already-admitted mirror work has a persisted prompt. Startup can recover it while its host is offline.
-        const { change } = await this.configureFor(conversation.id, mirror ? current?.instructions ?? null : undefined);
+        const { change } = await this.configureFor(conversation.id, mirror ? current?.instructions ?? null : undefined, false);
         await conversation.configure({
           ...change, model: current?.model ?? change.model,
           instructions: live?.run ? current?.instructions ?? change.instructions : change.instructions,
@@ -417,15 +419,23 @@ export class DurableHost {
     let harness: Harness | undefined;
     let host: DurableHost | undefined;
     const providerConversations = new Map<string, ConversationId>();
+    const turnOf = async (sessionId: string | undefined) => {
+      const id = sessionId && providerConversations.get(sessionId);
+      if (!harness || !id) return;
+      const { primary } = await getModelPolicy(harness, id);
+      // Only a model of a project pins its turn. Every other conversation follows its agent.
+      return primary?.lead?.model && { runtime: primary.lead.model.runtime ?? null, modelId: primary.modelId };
+    };
     const models = await (options.createModels ?? createDurableModels)(agent, async (sessionId) => {
       const id = sessionId && providerConversations.get(sessionId);
       if (harness && id) {
         if ((host?.rooms?.mayRun(id) ?? host?.teamMayRun(id) ?? host?.sharedMayRun(id)) === false) throw new DurableAccessDenied();
         await host?.checkConversationScope(id);
         const [policy] = await Promise.all([getModelPolicy(harness, id), preventRuntimeReplay(harness, id)]);
+        await noteGatewayRequest(harness, id);
         return policy;
       }
-    }, async (sessionId) => {
+    }, Object.assign(async (sessionId: string | undefined) => {
       const id = sessionId && providerConversations.get(sessionId);
       if (!host || !harness || !id) throw new DurableAccessDenied();
       const { agent, config, principal } = await host.tools.authority(id);
@@ -462,7 +472,7 @@ export class DurableHost {
         },
         handoff: (before: EntryId) => opened.cliSessionSeed(conversation, id, before),
       };
-    });
+    }, { turnOf }));
     const compactionSettings = createMainCompactionSettings(models);
     const store = await prepareDurableStore(home, agent);
     await fs.mkdir(path.dirname(store), { recursive: true, mode: 0o700 });
@@ -510,7 +520,7 @@ export class DurableHost {
         if (!host) throw new Error("Durable host is not open.");
         return host.threadCloseTool(id, args);
       }, async (id) => host?.rooms?.requester(id), async (id) => host?.openLoopsReader(id),
-      (id) => host?.rooms?.ownerHistoryOffered(id) === true, async (id) => host?.checkConversationScope(id),
+      (id) => host?.rooms?.ownerHistoryOffered(id) === true, async (id, next) => host?.turnScope(id, next),
       async (id) => host?.toolTurn(id));
     const review = createReplyReview(agent, runtime, tools.authority, tools.invisibleNames, () => {
       if (!harness) throw new Error("Durable host is not open.");
@@ -587,10 +597,12 @@ export class DurableHost {
             steeringMode: "all", followUpMode: "all",
             ...(options.runtimeTraceFixture && { progress: { partialIntervalMs: options.runtimeTraceFixture.partialIntervalMs } }),
             ...(current.sandbox?.env?.PI_CACHE_RETENTION === "long" && { stream: { cacheRetention: "long" } }),
-            retry: isPiSdk(current.sdk) ? {
+            // Pi Durable has no retry setting for one conversation, and a conversation of an agent on a CLI can run on a
+            // gateway model. A CLI turn still runs one time: its dispatch guard refuses a second one.
+            retry: {
               maxRetries: (current.retryMaxAttempts ?? DEFAULT_RETRY_MAX_ATTEMPTS) - 1,
               baseDelayMs: Math.round((current.retryBaseDelay ?? DEFAULT_RETRY_BASE_DELAY_SECONDS) * 1000),
-            } : { enabled: false },
+            },
           };
         },
       }, context);
@@ -860,19 +872,26 @@ export class DurableHost {
     deviceTurnToken?: string,
   ) {
     // New personal input is refused before it is queued, joined or steered into a live run.
-    if (!subagent) await assertCliRuntimeRun(getAgent(this.agent.id) ?? this.agent, { actorKind: "user", actorUserId: sender.id });
+    const checkRuntime = async (id?: ConversationId, scope?: PrivateThreadScope) => {
+      if (!subagent) await assertCliRuntimeRun(await this.turnAgent(id, scope), { actorKind: "user", actorUserId: sender.id });
+    };
+    // A thread can have its own runtime, so its check waits for its conversation.
+    if (threadId === undefined) await checkRuntime();
     const thread = threadId === undefined ? undefined : await this.requireThread(sender.id, threadId);
     if (thread?.closed) throw new ThreadError(409, "Thread is closed");
     // Before the message is stored, also while a run is live.
     const checkScope = async () => {
       if (threadId === undefined) return;
-      await this.checkThreadScope(threadId, thread).catch((error: unknown) => {
+      return this.checkThreadScope(threadId, thread).catch((error: unknown) => {
         throw error instanceof DurableAccessDenied ? new ThreadError(403, error.message) : error;
       });
     };
-    await checkScope();
+    const scope = await checkScope();
     const conversation = thread ? await this.threadConversation(thread) : await this.openMain(sender.id);
-    if (thread) await this.registerProviderSession(conversation.id);
+    if (thread) {
+      await this.registerProviderSession(conversation.id);
+      await checkRuntime(conversation.id, scope);
+    }
     const checkThread = () => {
       if (threadId !== undefined && this.threadIds.get(conversation.id) !== threadId) throw new ThreadError(404, "Thread not found");
     };
@@ -1194,7 +1213,7 @@ export class DurableHost {
         const live = await this.harness.snapshot(LiveDoc, id, context);
         if (!live?.run && !idle) return;
         const configuration = live?.run ? undefined : await this.configureFor(id);
-        const agent = getAgent(this.agent.id) ?? this.agent;
+        const agent = await this.turnAgent(id);
         const runtime = agent.sdk ? this.runtime.getAgentRuntimes().get(agent.sdk)?.runtime : undefined;
         return conversation.commit(async (tx) => {
           if (this.review.reviewWindowOpen(id)) return REVIEW_WINDOW_OPEN;
@@ -2000,6 +2019,30 @@ export class DurableHost {
     }
   }
 
+  /**
+   * The scope of a thread for a turn. The model and the thinking level are read once, when the turn is configured
+   * (`next`), and stay with the turn until it ends, also after a restart.
+   */
+  private async turnScope(id: ConversationId, next = false) {
+    const scope = await this.checkConversationScope(id);
+    if (!scope || next) return scope;
+    const [live, policy] = await Promise.all([this.harness.snapshot(LiveDoc, id, context), getModelPolicy(this.harness, id)]);
+    const lead = live?.run && policy.primary?.lead;
+    return lead ? { ...scope, model: lead.model, thinking: lead.thinking } : scope;
+  }
+
+  /**
+   * The agent of the running turn of a conversation. With the scope of its thread, an idle conversation gives the agent
+   * of its next turn. Only a thread with its own model differs from the agent of the host.
+   */
+  private async turnAgent(id: ConversationId | undefined, scope?: PrivateThreadScope): Promise<AgentConfig> {
+    const agent = getAgent(this.agent.id) ?? this.agent;
+    if (id === undefined) return agent;
+    const [live, policy] = await Promise.all([this.harness.snapshot(LiveDoc, id, context), getModelPolicy(this.harness, id)]);
+    const lead = (live?.run && policy.primary?.lead) || scope;
+    return lead ? leadAgent(agent, lead.model, lead.thinking) : agent;
+  }
+
   private async checkConversationScope(id: ConversationId) {
     const threadId = this.threadIds.get(id);
     if (threadId === undefined) return;
@@ -2610,6 +2653,8 @@ export class DurableHost {
         }
         // Reviewed replies, fallback and close recovery can delay admission while the actor unlinks.
         if (eligible && !await eligible()) throw CHANNEL_NO_LONGER_ELIGIBLE;
+        // The running turn decides how a message can join it.
+        const agent = await this.turnAgent(id);
         let releaseCommit: (() => void) | undefined;
         return conversation.commit(async (tx) => {
           const existing = await tx.submissionByRequest(conversation.id, requestId);
@@ -2646,7 +2691,6 @@ export class DurableHost {
           const withRoot = root ? `Thread started from: ${root}\n\n${modelText}` : modelText;
           const inputText = missed ? `${withRoot}\n\n${missed}` : withRoot;
           const content = images.length ? [{ type: "text" as const, text: inputText }, ...images.map(({ block }) => block)] : inputText;
-          const agent = getAgent(this.agent.id) ?? this.agent;
           const mode = resolveQueueMode(agent, { durable: true });
           const background = !isHumanInput(source);
           // A new message from the user cancels a close that the agent asked for.
@@ -2785,8 +2829,9 @@ export class DurableHost {
     return inRoom || personal || openLoopsJob ? drawingText : undefined;
   }
 
-  private async configureFor(id: ConversationId, storedRoomInstructions?: string | null) {
-    const { agent, config, principal, roomProject, shared } = await this.tools.authority(id);
+  /** With `next` false, a running turn keeps its own model and thinking level. */
+  private async configureFor(id: ConversationId, storedRoomInstructions?: string | null, next = true) {
+    const { agent, config, principal, roomProject, shared, lead } = await this.tools.authority(id, next);
     if (agent.modelRouting?.enabled && !routingWarnings.has(agent.id)) {
       routingWarnings.add(agent.id);
       logWarn("modelRouting is ignored for Durable agents", { agentId: agent.id });
@@ -2803,23 +2848,25 @@ export class DurableHost {
       const prompt = await buildRuntimeSystemPrompt(agent, workspaceDir, displayName, undefined, firstRun, platformName(config.branding), {
         contributions, runtimePath: principal.conversationFiles.runtimePath,
       }, this.drawingTextFor(id, agent, config));
-      const primary = { provider: agent.sdk, modelId: agent.model.model };
+      const model = { provider: agent.sdk, modelId: agent.model.model };
       const change: AgentChange = {
-        model: primary,
+        model,
         thinkingLevel: agent.reasoning ?? agent.thinkLevel ?? null,
+        compaction: { enabled: false },
         extensions: [this.review.extension, this.tools.gate, this.boundary],
         instructions: [prompt.text, agentsBlock, (await roomProject?.prompt())?.agents,
           "User messages carry a [from <name> via web] header.", activityInstructions].filter(Boolean).join("\n\n"),
       };
-      return { change, primary, fallback: undefined };
+      return { change, primary: { ...model, ...(lead && { lead }) }, fallback: undefined };
     }
-    const { installed, summary } = await this.tools.extensions(id);
+    const { installed, summary } = await this.tools.extensions(id, next);
     const provider = agent.model.provider;
     if (!provider) throw new Error("Durable requires model.provider to be set.");
     const room = storedRoomInstructions === undefined ? await roomProject?.prompt() : undefined;
     const change: AgentChange = {
       model: { provider, modelId: agent.model.model },
       thinkingLevel: agent.reasoning ?? agent.thinkLevel ?? null,
+      compaction: this.compactionFor(agent.model),
       extensions: [
         this.review.extension, CodingTools, this.tools.gate, this.boundary,
         ...(principal.background ? [] : [this.memoryTools]),
@@ -2834,12 +2881,25 @@ export class DurableHost {
     return {
       change,
       primary: {
-        provider, modelId: agent.model.model,
+        provider, modelId: agent.model.model, ...(lead && { lead }),
         ...(agent.model.source ? { source: agent.model.source } : {}),
         ...(agent.auth?.mode ? { mode: agent.auth.mode } : {}),
       },
       fallback: fallback && { provider: fallback.provider, modelId: fallback.model },
     };
+  }
+
+  /**
+   * The compaction of one gateway conversation. It is off for the whole host while the agent is on a CLI, so such a
+   * conversation turns it on for itself. `null` follows the host again.
+   */
+  private compactionFor(model: AgentConfig["model"]): AgentChange["compaction"] {
+    const current = getAgent(this.agent.id) ?? this.agent;
+    if (isPiSdk(current.sdk)) return null;
+    const { modelOverrides, ...policy } = createMainCompactionSettings(this.models);
+    const key = `${model.provider}/${model.model}`;
+    const override = modelOverrides?.[key];
+    return { ...policy, ...(override && { modelOverrides: { [key]: override } }) };
   }
 
   private async configureQueuedRun(id: ConversationId) {
@@ -2958,7 +3018,7 @@ export class DurableHost {
       if (!submission) continue;
       if (!configured.has(conversation.id)) {
         await this.registerProviderSession(conversation.id);
-        const configuration = await this.configureFor(conversation.id).catch((error: unknown) => {
+        const configuration = await this.configureFor(conversation.id, undefined, false).catch((error: unknown) => {
           if (!(error instanceof DurableAccessDenied)) throw error;
           // One ineligible owner cannot prevent the shared agent from opening.
           return undefined;
@@ -2967,6 +3027,8 @@ export class DurableHost {
         const current = await this.harness.snapshot(AgentDoc, conversation.id, context);
         await conversation.configure({ ...configuration.change, model: current?.model ?? configuration.change.model }, context);
         const run = (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run;
+        // A message that waits starts a new turn, with the setting of now.
+        if (!run) await this.harness.commit((tx) => setModelPolicy(tx, conversation.id, configuration.primary, configuration.fallback), context);
         if (run) {
           const task = await this.harness.getTask(run.taskId, context);
           if (!child && task?.abortRequested && task.abortReason !== "restart") stopping.push({ conversation, user });
@@ -3619,7 +3681,8 @@ export class DurableHost {
     if (!thread && !await this.mayReadFeed(owner, owner)) return { forbidden: true };
     const conversation = thread ? await this.threadConversation(thread) : await this.mainFor(owner);
     const view = await conversation?.context(context) ?? { head: undefined, entries: [], contributions: [] };
-    const agent = getAgent(this.agent.id);
+    const scope = conversation && await this.checkConversationScope(conversation.id).catch(() => undefined);
+    const agent = conversation ? await this.turnAgent(conversation.id, scope) : getAgent(this.agent.id);
     const { model, limitTokens, cli } = await this.contextBudget(agent, conversation);
     return contextDetails(view, {
       model, limitTokens, forkedAt: thread?.forkedAt,
@@ -4029,7 +4092,7 @@ export class DurableHost {
     const project = threadId && thread?.ownerExtension === "projects" && Object.keys(selector ?? {}).length === 0
       ? await (await import("@mage/extension-projects")).projectForThread(path.join(CONFIG_DIR, "extensions", "projects"), owner, this.agent.id, threadId).catch(() => undefined)
       : undefined;
-    const page = project ? { ...window, project } : window;
+    const page = project ? { ...window, project: { ...project, leadDefault: leadDefaultOf(this.agent.id) } } : window;
     if (!scope?.off) return { window: page };
     const registered = getBuiltInExtensionRegistrations().find(({ id }) => id === scope.id);
     const extension = scope.extension ?? await registered?.load().catch(() => undefined);

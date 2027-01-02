@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-ai-durable";
 import type { Models } from "@earendil-works/pi-ai-durable/models";
 import { defineDoc, InboxDoc, LiveDoc, type Conversation, type ConversationId, type EntryId, type Harness, type TaskId } from "@earendil-works/pi-durable";
-import { getUserFacingErrorMessage, UserFacingError, type AgentConfig, type RuntimeImage, type RuntimeSteerImage, type StreamEvent } from "@mage/shared";
+import { getUserFacingErrorMessage, UserFacingError, type RuntimeImage, type RuntimeSteerImage, type StreamEvent } from "@mage/shared";
 import { resolveWorkspaceDir } from "../config/index.js";
 import { getExtensionRuntime } from "../extensions/registry.js";
 import { oneLine } from "../history/condense.js";
@@ -40,7 +40,7 @@ export function cliSessionCeiling(session: CliSession | undefined, model: string
 }
 
 // Durable stores persist these identifiers across upgrades.
-export const RuntimeDoc = defineDoc<{ dispatched?: EntryId; dispatchedTask?: TaskId; finishedRound?: FinishedRuntimeRound; session?: CliSession; sessionMeta: Record<string, JsonValue> }>({
+export const RuntimeDoc = defineDoc<{ dispatched?: EntryId; dispatchedTask?: TaskId; gatewayTask?: TaskId; finishedRound?: FinishedRuntimeRound; session?: CliSession; sessionMeta: Record<string, JsonValue> }>({
   kind: "yoplai.runtime",
   version: 1,
   scope: "conversation",
@@ -56,7 +56,10 @@ export type RuntimeLiveTools = {
   progress: ReadonlyMap<string, string>;
 };
 
-export type RuntimeConversation = (sessionId: string | undefined) => Promise<
+export type RuntimeConversation = {
+  /** The runtime of a turn with its own model, `null` for a gateway model. Nothing for a turn that follows the agent. */
+  turnOf?: (sessionId: string | undefined) => Promise<{ runtime: string | null; modelId: string } | undefined>;
+} & ((sessionId: string | undefined) => Promise<
   Pick<Awaited<ReturnType<ReturnType<typeof createDurableTools>["authority"]>>, "agent" | "config" | "principal"> & {
     conversation: Conversation;
     harness: Harness;
@@ -73,15 +76,26 @@ export type RuntimeConversation = (sessionId: string | undefined) => Promise<
     tools: ReturnType<typeof createDurableTools>;
     registerLiveTools: (state: RuntimeLiveTools) => { refresh(): void; close(): void };
   }
->;
+>);
 
-export function runtimeModel(agent: AgentConfig, sdk: string): Model<Api> {
-  const id = agent.model.model;
+export function runtimeModel(sdk: string, id: string): Model<Api> {
   return {
     id, name: id, api: RUNTIME_API, provider: sdk, baseUrl: "", reasoning: true,
     input: ["text", "image"], contextWindow: 32_000, maxTokens: 4_000,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
+}
+
+/**
+ * Records that the running generation went to a gateway model. A retry of it, such as after a restart, must not move to
+ * a CLI, also when the agent is on a CLI by then.
+ */
+export async function noteGatewayRequest(harness: Harness, id: ConversationId) {
+  const task = (await harness.snapshot(LiveDoc, id, context))?.run?.taskId;
+  if (task === undefined || (await harness.snapshot(RuntimeDoc, id, context))?.gatewayTask === task) return;
+  await harness.commit(async (tx) => {
+    (await tx.doc(RuntimeDoc, id)).gatewayTask = task;
+  }, context);
 }
 
 export async function preventRuntimeReplay(harness: Harness, id: ConversationId) {
@@ -102,7 +116,7 @@ async function consumeInputs(conversation: Conversation, transcript: TranscriptC
     const doc = await tx.doc(RuntimeDoc, conversation.id);
     const task = (await tx.doc(LiveDoc, conversation.id)).run?.taskId;
     if (task !== undefined) {
-      if (doc.dispatchedTask === task) throw new Error(alreadyDispatched);
+      if (doc.dispatchedTask === task || doc.gatewayTask === task) throw new Error(alreadyDispatched);
       doc.dispatchedTask = task;
     }
     const boundary = Math.max(doc.dispatched ?? 0, forkedAt ?? 0);
@@ -145,6 +159,13 @@ async function consumeInputs(conversation: Conversation, transcript: TranscriptC
       const handles = () => Object.keys(doc.sessionMeta).filter((key) => key.startsWith(prefix));
       const forget = () => { for (const key of handles()) delete doc.sessionMeta[key]; };
       const current = doc.session;
+      // The CLI session did not see the answer of another model since its last turn.
+      const answeredBy = entries.filter((entry) => entry.id < first!)
+        .flatMap((entry) => entry.model ?? [])
+        .filter((message) => message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted")
+        .at(-1);
+      const outdated = answeredBy?.role === "assistant" &&
+        (answeredBy.api !== RUNTIME_API || answeredBy.provider !== session.runtime);
       if (!current) {
         if (!answered) doc.session = fresh;
         else if (handles().length) {
@@ -153,7 +174,7 @@ async function consumeInputs(conversation: Conversation, transcript: TranscriptC
           seedBefore = first;
           doc.session = fresh;
         }
-      } else if (current.runtime !== session.runtime) {
+      } else if (current.runtime !== session.runtime || outdated) {
         forget();
         seedBefore = first;
         doc.session = fresh;

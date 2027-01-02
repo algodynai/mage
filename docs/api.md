@@ -585,9 +585,18 @@ agents, groups and the pins of agents and rooms.
 The New project form uses two routes. The account comes from the request only. Both pass to a linked gateway under `/api/relay/gateways/:name`.
 
 - `GET /api/projects/new` returns `{ chooseFolder, leads: [{ id, name }] }`. `leads` has each agent that can lead a project of the caller now. Project Lead comes first, then by name.
-- `POST /api/projects` takes `{ title, lead, folder? }` and returns the result of `project_create`. A refusal is 400 `{ error }` with a message for the person. The route needs a trusted `Origin`.
+- `POST /api/projects` takes `{ title, lead, folder?, leadModel? }` and returns the result of `project_create`. A refusal is 400 `{ error }` with a message for the person. The route needs a trusted `Origin`.
 
 Both give 401 without a needed account, 404 with Projects off, and 403 `{ error }` for a person who cannot create a project or has Natural conversations off.
+
+### Lead model of a project
+
+Both routes pass to a linked gateway under `/api/relay/gateways/:name`. The account comes from the request only.
+
+- `GET /api/projects/models?lead=<agent ID>` returns `{ models, runtimeIcons?, leadDefault }`. The rows have the shape of `GET /api/agent-management/models`, with only the models that the caller can give this Lead. It does not need the right to create agents.
+- `PATCH /api/projects/:id` takes `{ leadModel }`, where `null` removes the setting. It returns `{ leadModel?, leadDefault }`. It needs a trusted `Origin`. A project of another person and an unknown one give the same 404. Other refusals are `{ error }` with a sentence for the person.
+- `leadModel` is `{ model?: { provider, model, source?, runtime? }, thinking? }`. `leadDefault` is `{ model, thinking: string | null }` of the Lead agent now.
+- The `project` field of a thread feed has `id`, `title`, `archived`, `leadModel` when it is set, and `leadDefault`.
 
 ### Folder picker
 

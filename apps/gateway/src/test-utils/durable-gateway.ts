@@ -311,6 +311,7 @@ export async function startDurableTestGateway({
     callCount: faux.callCount,
     requests: faux.requests,
     cacheRetentions: faux.cacheRetentions,
+    reasonings: faux.reasonings,
     offeredTools: faux.offeredTools,
     prompt: faux.prompt,
     /** The address of a path, for a request without the cookies of a person. */

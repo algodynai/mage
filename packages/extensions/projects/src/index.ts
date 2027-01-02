@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { isPiSdk, parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionContext } from "@mage/shared";
+import { isPiSdk, LeadModelSchema, parseThemeCookie, type AgentConfig, type Extension, type ExtensionAgentTool, type ExtensionAgentToolContext, type ExtensionContext, type LeadModel } from "@mage/shared";
 import type { Context } from "hono";
 import { listSubagentRuns } from "@mage/extension-subagents";
 import { z } from "zod";
@@ -9,7 +9,7 @@ import { boardData, memoryAccess } from "./board.js";
 import { boardToken, boardTokenOwner } from "./board-token.js";
 import { canChooseFolder, canCreateProject, LevelSchema, projectAccount, projectOwner, projectSettings, type RunContext } from "./access.js";
 import { historyResult } from "./history.js";
-import { checkNotes, createProjectStore, MAX_TITLE, type Project, type ProjectStore } from "./store.js";
+import { checkNotes, createProjectStore, MAX_TITLE, storedLeadModel, type Project, type ProjectStore } from "./store.js";
 import { runTaskTool, shownText, TaskInputSchema, taskList, sidebarTasks, withdrawProjectQuestions } from "./tasks.js";
 import { runTriggerTool, triggerHandoff, TriggerInputSchema, triggerList } from "./triggers.js";
 import { assertLocalMachine, checkFolder, localSystem, makeProjectFolder, prepareFolder, prepareProjectsFolder, readFolder, readPickerStart, readRepoUrl, searchFolders, type MadeFolder } from "./workspace.js";
@@ -76,8 +76,11 @@ const optedOut = (agent: AgentConfig) => agent.extensions?.projects?.enabled ===
 const chatLink = (project: Project) => `/chat/${project.leadAgentId}?thread=${project.threadId}`;
 /** A person who cannot choose a folder gets no server path. */
 const summary = (project: Project, paths: boolean) => {
-  const { id, title, leadAgentId, threadId, owner, machine, status, createdAt, projectDir, repoUrl } = project;
-  return { id, title, leadAgentId, threadId, owner, machine, status, createdAt, ...(paths && { projectDir, repoUrl }), link: chatLink(project) };
+  const { id, title, leadAgentId, threadId, owner, machine, status, createdAt, projectDir, repoUrl, leadModel } = project;
+  return {
+    id, title, leadAgentId, threadId, owner, machine, status, createdAt, ...(leadModel && { leadModel }),
+    ...(paths && { projectDir, repoUrl }), link: chatLink(project),
+  };
 };
 
 /** The project whose own thread this run is in, with the lead agent and the owner of the run. */
@@ -94,6 +97,7 @@ const inputs = {
     lead: z.string().trim().min(1).optional(),
     goal: z.string().trim().optional(),
     machine: z.string().optional(),
+    leadModel: LeadModelSchema.optional(),
   }).strict(),
   project_list: z.object({ includeArchived: z.boolean().optional() }).strict(),
   project_get: z.object({ project: z.string().optional() }).strict(),
@@ -236,6 +240,9 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
   const leadAgentId = input.lead ?? LEAD;
   if (leadAgentId === LEAD) await context.ensureProjectLead!({ agentId: chatAgentId });
   const lead = await checkLead(leadAgentId, owner, chooses);
+  const leadModel = storedLeadModel(input.leadModel);
+  // Before the folder and the thread, so a refused model makes nothing.
+  if (leadModel) await context.projectLeadModels!({ agentId: leadAgentId, userId: owner, choice: leadModel });
 
   let made: MadeFolder | undefined;
   let projectDir: string | undefined;
@@ -258,7 +265,10 @@ async function createProject(input: z.infer<typeof inputs.project_create>, owner
       throw error;
     }
     const project = await store.create(
-      { title: input.title, leadAgentId, threadId, owner, machine, projectDir, repoUrl, ...(made && { folderMade: true }) },
+      {
+        title: input.title, leadAgentId, threadId, owner, machine, projectDir, repoUrl,
+        ...(leadModel && { leadModel }), ...(made && { folderMade: true }),
+      },
       notes,
     );
     context.notifySidebarChanged?.(owner);
@@ -316,7 +326,9 @@ export async function newProjectOptions(userId: string | undefined): Promise<{ c
 }
 
 /** The create of the New project form: the same one as `project_create`. A refusal throws with a text for the person. */
-export async function createProjectFor(userId: string | undefined, input: { title: string; lead: string; folder?: string }) {
+export async function createProjectFor(
+  userId: string | undefined, input: { title: string; lead: string; folder?: string; leadModel?: LeadModel },
+) {
   const config = running().context.getConfig();
   const owner = await projectAccount(config, userId);
   if (!owner) throw new Error("You cannot use Projects now. Ask an admin for access.");
@@ -326,6 +338,53 @@ export async function createProjectFor(userId: string | undefined, input: { titl
   } catch (error) {
     throw withoutPaths(error, chooses, "create");
   }
+}
+
+/** A refusal of a route of one project, with its HTTP status. */
+export class ProjectRefusal extends Error {
+  constructor(readonly status: 403 | 404 | 400, message: string) { super(message); }
+}
+
+async function projectUser(userId: string | undefined): Promise<string> {
+  const owner = await projectAccount(running().context.getConfig(), userId);
+  if (!owner) throw new ProjectRefusal(403, "You cannot use Projects now. Ask an admin for access.");
+  return owner;
+}
+
+async function leadModels(userId: string | undefined, owner: string, agentId: string, choice?: LeadModel) {
+  const { context } = running();
+  const chooses = await canChooseFolder(context.getConfig(), userId);
+  try {
+    // The same rule as at the create.
+    await checkLead(agentId, owner, chooses);
+    return await context.projectLeadModels!({ agentId, userId: owner, ...(choice && { choice }) });
+  } catch (error) {
+    const refusal = withoutPaths(error, chooses, "lead model");
+    throw new ProjectRefusal(400, refusal instanceof Error ? refusal.message : String(refusal));
+  }
+}
+
+/** The models that this person can give a project of this lead. */
+export async function projectLeadModelsFor(userId: string | undefined, leadAgentId: string) {
+  return leadModels(userId, await projectUser(userId), leadAgentId);
+}
+
+/** Saves the Lead setting of a project of this person. `null` removes it. */
+export async function setProjectLeadModel(userId: string | undefined, id: string, input: LeadModel | null) {
+  const { context, store } = running();
+  const owner = await projectUser(userId);
+  const project = await store.get(owner, id).catch((error: unknown) => {
+    if (error instanceof Error && error.message === "Project not found") throw new ProjectRefusal(404, error.message);
+    throw new Error("Projects cannot read its project list. Ask an admin for help.");
+  });
+  const { leadDefault } = await leadModels(userId, owner, project.leadAgentId, storedLeadModel(input));
+  const { leadModel } = await store.setLeadModel(owner, id, input).catch((error: unknown) => {
+    // The error of a write names a folder of the server.
+    context.logger.warn(`[projects] Cannot save the lead model: ${error instanceof Error ? error.message : String(error)}`);
+    throw new ProjectRefusal(400, "Projects cannot save this now. Ask a superadmin for help.");
+  });
+  context.notifySidebarChanged?.(owner);
+  return { ...(leadModel && { leadModel }), leadDefault };
 }
 
 /** The folders that the runs and the projects of this person used, newest first. */
@@ -483,6 +542,21 @@ const tools: Array<{ name: ToolName; description: string; properties: Record<str
       lead: { ...text, description: "Agent ID of the lead. Default: project-lead." },
       goal: text,
       machine: { ...text, description: "Only \"local\"." },
+      leadModel: {
+        type: "object",
+        description: "The model and thinking level of the lead in this project, when the person names them. A missing part follows the lead agent.",
+        properties: {
+          model: {
+            type: "object",
+            description: "For a CLI, provider and runtime are both the runtime ID. A wrong model gives the list of the right ones.",
+            properties: { provider: text, model: text, source: text, runtime: text },
+            required: ["provider", "model"],
+            additionalProperties: false,
+          },
+          thinking: { type: "string", enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+        },
+        additionalProperties: false,
+      },
     },
     required: ["title"],
   },
@@ -730,7 +804,11 @@ export const projectsExtension: Extension = {
       throw new Error(NO_FOLDER_ACCESS);
     }
     // Also for an archived project: its thread must never get the workspace of a sandboxed lead back.
-    return { sandbox: project.projectDir === undefined ? {} : { folder: project.projectDir } };
+    const { model, thinking } = project.leadModel ?? {};
+    return {
+      sandbox: project.projectDir === undefined ? {} : { folder: project.projectDir },
+      ...(model && { model }), ...(thinking && { thinking }),
+    };
   },
   async getSystemPromptContributions(agent, hook) {
     if (!hook || optedOut(agent)) return [];

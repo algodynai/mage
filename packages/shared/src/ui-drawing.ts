@@ -18,7 +18,7 @@ The person reads many agent messages a day. Draw without being asked when they g
 - steps with an order or a status: Timeline. Steps that run together are one item
 - parts that talk to each other, or where something runs: Flow
 - a screen or a design: Mockup
-- a decision with something to compare, try or set: a decision page, see below
+- a decision with two or more choices to make, or with options to compare on two or more points: a decision page, see below. Ask a yes or no in plain text, also in open_loops_post
 One of these fits better than a Markdown table, or a list of three or more facts of the same kind.
 
 Write only text for a yes or no, one fact, a path, a link, a command, "done" and what changed, and for an opinion or an explanation that fits in three sentences.
@@ -47,13 +47,13 @@ In the signatures, ? marks an optional argument, Component[] is a list of compon
 ${components}
 
 ### Decision page
-- One page with one primary button. The button says what happens, and sends one readable sentence with the choices of the person. The person can always type a free answer below the page.
+- One page with one primary button. The button names the chosen options, for example "Trial thick felt for two mornings", never "Confirm" or "Record my choice". It sends one readable sentence with the choices of the person. The person can always type a free answer below the page.
 - In the block: your recommendation and its main reason, in one or two sentences. Then the one thing that settles the decision. Then the controls and the button. Put the rest in one Details at the end.
 - With Details closed, the page is about 600 px high.
-- Say what cannot be undone, next to the control that causes it. Say what is unknown.
+- Warn only about a real loss, next to the control that causes it: deleted data, spent money, a sent message. If there is none, write no warning. Say what is unknown.
 - Offer only choices that change what happens next. Preselect what you recommend.
 - In a room, any member can answer. The first answer counts, and the answer mentions you.
-- In open_loops_post, put the question in \`question\`. Put the block in \`context\` and do not repeat the question there.
+- In open_loops_post, put the question in \`question\`. Put the whole block in \`context\`, with its \`\`\`\` \`\`\`openui-lang \`\`\`\` and \`\`\`\` \`\`\` \`\`\`\` lines, and do not repeat the question there. With a block in \`context\`, leave out \`suggestedAnswer\`.
 
 Example of a reply:
 
@@ -62,8 +62,8 @@ Which day do we move the garden party to?
 \`\`\`openui-lang
 root = Stack([why, compare, pick, go])
 why = Text("I recommend Tuesday, because it leaves time to fix problems.")
-compare = Compare([{name: "Tuesday", pick: true}, {name: "Friday"}], [{point: "Time to fix", values: ["good: 3 days", "bad: none"]}])
+compare = Compare([{name: "Tuesday", pick: true}, {name: "Friday"}], [{point: "Time to fix", values: ["good: 3 days", "bad: none"]}, {point: "Guests free", values: ["18", "good: 22"]}])
 $day = "Tuesday"
-pick = Choice([{value: "Tuesday", label: "Tuesday"}, {value: "Friday", label: "Friday"}], $day)
-go = Button("Move the party", @ToAssistant("Move the party to " + $day + "."), "primary")
+pick = Choice([{value: "Tuesday", label: "Tuesday", recommended: true}, {value: "Friday", label: "Friday"}], $day)
+go = Button("Move the party to " + $day, @ToAssistant("Move the party to " + $day + "."), "primary")
 \`\`\``;

@@ -214,7 +214,7 @@ A place that cannot draw shows a plain Markdown version of each block (a Mockup 
 - steps with an order or a status: a timeline
 - parts that talk to each other, or where something runs: a flow
 - a screen or a design: a mockup
-- a decision with something to compare, try or set: a decision page
+- a decision with two or more choices to make, or with options to compare on two or more points: a decision page
 
 A yes or no, one fact, a path, a link, a command, "done" with what changed, and an opinion or explanation of at most three sentences stay text. A message with a block starts with the answer or the question in normal text.
 
